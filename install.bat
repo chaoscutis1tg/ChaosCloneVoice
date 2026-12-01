@@ -160,14 +160,24 @@ if "%NEED_NEW_VENV%"=="1" (
 echo [+] Dang cai dat cac thu vien Python cho OmniVoice...
 call venv\Scripts\activate.bat
 python -m pip install --upgrade pip
-pip install -r requirements.txt
+
+REM Tu dong chon ban CUDA phu hop voi Driver NVIDIA tren may
+set "CUDA_URL=https://download.pytorch.org/whl/cu124"
+for /f "usebackq tokens=1 delims=." %%D in (`nvidia-smi --query-gpu=driver_version --format=csv,noheader 2^>nul`) do (
+    if %%D GEQ 580 (
+        set "CUDA_URL=https://download.pytorch.org/whl/cu130"
+    ) else if %%D GEQ 560 (
+        set "CUDA_URL=https://download.pytorch.org/whl/cu126"
+    )
+)
+
+pip install fastapi uvicorn python-multipart soundfile scipy librosa
+pip install torch torchaudio --extra-index-url %CUDA_URL%
+pip install omnivoice
 if errorlevel 1 (
     echo.
-    echo [CANH BAO] Co loi khi cai dat mot so thu vien.
-    echo Thu cai dat lai cac thu vien chinh...
-    pip install fastapi uvicorn python-multipart soundfile
-    pip install torch torchaudio --extra-index-url https://download.pytorch.org/whl/cu130
-    pip install omnivoice
+    echo [CANH BAO] Co loi khi cai dat mot so thu vien, dang thu cai lai...
+    pip install -r requirements.txt
 )
 call deactivate
 cd /d "%~dp0"

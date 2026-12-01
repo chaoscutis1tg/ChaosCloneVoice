@@ -35,7 +35,13 @@ Script sẽ tự động khởi động 2 cửa sổ Terminal:
 - Frontend (Giao diện người dùng)
 - Backend OmniVoice (Port 8000)
 
-Sau đó, mở trình duyệt web và truy cập vào địa chỉ: **http://localhost:5173** để bắt đầu sử dụng!
+Sau đó, mở trình duyệt web và truy cập vào địa chỉ:
+- **Trên máy chủ đang chạy**: **http://localhost:5173**
+- **Từ máy tính / điện thoại khác cùng mạng LAN**: **`http://<IP-LAN-của-máy>:5173`** *(địa chỉ cụ thể sẽ hiện ngay trên cửa sổ `start.bat` và góc phải giao diện Web)*
+
+> **Lưu ý mạng LAN & GPU:**
+> - Toàn bộ kết nối API đã được định tuyến qua cùng cổng `5173` (Vite Proxy). Nếu đổi sang mạng Wi-Fi mới và bị Tường lửa Windows chặn truy cập từ máy khác, hãy chạy **`fix_lan_firewall.bat`** (quyền Administrator).
+> - Nếu máy có card NVIDIA rời nhưng báo đang chạy CPU do lệch phiên bản CUDA/Driver, hãy chạy **`install_gpu.bat`** để tự động cài bản PyTorch CUDA tương thích.
 
 ## 📁 Cấu trúc Thư mục (Directory Structure)
 ```text

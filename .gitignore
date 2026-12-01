@@ -38,3 +38,4 @@ Thumbs.db
 # Bỏ qua các file tạm thời
 *.tmp
 *.temp
+samples/.prompt_cache/

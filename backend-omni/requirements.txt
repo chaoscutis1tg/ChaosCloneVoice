@@ -5,6 +5,8 @@ uvicorn
 python-multipart
 omnivoice
 soundfile
+scipy
+librosa
 torch
 torchaudio
 
