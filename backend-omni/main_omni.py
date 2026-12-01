@@ -1,4 +1,5 @@
 import hashlib
+import inspect
 import io
 import json
 import os
@@ -38,27 +39,26 @@ if not torch.cuda.is_available():
 
 app = FastAPI(title="Chaos Studio - OmniVoice Backend")
 
-# Cấu hình CORS chuẩn cho mạng LAN & đa thiết bị
-app.add_middleware(
-    CORSMiddleware,
+# Cấu hình CORS chuẩn cho mạng LAN & Private Network Access (Chrome/Edge LNA/PNA)
+_cors_kwargs = dict(
     allow_origins=["*"],
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
     expose_headers=["Content-Disposition"],
 )
+if "allow_private_network" in inspect.signature(CORSMiddleware.__init__).parameters:
+    _cors_kwargs["allow_private_network"] = True
+
+app.add_middleware(CORSMiddleware, **_cors_kwargs)
 
 
 @app.middleware("http")
 async def lan_private_network_middleware(request: Request, call_next):
-    """Hỗ trợ Chrome/Edge Private Network Access (Local Network Access) khi gọi qua LAN."""
-    if request.method == "OPTIONS" and request.headers.get("access-control-request-private-network") == "true":
-        response = await call_next(request)
-        response.headers["Access-Control-Allow-Private-Network"] = "true"
-        return response
+    """Fallback header cho phiên bản Starlette cũ chưa có tham số allow_private_network."""
     response = await call_next(request)
     if request.headers.get("access-control-request-private-network") == "true":
-        response.headers["Access-Control-Allow-Private-Network"] = "true"
+        response.headers.setdefault("Access-Control-Allow-Private-Network", "true")
     return response
 
 
