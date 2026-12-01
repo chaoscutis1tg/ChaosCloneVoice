@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-title Chaos Studio - Cai dat & Dong goi Production
+title Chaos Studio v2.5 - Cai dat va Dong goi Production
 
 echo ===================================================================
 echo     CHAOS STUDIO v2.5 - TRINH CAI DAT TU DONG ^(PRODUCTION^)
@@ -13,9 +13,9 @@ if exist "C:\Program Files\nodejs" set "PATH=C:\Program Files\nodejs;%PATH%"
 if exist "C:\Windows\System32\Node.js" del /f /q "C:\Windows\System32\Node.js" >nul 2>&1
 
 REM ===================================================================
-REM  [1/4] KIEM TRA VA CAI DAT PYTHON
+REM  [1/4] KIEM TRA VA CAI DAT PYTHON 3.10
 REM ===================================================================
-echo [1/4] Kiem tra moi truong Python...
+echo [1/4] Kiem tra moi truong Python 3.10...
 set "PY_CMD="
 
 py -3.10 --version >nul 2>&1
@@ -36,15 +36,9 @@ for %%P in (
     "C:\Python310\python.exe"
 ) do (
     if exist %%P (
-        set "PY_CMD=%%~P"
+        set "PY_CMD="%%~P""
         goto :python_ready
     )
-)
-
-REM Neu chua co Python 3.10 nhung da co san .venv hoat dong thi tai su dung
-if exist ".venv\Scripts\python.exe" (
-    set "PY_CMD=%~dp0.venv\Scripts\python.exe"
-    goto :python_ready
 )
 
 echo [!] Khong tim thay Python 3.10. Dang tu dong cai dat qua winget...
@@ -57,7 +51,7 @@ if errorlevel 1 (
 )
 set "PATH=%LOCALAPPDATA%\Programs\Python\Python310\;%LOCALAPPDATA%\Programs\Python\Python310\Scripts\;%PATH%"
 if exist "%LOCALAPPDATA%\Programs\Python\Python310\python.exe" (
-    set "PY_CMD=%LOCALAPPDATA%\Programs\Python\Python310\python.exe"
+    set "PY_CMD="%LOCALAPPDATA%\Programs\Python\Python310\python.exe""
 ) else (
     set "PY_CMD=py -3.10"
 )
@@ -66,7 +60,7 @@ if exist "%LOCALAPPDATA%\Programs\Python\Python310\python.exe" (
 echo [+] Su dung Python: %PY_CMD%
 
 REM ===================================================================
-REM  [2/4] KIEM TRA NODE.JS & DONG GOI GIAO DIEN PRODUCTION (VITE BUILD)
+REM  [2/4] KIEM TRA NODE.JS VA DONG GOI GIAO DIEN PRODUCTION (VITE BUILD)
 REM ===================================================================
 echo.
 echo [2/4] Kiem tra Node.js va dong goi Giao dien Production...
@@ -91,33 +85,51 @@ if errorlevel 1 (
 )
 echo [+] Dang bien dich ban Giao dien Production toi uu ^(frontend\dist^)...
 call npm run build
+if errorlevel 1 (
+    echo [LOI] Bien dich Giao dien Production that bai! Vui long kiem tra thong bao loi phia tren.
+    pause
+    exit /b 1
+)
 cd /d "%~dp0"
 
 REM ===================================================================
-REM  [3/4] CAI DAT BACKEND AI & TU DONG CHON PYTORCH CUDA THEO DRIVER
+REM  [3/4] CAI DAT BACKEND AI VA TU DONG CHON PYTORCH CUDA THEO DRIVER
 REM ===================================================================
 echo.
-echo [3/4] Cai dat thu vien AI OmniVoice ^& DSP phan tich am hoc...
+echo [3/4] Cai dat thu vien AI OmniVoice va DSP phan tich am hoc...
 
+REM Luon tao moi truong Python 3.10 chuan tai backend-omni\venv de tuong thich 100%% voi PyTorch CUDA
 set "TARGET_VENV=%~dp0backend-omni\venv"
-if not exist "backend-omni\venv\Scripts\python.exe" (
-    if exist ".venv\Scripts\python.exe" (
-        set "TARGET_VENV=%~dp0.venv"
-    ) else (
-        echo [+] Dang khoi tao moi truong ao backend-omni\venv...
-        "%PY_CMD%" -m venv "%~dp0backend-omni\venv"
+if exist "backend-omni\venv\Scripts\python.exe" (
+    "backend-omni\venv\Scripts\python.exe" --version 2>nul | findstr /C:"3.10" >nul
+    if errorlevel 1 (
+        echo [!] Moi truong cu sai phien ban Python. Dang tao lai voi Python 3.10...
+        rmdir /s /q "backend-omni\venv"
     )
 )
 
-REM Tu dong nhan dien phien ban NVIDIA Driver de chon ban CUDA tuong thich nhat
-set "CUDA_URL=https://download.pytorch.org/whl/cu124"
-for /f "usebackq tokens=1 delims=." %%D in (`nvidia-smi --query-gpu=driver_version --format=csv,noheader 2^>nul`) do (
-    if %%D GEQ 580 (
-        set "CUDA_URL=https://download.pytorch.org/whl/cu130"
-    ) else if %%D GEQ 560 (
-        set "CUDA_URL=https://download.pytorch.org/whl/cu126"
+if not exist "backend-omni\venv\Scripts\python.exe" (
+    echo [+] Dang khoi tao moi truong ao Python 3.10 tai backend-omni\venv...
+    %PY_CMD% -m venv "%~dp0backend-omni\venv"
+    if errorlevel 1 (
+        echo [LOI] Khong the tao moi truong ao Python 3.10!
+        pause
+        exit /b 1
     )
 )
+
+REM Dung PowerShell doc chinh xac phien ban NVIDIA Driver (tranh loi dau phay cua cmd.exe)
+set "CUDA_URL=https://download.pytorch.org/whl/cu124"
+for /f "usebackq delims=" %%M in (`powershell -NoProfile -Command "try { $v = (nvidia-smi --query-gpu=driver_version --format='csv,noheader' 2>$null | Select-Object -First 1).Trim(); if ($v -match '^(\d+)') { [int]$Matches[1] } } catch {}"`) do (
+    if %%M GEQ 580 (
+        set "CUDA_URL=https://download.pytorch.org/whl/cu130"
+    ) else if %%M GEQ 560 (
+        set "CUDA_URL=https://download.pytorch.org/whl/cu126"
+    ) else (
+        set "CUDA_URL=https://download.pytorch.org/whl/cu124"
+    )
+)
+
 echo [+] Moi truong Python: %TARGET_VENV%
 echo [+] Kenh PyTorch CUDA phu hop voi Driver: %CUDA_URL%
 
@@ -126,6 +138,7 @@ python -m pip install --upgrade pip
 pip install fastapi uvicorn python-multipart soundfile scipy librosa
 pip install --upgrade torch torchaudio --index-url %CUDA_URL%
 pip install omnivoice
+python -c "import torch; print('[+] Kiem tra GPU CUDA:', torch.cuda.is_available(), '-', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'Chay che do CPU')"
 call deactivate
 
 REM ===================================================================
