@@ -72,18 +72,19 @@ if exist "%~dp0backend-omni\venv\Scripts\python.exe" (
 )
 
 :gpu_checked
-cd /d "%~dp0"
+cd /d "%~dp0backend-omni"
 
-REM Dam bao ban build giao dien Production (frontend\dist) luon san sang
-if exist "%~dp0frontend\dist\index.html" goto :dist_ok
-echo [+] Dang dong goi giao dien Production lan dau...
+REM Tu dong kiem tra neu ma nguon giao dien moi vua duoc git pull ve thi bien dich lai ngay (<1s)
+"%VENV_PY%" -m app.network check-dist-fresh
+if not errorlevel 2 goto :dist_ok
+
+echo [+] Phat hien cap nhat giao dien moi. Dang dong goi ban Production...
 cd /d "%~dp0frontend"
 if not exist "node_modules\" call npm install
 call npm run build
-cd /d "%~dp0"
+cd /d "%~dp0backend-omni"
 
 :dist_ok
-cd /d "%~dp0backend-omni"
 
 REM Lay dia chi IP mang LAN vat ly chinh xac qua module network.py
 set "LAN_IP=localhost"

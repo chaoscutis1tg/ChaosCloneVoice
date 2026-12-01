@@ -29,7 +29,7 @@ try:
 except ImportError:
     torch = None  # Cho phép gọi trực tiếp từ install.bat trước khi cài đặt PyTorch
 
-from .config import DEFAULT_APP_PORT
+from .config import DEFAULT_APP_PORT, FRONTEND_DIST_DIR, PROJECT_ROOT
 
 # Bộ nhớ đệm TTL 60 giây cho thông tin Card mạng & Tường lửa để `/api/status` phản hồi tức thì (< 1ms)
 _NET_CACHE: Dict[str, object] = {
@@ -589,6 +589,17 @@ if __name__ == "__main__":
     elif action == "lan-ip":
         ips = get_lan_ipv4_list()
         print(ips[0] if ips else "localhost")
+    elif action == "check-dist-fresh":
+        dist_index = os.path.join(FRONTEND_DIST_DIR, "index.html")
+        src_dir = os.path.join(PROJECT_ROOT, "frontend", "src")
+        if not os.path.isfile(dist_index):
+            sys.exit(2)
+        dist_mtime = os.path.getmtime(dist_index)
+        for root_d, _, files in os.walk(src_dir):
+            for fn in files:
+                if os.path.getmtime(os.path.join(root_d, fn)) > dist_mtime + 0.5:
+                    sys.exit(2)
+        sys.exit(0)
     elif action == "ensure-firewall":
         port_arg = int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2].isdigit() else DEFAULT_APP_PORT
         ok = ensure_multisubnet_firewall_rule(port_arg)
