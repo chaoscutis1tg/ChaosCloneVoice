@@ -1,17 +1,21 @@
 """
 ================================================================================
-MODULE: routes.py (Định nghĩa REST API cho Giao diện Studio & Mạng LAN)
+MODULE: routes.py (Định nghĩa REST API cho Giao diện Studio, Chạy Ngầm & Mạng LAN)
 ĐÂY LÀ MODULE GÌ:
     Tập hợp toàn bộ các API Endpoint giao tiếp với Frontend dưới tiền tố `/api`:
-    - `GET  /api/status`          : Trạng thái AI, thiết bị tính toán (CPU/GPU) & danh sách IP LAN.
-    - `POST /api/cache/clear`     : Làm mới bộ nhớ đệm đặc trưng giọng mẫu.
-    - `GET  /api/profiles`        : Lấy danh sách hồ sơ nhân vật và biểu cảm.
-    - `POST /api/profiles`        : Tạo mới hoặc thêm biểu cảm cho nhân vật.
-    - `GET  /api/reference-audio` : Lấy đoạn âm thanh mẫu (đã cắt gọn) kèm thông số âm học để xem trên biểu đồ.
-    - `POST /api/clone`           : Tổng hợp giọng nói AI và đính kèm thông số phân tích âm học trong Header.
+    - `GET  /api/status`                     : Trạng thái AI, GPU/CPU, IP LAN & tác vụ chạy ngầm.
+    - `POST /api/cache/clear`                : Làm mới bộ nhớ đệm đặc trưng giọng mẫu.
+    - `GET  /api/profiles`                   : Lấy danh sách hồ sơ nhân vật và biểu cảm.
+    - `POST /api/profiles`                   : Tạo mới hoặc thêm biểu cảm cho nhân vật.
+    - `GET  /api/reference-audio`            : Xem mẫu giọng gốc kèm thông số âm học.
+    - `POST /api/jobs`                       : Khởi chạy tác vụ tạo giọng ngầm bền vững (Đơn / Hàng loạt).
+    - `GET  /api/jobs/latest`                : Tự khôi phục tiến trình đang chạy / vừa xong khi mở lại trang.
+    - `GET  /api/jobs/{job_id}`              : Theo dõi tiến độ thời gian thực của tác vụ.
+    - `GET  /api/jobs/{job_id}/items/{idx}/audio` : Phát/tải file WAV kết quả kèm Header thông số âm học.
+    - `GET  /api/jobs/{job_id}/zip`          : Tải trọn bộ file ZIP cho chế độ Hàng loạt.
+    - `POST /api/clone`                      : API đồng bộ trực tiếp (giữ tương thích cho script ngoài).
 
 HƯỚNG PHÁT TRIỂN TIẾP:
-    - Thêm `DELETE /api/profiles/{name}` nếu muốn cho phép xóa nhân vật trực tiếp trên giao diện.
     - Thêm nhóm route `/api/image/*` và `/api/video/*` trong các file router riêng biệt
       rồi gắn vào `main.py` khi phát triển tính năng Tạo Ảnh / Tạo Video AI.
 ================================================================================
@@ -25,12 +29,13 @@ from typing import Optional
 import soundfile as sf
 import torch
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 
 from .audio_analyzer import analyze_audio_signal, encode_metrics_header
 from .audio_dsp import clean_and_trim_reference, load_mono_waveform
 from .config import DEFAULT_APP_PORT, DEFAULT_SAMPLE_RATE, SAMPLES_DIR
 from .engine import voice_engine
+from .job_manager import job_manager
 from .network import get_lan_ipv4_list
 
 router = APIRouter(prefix="/api", tags=["Voice Studio API"])
@@ -38,14 +43,12 @@ router = APIRouter(prefix="/api", tags=["Voice Studio API"])
 
 @router.get("/status")
 async def get_system_status(request: Request):
-    """Trả về trạng thái mô hình, cảnh báo GPU và địa chỉ truy cập mạng LAN thực tế."""
-    # Tự động nhận cổng từ URL người dùng đang truy cập (mặc định 5173)
+    """Trả về trạng thái mô hình, tiến trình chạy ngầm, cảnh báo GPU và địa chỉ mạng LAN."""
     host_header = request.headers.get("host", "")
     port = DEFAULT_APP_PORT
     if ":" in host_header:
         try:
             req_port = int(host_header.rsplit(":", 1)[1])
-            # Nếu chạy qua Vite proxy (host=127.0.0.1:8000), ưu tiên cổng giao diện 5173
             if req_port != 8000:
                 port = req_port
         except ValueError:
@@ -68,6 +71,7 @@ async def get_system_status(request: Request):
         "lan_ips": lan_ips,
         "lan_urls": lan_urls,
         "cached_prompts": voice_engine.count_cached_prompts(),
+        "active_job": job_manager.get_active_job_summary(),
     }
 
 
@@ -116,17 +120,12 @@ def get_reference_audio_preview(
     emotion: str = Query("normal", description="Cảm xúc của nhân vật"),
     cleaned: bool = Query(True, description="Xem mẫu đã qua bộ lọc chuẩn hóa AI hay mẫu thô"),
 ):
-    """
-    Trả về đoạn âm thanh mẫu tham chiếu của nhân vật (tối đa ~12s để tải nhanh qua LAN)
-    kèm Header `X-Audio-Analysis` để giao diện vẽ biểu đồ Sóng âm, Phổ tần số & Thông số gốc.
-    """
     wav_path = voice_engine.resolve_profile_wav_path(sample_name, emotion)
     mono = load_mono_waveform(wav_path, target_sr=DEFAULT_SAMPLE_RATE)
 
     if cleaned:
         preview_wav = clean_and_trim_reference(mono, sr=DEFAULT_SAMPLE_RATE, apply_denoise=True)
     else:
-        # Giới hạn xem trước 15 giây đầu nếu file gốc dài hàng trăm MB
         preview_wav = mono[: int(15.0 * DEFAULT_SAMPLE_RATE)]
 
     metrics = analyze_audio_signal(preview_wav, sr=DEFAULT_SAMPLE_RATE)
@@ -143,6 +142,78 @@ def get_reference_audio_preview(
     )
 
 
+# ---------------------------------------------------------------------------
+# Nhóm API Tác vụ Chạy ngầm Bền vững (Không mất tiến trình khi thoát trang)
+# ---------------------------------------------------------------------------
+
+
+@router.post("/jobs")
+def create_background_job(
+    text: str = Form(...),
+    is_batch: bool = Form(False),
+    file: Optional[UploadFile] = File(None),
+    sample_name: Optional[str] = Form(None),
+    emotion: Optional[str] = Form("normal"),
+    speed: Optional[float] = Form(1.0),
+    temperature: Optional[float] = Form(0.45),
+    denoise: Optional[bool] = Form(True),
+    render_device: Optional[str] = Form("auto"),
+):
+    uploaded_bytes = None
+    uploaded_ext = ".wav"
+    if file is not None and not sample_name:
+        uploaded_bytes = file.file.read()
+        uploaded_ext = os.path.splitext(file.filename or ".wav")[1] or ".wav"
+
+    job = job_manager.create_job(
+        raw_text=text,
+        is_batch=bool(is_batch),
+        sample_name=sample_name,
+        emotion=emotion or "normal",
+        speed=speed if speed is not None else 1.0,
+        temperature=temperature if temperature is not None else 0.45,
+        denoise=True if denoise is None else bool(denoise),
+        render_device=render_device or "auto",
+        uploaded_bytes=uploaded_bytes,
+        uploaded_ext=uploaded_ext,
+    )
+    return {"job": job}
+
+
+@router.get("/jobs/latest")
+async def get_latest_background_job():
+    return {"job": job_manager.get_latest_job()}
+
+
+@router.get("/jobs/{job_id}")
+async def get_background_job_detail(job_id: str):
+    return {"job": job_manager.get_job(job_id)}
+
+
+@router.get("/jobs/{job_id}/items/{item_index}/audio")
+async def get_job_item_audio(job_id: str, item_index: int):
+    wav_path, metrics = job_manager.get_item_audio_file(job_id, item_index)
+    headers = {}
+    if metrics:
+        headers["X-Audio-Analysis"] = encode_metrics_header(metrics)
+    return FileResponse(wav_path, media_type="audio/wav", headers=headers)
+
+
+@router.get("/jobs/{job_id}/zip")
+def download_job_batch_zip(job_id: str):
+    zip_bytes, filename = job_manager.build_batch_zip_bytes(job_id)
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+# ---------------------------------------------------------------------------
+# API Đồng bộ Trực tiếp (Tương thích ngược cho tích hợp bên ngoài)
+# ---------------------------------------------------------------------------
+
+
 @router.post("/clone")
 def clone_voice_endpoint(
     text: str = Form(...),
@@ -154,10 +225,6 @@ def clone_voice_endpoint(
     denoise: Optional[bool] = Form(True),
     render_device: Optional[str] = Form("auto"),
 ):
-    """
-    Tổng hợp giọng nói AI từ văn bản + giọng mẫu và trả về dữ liệu WAV 16-bit
-    đồng thời đính kèm trọn bộ thông số âm học trong Header `X-Audio-Analysis`.
-    """
     is_temp_input = False
     if sample_name:
         ref_path = voice_engine.resolve_profile_wav_path(sample_name, emotion or "normal")
@@ -203,4 +270,3 @@ def clone_voice_endpoint(
                 os.remove(ref_path)
             except OSError:
                 pass
-

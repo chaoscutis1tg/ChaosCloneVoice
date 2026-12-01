@@ -2,20 +2,17 @@
  * ============================================================================
  * MODULE: components/StudioHeader.jsx (Thanh Trạng thái Hệ thống & Kết nối LAN)
  * ĐÂY LÀ MODULE GÌ:
- *   Hiển thị tóm tắt trạng thái trực tuyến của động cơ AI (Sẵn sàng / Đang nạp),
- *   thiết bị xử lý hiện hành (GPU/CPU), cảnh báo Driver CUDA (nếu có) và nút
- *   sao chép nhanh đường dẫn mạng LAN để chia sẻ cho thiết bị khác cùng Wi-Fi/Switch.
- *
- * HƯỚNG PHÁT TRIỂN TIẾP:
- *   - Có thể thêm nút bật mã QR (QR Code Popover) từ `primaryLanUrl` để quét bằng điện thoại.
+ *   Hiển thị gọn gàng trạng thái trực tuyến của động cơ AI, thiết bị tính toán (GPU/CPU),
+ *   nút sao chép nhanh link mạng LAN và thông báo Driver CUDA có thể đóng gọn.
  * ============================================================================
  */
 
 import { useState } from 'react';
-import { Wifi, Copy, Check, AlertTriangle } from 'lucide-react';
+import { Wifi, Copy, Check, AlertTriangle, X } from 'lucide-react';
 
 export default function StudioHeader({ serverStatus }) {
   const [copied, setCopied] = useState(false);
+  const [dismissedGpuNotice, setDismissedGpuNotice] = useState(false);
   const primaryLanUrl = serverStatus?.lan_urls?.[0] || '';
 
   const handleCopyLan = async () => {
@@ -33,50 +30,51 @@ export default function StudioHeader({ serverStatus }) {
     ? '#10b981'
     : serverStatus.connected
       ? '#f59e0b'
-      : '#f43f5e';
+      : '#f87171';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1.25rem' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', marginBottom: '1rem' }}>
       <div
         style={{
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
           flexWrap: 'wrap',
-          gap: '0.75rem',
+          gap: '0.65rem',
         }}
       >
         <div>
-          <h1 style={{ fontSize: '1.45rem', fontWeight: 700, letterSpacing: '-0.02em', marginBottom: '0.2rem' }}>
+          <h1 style={{ fontSize: '1.3rem', fontWeight: 700, letterSpacing: '-0.02em', color: '#f0f9ff' }}>
             Phòng Thu & Phân Tích Giọng Thoại AI
           </h1>
-          <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)' }}>
-            Sao chép giọng nói Tiếng Việt chất lượng cao • Hiển thị trực quan Sóng âm, Phổ tần số & Thông số âm học
+          <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
+            Sao chép giọng nói Tiếng Việt tự nhiên • Chạy ngầm bền vững • Phân tích Sóng âm & Phổ tần số
           </p>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.55rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
           <div
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '0.45rem',
-              padding: '0.38rem 0.8rem',
+              gap: '0.42rem',
+              padding: '0.35rem 0.75rem',
               borderRadius: '999px',
-              fontSize: '0.78rem',
+              fontSize: '0.76rem',
               fontWeight: 500,
-              background: 'rgba(15, 23, 42, 0.75)',
+              whiteSpace: 'nowrap',
+              background: 'rgba(12, 22, 36, 0.85)',
               border: `1px solid ${statusColor}55`,
               color: '#e2e8f0',
             }}
           >
             <span
               style={{
-                width: '8px',
-                height: '8px',
+                width: '7px',
+                height: '7px',
                 borderRadius: '50%',
                 background: statusColor,
-                boxShadow: `0 0 8px ${statusColor}`,
+                boxShadow: `0 0 7px ${statusColor}`,
               }}
             />
             <span>
@@ -93,10 +91,10 @@ export default function StudioHeader({ serverStatus }) {
               type="button"
               onClick={handleCopyLan}
               className="btn-secondary"
-              style={{ borderRadius: '999px', padding: '0.38rem 0.8rem', fontSize: '0.78rem' }}
+              style={{ borderRadius: '999px', padding: '0.35rem 0.78rem', fontSize: '0.76rem' }}
               title="Nhấn để chép đường dẫn cho máy khác cùng mạng LAN"
             >
-              <Wifi size={13} color="#a78bfa" />
+              <Wifi size={13} color="#38bdf8" />
               <span className="mono">{primaryLanUrl}</span>
               {copied ? <Check key="ok" size={13} color="#10b981" /> : <Copy key="cp" size={13} />}
             </button>
@@ -104,25 +102,43 @@ export default function StudioHeader({ serverStatus }) {
         </div>
       </div>
 
-      {serverStatus.gpu_warning && (
+      {serverStatus.gpu_warning && !dismissedGpuNotice && (
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: '0.6rem',
-            padding: '0.65rem 0.95rem',
-            borderRadius: '10px',
-            background: 'rgba(245, 158, 11, 0.10)',
-            border: '1px solid rgba(245, 158, 11, 0.32)',
-            fontSize: '0.81rem',
+            justifyContent: 'space-between',
+            gap: '0.75rem',
+            padding: '0.5rem 0.85rem',
+            borderRadius: '9px',
+            background: 'rgba(245, 158, 11, 0.09)',
+            border: '1px solid rgba(245, 158, 11, 0.28)',
+            fontSize: '0.78rem',
             color: '#fde68a',
           }}
         >
-          <AlertTriangle size={16} style={{ flexShrink: 0 }} />
-          <span>{serverStatus.gpu_warning}</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <AlertTriangle size={15} style={{ flexShrink: 0 }} />
+            <span>{serverStatus.gpu_warning}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDismissedGpuNotice(true)}
+            title="Ẩn thông báo này"
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: '#fcd34d',
+              cursor: 'pointer',
+              display: 'flex',
+              padding: '2px',
+              flexShrink: 0,
+            }}
+          >
+            <X size={14} />
+          </button>
         </div>
       )}
     </div>
   );
 }
-

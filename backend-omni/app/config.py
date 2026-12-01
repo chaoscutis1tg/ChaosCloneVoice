@@ -21,6 +21,8 @@ PROJECT_ROOT = os.path.abspath(os.path.join(BACKEND_DIR, ".."))
 # Đường dẫn kho mẫu giọng (.wav), file cấu hình nhân vật và bộ nhớ đệm đặc trưng giọng
 SAMPLES_DIR = os.path.join(PROJECT_ROOT, "samples")
 PROMPT_CACHE_DIR = os.path.join(SAMPLES_DIR, ".prompt_cache")
+JOBS_DIR = os.path.join(SAMPLES_DIR, ".jobs")
+MAX_STORED_JOBS = 15
 PROFILES_FILE = os.path.join(SAMPLES_DIR, "profiles.json")
 
 # Đường dẫn thư mục giao diện tĩnh sau khi chạy `npm run build` (phục vụ bản Production)
@@ -69,4 +71,5 @@ WHISPER_HALLUCINATION_PATTERNS = [
 # Khởi tạo sẵn các thư mục dữ liệu cần thiết
 os.makedirs(SAMPLES_DIR, exist_ok=True)
 os.makedirs(PROMPT_CACHE_DIR, exist_ok=True)
+os.makedirs(JOBS_DIR, exist_ok=True)
 

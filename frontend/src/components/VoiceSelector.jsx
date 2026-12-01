@@ -2,13 +2,8 @@
  * ============================================================================
  * MODULE: components/VoiceSelector.jsx (Quản lý Hồ sơ Nhân vật & Mẫu Giọng)
  * ĐÂY LÀ MODULE GÌ:
- *   Cho phép người dùng chọn nhân vật + biểu cảm từ kho lưu trữ (`samples/`),
- *   bấm nút xem/nghe nhanh thông số sóng & phổ của giọng mẫu gốc, hoặc tải lên
- *   file ghi âm mới để lưu vào kho nhân vật.
- *
- * HƯỚNG PHÁT TRIỂN TIẾP:
- *   - Thêm nút thu âm trực tiếp từ Microphone trình duyệt (`MediaRecorder API`).
- *   - Thêm bộ lọc tìm kiếm nhanh hoặc phân nhóm nhân vật (Nam / Nữ / Kể chuyện).
+ *   Cho phép người dùng chọn nhân vật + sắc thái từ kho lưu trữ (`samples/`),
+ *   xem nhanh biểu đồ Sóng/Phổ của giọng mẫu gốc hoặc tải lên file mẫu mới.
  * ============================================================================
  */
 
@@ -51,11 +46,11 @@ export default function VoiceSelector({
       <div className="section-header">
         <div className="section-title">
           {isCreatingProfile ? (
-            <UploadCloud key="up" size={17} color="var(--primary-hover)" />
+            <UploadCloud key="up" size={16} color="#38bdf8" />
           ) : (
-            <FolderOpen key="dir" size={17} color="var(--primary-hover)" />
+            <FolderOpen key="dir" size={16} color="#38bdf8" />
           )}
-          <span>1. Hồ sơ Nhân vật (Voice Profile)</span>
+          <span>1. Hồ sơ Nhân vật</span>
         </div>
 
         <div className="segmented-tabs">
@@ -71,14 +66,14 @@ export default function VoiceSelector({
             className={`segmented-btn ${isCreatingProfile ? 'active' : ''}`}
             onClick={() => setIsCreatingProfile(true)}
           >
-            + Thêm Mẫu Mới
+            + Thêm Mới
           </button>
         </div>
       </div>
 
       {!isCreatingProfile ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1.15fr 1fr', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1.15fr 1fr', gap: '0.65rem' }}>
             <div>
               <label className="field-label">Nhân vật</label>
               <select
@@ -134,15 +129,15 @@ export default function VoiceSelector({
               {isLoadingRef ? (
                 <Loader2 key="spin" size={14} className="loader" />
               ) : (
-                <Eye key="eye" size={14} color="#67e8f9" />
+                <Eye key="eye" size={14} color="#38bdf8" />
               )}
-              <span>Xem Sóng âm, Phổ & Thông số của Giọng Mẫu "{selectedProfile}"</span>
+              <span>Xem Sóng âm & Phổ mẫu "{selectedProfile}"</span>
             </button>
           )}
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '0.65rem' }}>
             <div>
               <label className="field-label">Tên nhân vật</label>
               <input
@@ -173,9 +168,9 @@ export default function VoiceSelector({
             className={`upload-dropzone ${file ? 'active' : ''}`}
             onClick={() => fileInputRef.current?.click()}
           >
-            <UploadCloud size={22} color="var(--primary-hover)" />
-            <span style={{ fontSize: '0.83rem', color: 'var(--text-secondary)' }}>
-              {file ? file.name : 'Nhấn để chọn file giọng mẫu (.wav, .mp3 - khuyên dùng 4–10s rõ tiếng)'}
+            <UploadCloud size={20} color="#38bdf8" />
+            <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+              {file ? file.name : 'Chọn file mẫu (.wav, .mp3 — khuyên dùng 4–10s rõ tiếng)'}
             </span>
           </div>
 
@@ -198,12 +193,12 @@ export default function VoiceSelector({
               style={{
                 width: '100%',
                 justifyContent: 'center',
-                background: 'rgba(139, 92, 246, 0.22)',
-                borderColor: 'rgba(139, 92, 246, 0.45)',
-                color: '#fff',
+                background: 'rgba(14, 165, 233, 0.20)',
+                borderColor: 'rgba(56, 189, 248, 0.45)',
+                color: '#f0f9ff',
               }}
             >
-              {isSavingSample ? <Loader2 key="ld" size={15} className="loader" /> : <Save key="sv" size={15} />}
+              {isSavingSample ? <Loader2 key="ld" size={14} className="loader" /> : <Save key="sv" size={14} />}
               <span>Lưu mẫu vào Kho Giọng "{newProfileName || 'Mới'}"</span>
             </button>
           )}

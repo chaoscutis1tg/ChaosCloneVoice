@@ -14,6 +14,7 @@ SƠ ĐỒ CÁC MODULE TRONG PACKAGE:
     - audio_dsp.py      : Khử nhiễu phổ Wiener, lọc tần số thấp, cắt khoảng lặng & chống rè.
     - audio_analyzer.py : Đo đạc thông số âm học (F0, RMS/Peak dBFS, SNR, dải tần...).
     - engine.py         : Quản lý vòng đời mô hình OmniVoice, Whisper ASR và Prompt Cache.
+    - job_manager.py    : Quản lý tiến trình tạo giọng chạy ngầm bền vững (không mất khi thoát trang).
     - routes.py         : Định nghĩa toàn bộ REST API phục vụ Frontend.
     - main.py           : Điểm lắp ghép FastAPI Server và phục vụ Web UI bản Production.
 

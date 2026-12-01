@@ -2,18 +2,13 @@
  * ============================================================================
  * MODULE: components/BatchResultCard.jsx (Thẻ Kết quả & Sóng âm thu gọn cho Hàng loạt)
  * ĐÂY LÀ MODULE GÌ:
- *   Hiển thị từng câu thoại đã kết xuất trong chế độ Hàng loạt (Batch Mode):
- *   - Trình phát nghe thử nhanh + thông số cốt lõi (Thời lượng, F0 Hz, RMS dBFS).
- *   - Biểu đồ Mini-Waveform chỉ xem (`pointer-events: none`).
- *   - Nút "Phân tích Sóng/Phổ" để đẩy câu bất kỳ lên màn hình đồ thị lớn.
- *
- * HƯỚNG PHÁT TRIỂN TIẾP:
- *   - Thêm nút "Tạo lại câu này" (Re-generate single line) nếu muốn render lại 1 dòng lẻ.
+ *   Hiển thị từng câu thoại trong chế độ Hàng loạt kèm Mini-Waveform chỉ xem,
+ *   trạng thái đang chờ/đang chạy/hoàn tất và nút chiếu lên màn hình phân tích lớn.
  * ============================================================================
  */
 
 import { useEffect, useRef } from 'react';
-import { BarChart2, Download } from 'lucide-react';
+import { BarChart2, Download, Loader2, Clock } from 'lucide-react';
 
 export default function BatchResultCard({ index, item, isSelected, onSelectInspect }) {
   const miniCanvasRef = useRef(null);
@@ -25,7 +20,7 @@ export default function BatchResultCard({ index, item, isSelected, onSelectInspe
 
     const dpr = window.devicePixelRatio || 1;
     const w = canvas.clientWidth || 260;
-    const h = 34;
+    const h = 32;
     canvas.width = Math.floor(w * dpr);
     canvas.height = Math.floor(h * dpr);
 
@@ -37,7 +32,7 @@ export default function BatchResultCard({ index, item, isSelected, onSelectInspe
     const step = w / wf.length;
     const barW = Math.max(1.2, step * 0.65);
 
-    ctx.fillStyle = isSelected ? '#22d3ee' : 'rgba(167, 139, 250, 0.78)';
+    ctx.fillStyle = isSelected ? '#5eead4' : 'rgba(56, 189, 248, 0.82)';
     for (let i = 0; i < wf.length; i++) {
       const yTop = mid - Math.min(1, Math.abs(wf[i].max)) * (h * 0.46);
       const yBot = mid + Math.min(1, Math.abs(wf[i].min)) * (h * 0.46);
@@ -45,41 +40,41 @@ export default function BatchResultCard({ index, item, isSelected, onSelectInspe
     }
   }, [item, isSelected]);
 
-  const m = item?.analysis?.metrics;
+  const m = item?.analysis?.metrics || item?.metrics;
 
   return (
     <div
       style={{
-        background: isSelected ? 'rgba(6, 182, 212, 0.08)' : 'rgba(10, 13, 22, 0.62)',
-        border: `1px solid ${isSelected ? 'rgba(6, 182, 212, 0.45)' : 'var(--border-light)'}`,
-        borderRadius: '12px',
-        padding: '0.85rem 1rem',
+        background: isSelected ? 'rgba(14, 165, 233, 0.12)' : 'rgba(10, 18, 30, 0.72)',
+        border: `1px solid ${isSelected ? 'rgba(56, 189, 248, 0.48)' : 'var(--border-light)'}`,
+        borderRadius: '11px',
+        padding: '0.75rem 0.95rem',
         display: 'flex',
         flexDirection: 'column',
-        gap: '0.55rem',
+        gap: '0.5rem',
       }}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.75rem' }}>
-        <p style={{ fontSize: '0.86rem', color: '#f1f5f9', lineHeight: 1.45, flex: 1 }}>
-          <strong style={{ color: '#a78bfa' }}>#{index + 1}.</strong> {item.line}
+        <p style={{ fontSize: '0.84rem', color: '#f1f5f9', lineHeight: 1.45, flex: 1 }}>
+          <strong style={{ color: '#38bdf8' }}>#{index + 1}.</strong> {item.line}
         </p>
 
-        {item.success && (
-          <div style={{ display: 'flex', gap: '0.4rem', flexShrink: 0 }}>
+        {item.status === 'completed' && item.url && (
+          <div style={{ display: 'flex', gap: '0.38rem', flexShrink: 0 }}>
             <button
               type="button"
               onClick={() => onSelectInspect(item)}
               className="btn-secondary"
-              style={{ padding: '0.28rem 0.6rem', fontSize: '0.74rem' }}
+              style={{ padding: '0.26rem 0.58rem', fontSize: '0.73rem' }}
             >
-              <BarChart2 size={13} color="#22d3ee" />
+              <BarChart2 size={13} color="#38bdf8" />
               <span>Xem Phổ</span>
             </button>
             <a
               href={item.url}
               download={`ChaosVoice_${index + 1}.wav`}
               className="btn-secondary"
-              style={{ padding: '0.28rem 0.55rem', fontSize: '0.74rem' }}
+              style={{ padding: '0.26rem 0.52rem', fontSize: '0.73rem' }}
               title="Tải file WAV câu này"
             >
               <Download size={13} />
@@ -88,13 +83,15 @@ export default function BatchResultCard({ index, item, isSelected, onSelectInspe
         )}
       </div>
 
-      {item.success ? (
+      {item.status === 'completed' && item.url ? (
         <>
-          <canvas ref={miniCanvasRef} className="view-only-canvas" style={{ height: '34px' }} />
+          {item.analysis?.waveform && (
+            <canvas ref={miniCanvasRef} className="view-only-canvas" style={{ height: '32px' }} />
+          )}
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
             <audio controls src={item.url} style={{ height: '32px', flex: 1, minWidth: '200px' }} />
             {m && (
-              <div className="mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)', display: 'flex', gap: '0.65rem' }}>
+              <div className="mono" style={{ fontSize: '0.71rem', color: 'var(--text-muted)', display: 'flex', gap: '0.6rem' }}>
                 <span>{m.duration_sec}s</span>
                 {m.f0_mean_hz > 0 && <span>F0:{m.f0_mean_hz}Hz</span>}
                 <span>RMS:{m.rms_dbfs}dB</span>
@@ -102,10 +99,19 @@ export default function BatchResultCard({ index, item, isSelected, onSelectInspe
             )}
           </div>
         </>
+      ) : item.status === 'running' ? (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.78rem', color: '#7dd3fc' }}>
+          <Loader2 size={14} className="loader" />
+          <span>Đang tổng hợp câu thoại này trên máy chủ...</span>
+        </div>
+      ) : item.status === 'pending' ? (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+          <Clock size={14} />
+          <span>Đang nằm trong hàng đợi xử lý...</span>
+        </div>
       ) : (
-        <p style={{ fontSize: '0.8rem', color: '#fda4af' }}>❌ {item.error || 'Lỗi khi tạo câu thoại này'}</p>
+        <p style={{ fontSize: '0.79rem', color: '#fca5a5' }}>❌ {item.error || 'Lỗi khi tạo câu thoại này'}</p>
       )}
     </div>
   );
 }
-

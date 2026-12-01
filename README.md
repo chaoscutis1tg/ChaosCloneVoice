@@ -6,6 +6,7 @@
 
 ## 1. Tính năng nổi bật
 
+- **Chạy ngầm bền vững (Persistent Background Jobs)**: Dù đang tạo 1 câu hay hàng chục câu mà bạn chuyển tab, nhấn F5 hay tắt hẳn trình duyệt đi ra ngoài, máy chủ vẫn tiếp tục tổng hợp đến khi xong 100% và tự động khôi phục đầy đủ âm thanh + biểu đồ ngay khi bạn mở lại trang.
 - **Lồng tiếng AI Tiếng Việt sạch tạp âm**: Kết hợp mô hình **OmniVoice**, nhận diện giọng mẫu **Whisper ASR Tiếng Việt**, lọc thông cao Butterworth `80 Hz`, lọc phổ **Wiener Spectral Gate** và bộ giới hạn đỉnh **Soft-Limiter** chống rè/vỡ tiếng khi xuất WAV `16-bit PCM`.
 - **Trạm Giám Sát Sóng Âm & Phổ Tần Số (Chế độ Chỉ Xem - View Only)**:
   - **Biểu đồ dạng sóng (Waveform Envelope)**: Quan sát biên độ `[-1.0 .. +1.0]` theo trục thời gian thực kèm kim chỉ vị trí phát (Playhead).
@@ -65,7 +66,8 @@ ChaosCloneVoice/
 │       ├── audio_dsp.py             # [Module Xử lý DSP] Lọc 80Hz, khử nhiễu Wiener, cắt lặng & Soft-Limiter
 │       ├── audio_analyzer.py        # [Module Đo Âm học] Tính F0 Pitch, Peak/RMS dBFS, SNR, Centroid & 3 dải tần
 │       ├── engine.py                # [Module Động cơ AI] Quản lý OmniVoice, Whisper ASR & Cache đặc trưng giọng
-│       ├── routes.py                # [Module API Router] Các endpoint /api/status, /api/profiles, /api/clone...
+│       ├── job_manager.py           # [Module Chạy ngầm] Hàng đợi tạo giọng bền vững (không mất khi thoát trang)
+│       ├── routes.py                # [Module API Router] Các endpoint /api/status, /api/jobs, /api/profiles...
 │       └── main.py                  # [Module App Server] Gắn kết API và phục vụ giao diện tĩnh frontend/dist
 │
 └── frontend/                        # HỆ THỐNG GIAO DIỆN WEB (React 19 + Vite + Web Audio FFT)

@@ -39,3 +39,4 @@ Thumbs.db
 *.tmp
 *.temp
 samples/.prompt_cache/
+samples/.jobs/
