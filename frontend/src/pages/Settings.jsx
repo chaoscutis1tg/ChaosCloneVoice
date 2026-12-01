@@ -1,7 +1,20 @@
+/**
+ * ============================================================================
+ * MODULE: pages/Settings.jsx (Trang Quản trị Hệ thống, Cache Giọng & Mạng LAN)
+ * ĐÂY LÀ MODULE GÌ:
+ *   Cung cấp bảng điều khiển hệ thống tập trung:
+ *   - Hiển thị danh sách đường dẫn mạng LAN để các máy cùng Wi-Fi/Switch kết nối vào.
+ *   - Hiển thị trạng thái phần cứng (CPU / GPU NVIDIA) và dung lượng bộ nhớ đệm giọng.
+ *   - Cho phép xóa bộ nhớ đệm đặc trưng giọng (`samples/.prompt_cache/`) khi thay file mẫu.
+ *
+ * HƯỚNG PHÁT TRIỂN TIẾP:
+ *   - Thêm tính năng Sao lưu / Khôi phục trọn gói thư mục nhân vật (`samples/`) ra file ZIP.
+ * ============================================================================
+ */
+
 import { useEffect, useState } from 'react';
-import { motion } from 'framer-motion';
-import { Settings2, Wifi, RefreshCw, Copy, Check, Trash2 } from 'lucide-react';
-import { apiFetch, getCustomApiBase, setCustomApiBase } from '../utils/api';
+import { Settings2, Wifi, RefreshCw, Copy, Check, Trash2, Cpu } from 'lucide-react';
+import { apiFetch, getCustomApiBase, setCustomApiBase } from '../services/api';
 
 export default function Settings() {
   const [status, setStatus] = useState(null);
@@ -19,7 +32,7 @@ export default function Settings() {
     }
   };
 
-  const loadStatus = async () => {
+  const reloadStatus = async () => {
     setLoading(true);
     const data = await fetchStatusData();
     setStatus(data);
@@ -45,7 +58,7 @@ export default function Settings() {
       setCopiedUrl(url);
       setTimeout(() => setCopiedUrl(''), 2000);
     } catch {
-      window.prompt('Sao chép đường dẫn LAN:', url);
+      window.prompt('Sao chép đường dẫn mạng LAN:', url);
     }
   };
 
@@ -54,11 +67,11 @@ export default function Settings() {
     try {
       const res = await apiFetch('/api/cache/clear', { method: 'POST' });
       if (res.ok) {
-        alert('Đã xóa bộ nhớ đệm giọng mẫu! Hệ thống sẽ phân tích lại file mẫu ở lần tạo tiếp theo.');
-        await loadStatus();
+        alert('Đã dọn sạch bộ nhớ đệm giọng mẫu! Hệ thống sẽ trích xuất lại mẫu ở lần tạo kế tiếp.');
+        await reloadStatus();
       }
     } catch {
-      alert('Không thể kết nối Backend.');
+      alert('Không thể kết nối máy chủ.');
     } finally {
       setClearingCache(false);
     }
@@ -66,176 +79,133 @@ export default function Settings() {
 
   const handleSaveApiBase = () => {
     setCustomApiBase(apiBaseInput);
-    loadStatus();
+    reloadStatus();
     alert(
       apiBaseInput.trim()
-        ? `Đã đặt máy chủ Backend tùy chỉnh: ${apiBaseInput.trim()}`
-        : 'Đã đặt về chế độ Tự động qua Proxy mạng LAN (Khuyên dùng).'
+        ? `Đã lưu địa chỉ máy chủ tùy chỉnh: ${apiBaseInput.trim()}`
+        : 'Đã đặt lại chế độ Tự động cùng cổng Production (Khuyên dùng).'
     );
   };
 
   return (
-    <motion.div
-      className="glass-panel"
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.5 }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '2rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-          <Settings2 size={32} color="var(--primary)" />
-          <h1 className="title-gradient" style={{ margin: 0 }}>Cấu hình Hệ thống & Mạng LAN</h1>
+    <div style={{ maxWidth: '880px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+          <Settings2 size={24} color="var(--primary-hover)" />
+          <div>
+            <h1 style={{ fontSize: '1.35rem', fontWeight: 700 }}>Cấu hình Hệ thống & Mạng LAN</h1>
+            <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+              Quản lý kết nối nội bộ, thiết bị tính toán và bộ nhớ đệm đặc trưng giọng nói
+            </p>
+          </div>
         </div>
-        <button
-          type="button"
-          onClick={loadStatus}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '0.4rem',
-            padding: '0.5rem 0.9rem',
-            borderRadius: '8px',
-            border: '1px solid var(--border-light)',
-            background: 'rgba(255,255,255,0.06)',
-            color: 'white',
-            cursor: 'pointer',
-          }}
-        >
-          <RefreshCw size={15} className={loading ? 'loader' : ''} />
-          <span>Làm mới</span>
+
+        <button type="button" onClick={reloadStatus} className="btn-secondary">
+          <RefreshCw size={14} className={loading ? 'loader' : ''} />
+          <span>Làm mới trạng thái</span>
         </button>
       </div>
 
-      {/* LAN Access Card */}
-      <div className="input-group">
-        <label className="input-label">
-          <Wifi size={18} color="var(--primary-hover)" />
-          <span>Kết nối qua mạng LAN (Dùng cho các máy khác cùng Wi-Fi / Switch)</span>
-        </label>
-        <div style={{ background: 'rgba(0,0,0,0.25)', padding: '1.25rem', borderRadius: '12px', border: '1px solid var(--border-light)', display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
-          {status?.lan_urls?.length > 0 ? (
-            <>
-              <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>
-                Mở một trong các địa chỉ dưới đây trên trình duyệt của máy tính hoặc điện thoại cùng mạng LAN (toàn bộ API đã được định tuyến qua cùng cổng 5173):
-              </p>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                {status.lan_urls.map((url) => (
-                  <div
-                    key={url}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      padding: '0.65rem 1rem',
-                      borderRadius: '8px',
-                      background: 'rgba(139, 92, 246, 0.12)',
-                      border: '1px solid rgba(139, 92, 246, 0.3)',
-                    }}
-                  >
-                    <code style={{ color: '#e9d5ff', fontSize: '0.95rem' }}>{url}</code>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(url)}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.35rem',
-                        padding: '0.35rem 0.75rem',
-                        borderRadius: '6px',
-                        border: 'none',
-                        background: 'var(--primary)',
-                        color: 'white',
-                        cursor: 'pointer',
-                        fontSize: '0.82rem',
-                      }}
-                    >
-                      {copiedUrl === url ? <Check key="ok" size={14} /> : <Copy key="cp" size={14} />}
-                      <span>{copiedUrl === url ? 'Đã chép' : 'Sao chép'}</span>
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </>
-          ) : (
-            <p style={{ fontSize: '0.9rem', color: '#fda4af' }}>
-              {loading ? 'Đang kiểm tra địa chỉ mạng LAN...' : 'Chưa kết nối được Backend để lấy danh sách IP mạng LAN.'}
-            </p>
-          )}
-          <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-            Mẹo: Nếu đổi mạng Wi-Fi mới và bị Windows Firewall chặn kết nối từ máy khác, hãy chạy file <code>fix_lan_firewall.bat</code> bằng quyền Administrator.
-          </p>
+      {/* Khối Kết nối Mạng LAN */}
+      <div className="studio-card">
+        <div className="section-header">
+          <div className="section-title">
+            <Wifi size={17} color="#22d3ee" />
+            <span>Địa chỉ Truy cập qua Mạng LAN (Wi-Fi / Ethernet nội bộ)</span>
+          </div>
         </div>
+
+        {status?.lan_urls?.length > 0 ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+            <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+              Mở địa chỉ dưới đây trên trình duyệt của máy tính hoặc điện thoại khác cùng mạng LAN. Bản Production đã gộp chung Web UI và API trên cùng 1 cổng nên không lo lỗi lệch cổng:
+            </p>
+            {status.lan_urls.map((url) => (
+              <div
+                key={url}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  padding: '0.65rem 0.95rem',
+                  borderRadius: '10px',
+                  background: 'rgba(139, 92, 246, 0.10)',
+                  border: '1px solid rgba(139, 92, 246, 0.30)',
+                }}
+              >
+                <code style={{ color: '#e9d5ff', fontSize: '0.92rem' }}>{url}</code>
+                <button
+                  type="button"
+                  onClick={() => handleCopy(url)}
+                  className="btn-secondary"
+                  style={{ background: 'var(--primary)', borderColor: 'var(--primary)', color: '#fff' }}
+                >
+                  {copiedUrl === url ? <Check key="ok" size={13} /> : <Copy key="cp" size={13} />}
+                  <span>{copiedUrl === url ? 'Đã chép' : 'Sao chép'}</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p style={{ fontSize: '0.85rem', color: '#fda4af' }}>
+            {loading ? 'Đang dò danh sách địa chỉ IP mạng LAN...' : 'Chưa kết nối được máy chủ để lấy địa chỉ LAN.'}
+          </p>
+        )}
       </div>
 
-      {/* Model & Prompt Cache */}
-      <div className="input-group">
-        <label className="input-label">Mô hình & Bộ nhớ đệm Giọng mẫu</label>
-        <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
+      {/* Khối Phần cứng & Cache */}
+      <div className="studio-card">
+        <div className="section-header">
+          <div className="section-title">
+            <Cpu size={17} color="#a78bfa" />
+            <span>Động cơ AI & Bộ nhớ đệm Giọng mẫu</span>
+          </div>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '0.75rem', alignItems: 'center', marginBottom: '1rem' }}>
           <input
             type="text"
-            className="textarea-custom"
-            style={{ height: '50px', minHeight: 'auto', flex: 1 }}
-            value={`OmniVoice (${status ? `Thiết bị: ${status.active_device?.toUpperCase()} • Đã cache ${status.cached_prompts || 0} giọng` : 'Chưa kết nối'})`}
+            className="control-input"
             readOnly
+            value={
+              status
+                ? `OmniVoice • Thiết bị: ${(status.active_device || 'cpu').toUpperCase()} ${status.gpu_name ? `(${status.gpu_name})` : ''} • Đã cache: ${status.cached_prompts || 0} giọng`
+                : 'Đang kiểm tra trạng thái mô hình...'
+            }
           />
           <button
             type="button"
             onClick={handleClearCache}
             disabled={clearingCache || !status}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.45rem',
-              padding: '0 1.2rem',
-              height: '50px',
-              borderRadius: '12px',
-              border: '1px solid var(--border-light)',
-              background: 'rgba(244, 63, 94, 0.15)',
-              color: '#fda4af',
-              cursor: 'pointer',
-              fontWeight: 600,
-            }}
+            className="btn-secondary"
+            style={{ height: '40px', color: '#fda4af', borderColor: 'rgba(244, 63, 94, 0.35)' }}
           >
-            <Trash2 size={16} />
-            <span>Làm mới Cache Giọng</span>
+            <Trash2 size={14} />
+            <span>Xóa Cache Giọng</span>
           </button>
         </div>
-      </div>
 
-      <div className="input-group">
-        <label className="input-label">Thư mục lưu trữ mẫu giọng</label>
-        <input type="text" className="textarea-custom" style={{ height: '50px', minHeight: 'auto' }} value="./samples" readOnly />
-      </div>
-
-      <div className="input-group" style={{ marginBottom: 0 }}>
-        <label className="input-label">Máy chủ Backend tùy chỉnh (Để trống = Tự động qua Proxy LAN)</label>
-        <div style={{ display: 'flex', gap: '0.75rem' }}>
-          <input
-            type="text"
-            className="textarea-custom"
-            style={{ height: '50px', minHeight: 'auto', flex: 1 }}
-            placeholder="Mặc định để trống (Khuyên dùng) hoặc nhập VD: http://192.168.1.200:8000"
-            value={apiBaseInput}
-            onChange={(e) => setApiBaseInput(e.target.value)}
-          />
-          <button
-            type="button"
-            onClick={handleSaveApiBase}
-            style={{
-              padding: '0 1.25rem',
-              height: '50px',
-              borderRadius: '12px',
-              border: 'none',
-              background: 'var(--primary)',
-              color: 'white',
-              cursor: 'pointer',
-              fontWeight: 600,
-            }}
-          >
-            Lưu
-          </button>
+        <div>
+          <label className="field-label">Máy chủ API tùy chỉnh (Nâng cao — mặc định để trống để tự động cùng cổng)</label>
+          <div style={{ display: 'flex', gap: '0.65rem' }}>
+            <input
+              type="text"
+              className="control-input"
+              placeholder="Mặc định để trống (Khuyên dùng)"
+              value={apiBaseInput}
+              onChange={(e) => setApiBaseInput(e.target.value)}
+            />
+            <button
+              type="button"
+              onClick={handleSaveApiBase}
+              className="btn-secondary"
+              style={{ padding: '0 1.2rem', background: 'rgba(139, 92, 246, 0.22)', color: '#fff' }}
+            >
+              Lưu
+            </button>
+          </div>
         </div>
       </div>
-    </motion.div>
+    </div>
   );
 }

@@ -1,167 +1,115 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-title Cai dat Chaos Studio (Voice Cloning)
-echo ===================================================
-echo     Chaos Studio - Trinh cai dat tu dong
-echo ===================================================
+title Chaos Studio - Cai dat & Dong goi Production
+
+echo ===================================================================
+echo     CHAOS STUDIO v2.5 - TRINH CAI DAT TU DONG ^(PRODUCTION^)
+echo ===================================================================
 echo.
 
-REM Uu tien duong dan Node.js
+REM Uu tien duong dan Node.js chuan va don dep file rac System32 neu co quyen Admin
 if exist "C:\Program Files\nodejs" set "PATH=C:\Program Files\nodejs;%PATH%"
+if exist "C:\Windows\System32\Node.js" del /f /q "C:\Windows\System32\Node.js" >nul 2>&1
 
-REM ===================================================
-REM  KIEM TRA VA CAI DAT PYTHON 3.10
-REM ===================================================
-echo [Kiem tra Python 3.10]...
-set "PY310="
+REM ===================================================================
+REM  [1/4] KIEM TRA VA CAI DAT PYTHON
+REM ===================================================================
+echo [1/4] Kiem tra moi truong Python...
+set "PY_CMD="
 
-REM Thu tim Python 3.10 bang py launcher
 py -3.10 --version >nul 2>&1
 if %errorlevel% equ 0 (
-    set "PY310=py -3.10"
-    echo [+] Tim thay Python 3.10 qua py launcher.
-    goto :python_ok
+    set "PY_CMD=py -3.10"
+    goto :python_ready
 )
 
-REM Thu tim python3.10.exe truc tiep
 where python3.10 >nul 2>&1
 if %errorlevel% equ 0 (
-    set "PY310=python3.10"
-    echo [+] Tim thay python3.10 tren PATH.
-    goto :python_ok
+    set "PY_CMD=python3.10"
+    goto :python_ready
 )
 
-REM Thu tim trong cac duong dan thuong gap
 for %%P in (
     "%LOCALAPPDATA%\Programs\Python\Python310\python.exe"
     "%PROGRAMFILES%\Python310\python.exe"
-    "%PROGRAMFILES(x86)%\Python310\python.exe"
     "C:\Python310\python.exe"
 ) do (
     if exist %%P (
-        set "PY310=%%~P"
-        echo [+] Tim thay Python 3.10 tai %%P
-        goto :python_ok
+        set "PY_CMD=%%~P"
+        goto :python_ready
     )
 )
 
-REM Khong tim thay -> Tu dong cai dat
-echo.
-echo [!] KHONG TIM THAY Python 3.10!
-echo [+] Dang tu dong cai dat Python 3.10 qua winget...
-echo    (Qua trinh nay co the mat vai phut)
-echo.
+REM Neu chua co Python 3.10 nhung da co san .venv hoat dong thi tai su dung
+if exist ".venv\Scripts\python.exe" (
+    set "PY_CMD=%~dp0.venv\Scripts\python.exe"
+    goto :python_ready
+)
+
+echo [!] Khong tim thay Python 3.10. Dang tu dong cai dat qua winget...
 winget install --id Python.Python.3.10 -e --source winget --accept-package-agreements --accept-source-agreements
 if errorlevel 1 (
-    echo.
     echo [LOI] Khong the tu dong cai dat Python 3.10.
-    echo Vui long tai va cai dat thu cong tu: https://www.python.org/downloads/release/python-31011/
-    echo QUAN TRONG: Nho tich vao o "Add Python to PATH" khi cai dat!
+    echo Vui long tai tu https://www.python.org/downloads/release/python-31011/ ^(tich chon Add Python to PATH^).
     pause
-    exit /b
+    exit /b 1
 )
-
-echo.
-echo [+] Da cai dat Python 3.10 thanh cong!
-echo [+] Dang lam moi PATH...
-
-REM Lam moi PATH de nhan dien Python moi cai
 set "PATH=%LOCALAPPDATA%\Programs\Python\Python310\;%LOCALAPPDATA%\Programs\Python\Python310\Scripts\;%PATH%"
-
-REM Kiem tra lai sau khi cai
-py -3.10 --version >nul 2>&1
-if %errorlevel% equ 0 (
-    set "PY310=py -3.10"
-    goto :python_ok
-)
-
-REM Thu duong dan mac dinh cua winget
 if exist "%LOCALAPPDATA%\Programs\Python\Python310\python.exe" (
-    set "PY310=%LOCALAPPDATA%\Programs\Python\Python310\python.exe"
-    goto :python_ok
+    set "PY_CMD=%LOCALAPPDATA%\Programs\Python\Python310\python.exe"
+) else (
+    set "PY_CMD=py -3.10"
 )
 
-echo.
-echo [LOI] Da cai dat nhung khong tim thay Python 3.10.
-echo Vui long DONG CUA SO NAY va mo lai install.bat!
-pause
-exit /b
+:python_ready
+echo [+] Su dung Python: %PY_CMD%
 
-:python_ok
-echo [+] Su dung: %PY310%
-%PY310% --version
+REM ===================================================================
+REM  [2/4] KIEM TRA NODE.JS & DONG GOI GIAO DIEN PRODUCTION (VITE BUILD)
+REM ===================================================================
 echo.
-
-REM ===================================================
-REM  KIEM TRA NODE.JS
-REM ===================================================
-echo [Kiem tra Node.js]...
+echo [2/4] Kiem tra Node.js va dong goi Giao dien Production...
 node -v >nul 2>&1
 if errorlevel 1 (
-    echo [!] CANH BAO: Khong tim thay Node.js!
-    echo [+] Dang thu tu dong cai dat Node.js qua winget...
+    echo [!] Khong tim thay Node.js. Dang tu dong cai dat qua winget...
     winget install --id OpenJS.NodeJS -e --source winget --accept-package-agreements --accept-source-agreements
     if errorlevel 1 (
-        echo [LOI] Khong the tu dong cai dat Node.js. Vui long tai va cai dat thu cong tu https://nodejs.org
+        echo [LOI] Khong the cai dat Node.js. Vui long tai tu https://nodejs.org
         pause
-        exit /b
+        exit /b 1
     )
-    echo [+] Cai dat Node.js thanh cong!
-    echo [!] Vui long DONG CUA SO NAY va mo lai install.bat de tiep tuc!
-    pause
-    exit /b
+    if exist "C:\Program Files\nodejs" set "PATH=C:\Program Files\nodejs;%PATH%"
 )
-echo [+] Node.js da duoc cai dat.
 
-REM ===================================================
-REM  [1/2] CAI DAT FRONTEND
-REM ===================================================
-echo.
-echo ===================================================
-echo [1/2] Dang cai dat thu vien cho Frontend (Giao dien)...
-echo ===================================================
 cd /d "%~dp0frontend"
 call npm install
+if errorlevel 1 (
+    echo [LOI] Loi khi cai dat thu vien Giao dien ^(npm install^).
+    pause
+    exit /b 1
+)
+echo [+] Dang bien dich ban Giao dien Production toi uu ^(frontend\dist^)...
+call npm run build
 cd /d "%~dp0"
 
-REM ===================================================
-REM  [2/2] CAI DAT BACKEND OmniVoice
-REM ===================================================
+REM ===================================================================
+REM  [3/4] CAI DAT BACKEND AI & TU DONG CHON PYTORCH CUDA THEO DRIVER
+REM ===================================================================
 echo.
-echo ===================================================
-echo [2/2] Dang cai dat Backend (OmniVoice)...
-echo ===================================================
-cd /d "%~dp0backend-omni"
+echo [3/4] Cai dat thu vien AI OmniVoice ^& DSP phan tich am hoc...
 
-REM Kiem tra venv co ton tai va dung Python version khong
-set "NEED_NEW_VENV=0"
-if not exist "venv" (
-    set "NEED_NEW_VENV=1"
-) else (
-    venv\Scripts\python.exe --version 2>nul | findstr /C:"3.10" >nul
-    if errorlevel 1 (
-        echo [!] Phat hien venv dang dung Python SAI version! Dang xoa va tao lai...
-        rmdir /s /q venv
-        set "NEED_NEW_VENV=1"
+set "TARGET_VENV=%~dp0backend-omni\venv"
+if not exist "backend-omni\venv\Scripts\python.exe" (
+    if exist ".venv\Scripts\python.exe" (
+        set "TARGET_VENV=%~dp0.venv"
+    ) else (
+        echo [+] Dang khoi tao moi truong ao backend-omni\venv...
+        "%PY_CMD%" -m venv "%~dp0backend-omni\venv"
     )
 )
 
-if "%NEED_NEW_VENV%"=="1" (
-    echo [+] Dang tao moi truong ao voi Python 3.10...
-    %PY310% -m venv venv
-    if errorlevel 1 (
-        echo [LOI] Khong the tao moi truong ao. Kiem tra lai Python 3.10.
-        pause
-        exit /b
-    )
-)
-
-echo [+] Dang cai dat cac thu vien Python cho OmniVoice...
-call venv\Scripts\activate.bat
-python -m pip install --upgrade pip
-
-REM Tu dong chon ban CUDA phu hop voi Driver NVIDIA tren may
+REM Tu dong nhan dien phien ban NVIDIA Driver de chon ban CUDA tuong thich nhat
 set "CUDA_URL=https://download.pytorch.org/whl/cu124"
 for /f "usebackq tokens=1 delims=." %%D in (`nvidia-smi --query-gpu=driver_version --format=csv,noheader 2^>nul`) do (
     if %%D GEQ 580 (
@@ -170,23 +118,35 @@ for /f "usebackq tokens=1 delims=." %%D in (`nvidia-smi --query-gpu=driver_versi
         set "CUDA_URL=https://download.pytorch.org/whl/cu126"
     )
 )
+echo [+] Moi truong Python: %TARGET_VENV%
+echo [+] Kenh PyTorch CUDA phu hop voi Driver: %CUDA_URL%
 
+call "%TARGET_VENV%\Scripts\activate.bat"
+python -m pip install --upgrade pip
 pip install fastapi uvicorn python-multipart soundfile scipy librosa
-pip install torch torchaudio --extra-index-url %CUDA_URL%
+pip install --upgrade torch torchaudio --index-url %CUDA_URL%
 pip install omnivoice
-if errorlevel 1 (
-    echo.
-    echo [CANH BAO] Co loi khi cai dat mot so thu vien, dang thu cai lai...
-    pip install -r requirements.txt
-)
 call deactivate
-cd /d "%~dp0"
+
+REM ===================================================================
+REM  [4/4] CAU HINH TUONG LUA WINDOWS CHO MANG LAN (NEU CO QUYEN ADMIN)
+REM ===================================================================
+echo.
+echo [4/4] Kiem tra quyen mo cong mang LAN ^(TCP 5173^) tren Windows Firewall...
+net session >nul 2>&1
+if %errorlevel% equ 0 (
+    netsh advfirewall firewall delete rule name="Chaos Studio Production LAN (TCP 5173)" >nul 2>&1
+    netsh advfirewall firewall add rule name="Chaos Studio Production LAN (TCP 5173)" dir=in action=allow protocol=TCP localport=5173 remoteip=localsubnet profile=any >nul
+    powershell -NoProfile -Command "Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' -and $_.DisplayName -match '^(python|python\.exe|node|node\.exe)$' } | Disable-NetFirewallRule -ErrorAction SilentlyContinue"
+    echo [+] Da mo cong mang LAN 5173 tren Windows Firewall thanh cong!
+) else (
+    echo [i] Luu y: Neu can mo tuong lua cho may khac trong mang LAN truy cap,
+    echo     ban co the click chuot phai vao install.bat -^> "Run as administrator" 1 lan.
+)
 
 echo.
-echo ===================================================
-echo  HOAN TAT CAI DAT CHAOS STUDIO!
-echo ===================================================
-echo.
-echo Ban co the chay file start.bat de khoi dong ung dung ngay bay gio.
-echo.
+echo ===================================================================
+echo   HOAN TAT CAI DAT BAN PRODUCTION CHAOS STUDIO!
+echo   Hay chay file start.bat de bat dau su dung ngay.
+echo ===================================================================
 pause
