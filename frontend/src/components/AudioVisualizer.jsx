@@ -58,7 +58,8 @@ export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
 
     const dpr = window.devicePixelRatio || 1;
     const width = canvas.clientWidth || 640;
-    const height = 142;
+    const isCompact = width < 440;
+    const height = isCompact ? 124 : 142;
     canvas.width = Math.floor(width * dpr);
     canvas.height = Math.floor(height * dpr);
 
@@ -137,7 +138,7 @@ export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
     const dur = analysisData.metrics?.duration_sec || 0;
     ctx.fillStyle = 'rgba(148, 163, 184, 0.78)';
     ctx.textBaseline = 'top';
-    const ticks = 5;
+    const ticks = isCompact ? 3 : 5;
     for (let t = 0; t <= ticks; t++) {
       const frac = t / ticks;
       const x = padLeft + frac * plotW;
@@ -153,7 +154,8 @@ export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
 
     const dpr = window.devicePixelRatio || 1;
     const width = canvas.clientWidth || 640;
-    const height = 165;
+    const isCompact = width < 440;
+    const height = isCompact ? 148 : 165;
     canvas.width = Math.floor(width * dpr);
     canvas.height = Math.floor(height * dpr);
 
@@ -193,7 +195,9 @@ export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
         ctx.fillText(`${db}dB`, padLeft - 6, y);
       });
 
-      const freqTicks = [500, 2000, 4000, 6000, 8000, 10000, 12000].filter((f) => f <= nyquist);
+      const freqTicks = (isCompact ? [1000, 4000, 8000, 12000] : [500, 2000, 4000, 6000, 8000, 10000, 12000]).filter(
+        (f) => f <= nyquist
+      );
       ctx.textBaseline = 'top';
       freqTicks.forEach((f) => {
         const x = padLeft + (f / nyquist) * plotW;
@@ -310,20 +314,26 @@ export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
     }
   }, [analysisData, spectrumMode, canvasWidth]);
 
+  const isMobileCanvas = canvasWidth > 0 && canvasWidth < 440;
+
   return (
     <div ref={containerRef} style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
       <div className="chart-box">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.4rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem', marginBottom: '0.4rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.8rem', fontWeight: 600 }}>
-            <Activity size={15} color="#38bdf8" />
-            <span>Biểu đồ Dạng sóng (Waveform — Biên độ theo Thời gian)</span>
+            <Activity size={15} color="#38bdf8" style={{ flexShrink: 0 }} />
+            <span>Biểu đồ Dạng sóng (Waveform — Biên độ / Thời gian)</span>
           </div>
           <span className="readonly-badge">
             <Eye size={11} />
             <span>Chỉ xem</span>
           </span>
         </div>
-        <canvas ref={waveformCanvasRef} className="view-only-canvas" style={{ height: '142px' }} />
+        <canvas
+          ref={waveformCanvasRef}
+          className="view-only-canvas"
+          style={{ height: isMobileCanvas ? '124px' : '142px' }}
+        />
       </div>
 
       <div className="chart-box">
@@ -338,15 +348,15 @@ export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.8rem', fontWeight: 600 }}>
-            <BarChart3 size={15} color="#2dd4bf" />
+            <BarChart3 size={15} color="#2dd4bf" style={{ flexShrink: 0 }} />
             <span>
               {spectrumMode === 'fft'
-                ? 'Phổ Tần số Giọng nói (FFT — Cường độ dBFS / Tần số Hz)'
+                ? 'Phổ Tần số Giọng nói (FFT — dBFS / Hz)'
                 : 'Ảnh Phổ Thời gian – Tần số (Ocean Spectrogram)'}
             </span>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
             <div className="segmented-tabs">
               <button
                 type="button"
@@ -369,7 +379,11 @@ export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
             </span>
           </div>
         </div>
-        <canvas ref={spectrumCanvasRef} className="view-only-canvas" style={{ height: '165px' }} />
+        <canvas
+          ref={spectrumCanvasRef}
+          className="view-only-canvas"
+          style={{ height: isMobileCanvas ? '148px' : '165px' }}
+        />
       </div>
     </div>
   );

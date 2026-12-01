@@ -15,14 +15,15 @@
  * ============================================================================
  */
 
-let sharedAudioCtx = null;
-
-function getAudioContext() {
-  if (!sharedAudioCtx) {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    sharedAudioCtx = new Ctx();
+function createOfflineDecoder(targetSampleRate = 24000) {
+  const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (OfflineCtx) {
+    // Giải mã ở đúng tần số gốc 24kHz của OmniVoice (không bị card âm thanh 48kHz kéo giãn nửa phải biểu đồ FFT,
+    // đồng thời không chiếm thiết bị âm thanh phần cứng hay bị khóa Autoplay trên iOS/Android)
+    return new OfflineCtx(1, 1, targetSampleRate);
   }
-  return sharedAudioCtx;
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  return new Ctx();
 }
 
 /**
@@ -80,7 +81,8 @@ function fftInPlace(real, imag) {
  */
 export async function analyzeAudioBlobForCharts(blob, serverMetrics = null, waveformColumns = 220) {
   const arrayBuffer = await blob.arrayBuffer();
-  const ctx = getAudioContext();
+  const targetSr = serverMetrics?.sample_rate || 24000;
+  const ctx = createOfflineDecoder(targetSr);
   const audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
 
   const sr = audioBuffer.sampleRate;

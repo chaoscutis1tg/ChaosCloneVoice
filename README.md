@@ -6,13 +6,20 @@
 
 ## 1. Tính năng nổi bật
 
-- **Chạy ngầm bền vững (Persistent Background Jobs)**: Dù đang tạo 1 câu hay hàng chục câu mà bạn chuyển tab, nhấn F5 hay tắt hẳn trình duyệt đi ra ngoài, máy chủ vẫn tiếp tục tổng hợp đến khi xong 100% và tự động khôi phục đầy đủ âm thanh + biểu đồ ngay khi bạn mở lại trang.
-- **Lồng tiếng AI Tiếng Việt sạch tạp âm**: Kết hợp mô hình **OmniVoice**, nhận diện giọng mẫu **Whisper ASR Tiếng Việt**, lọc thông cao Butterworth `80 Hz`, lọc phổ **Wiener Spectral Gate** và bộ giới hạn đỉnh **Soft-Limiter** chống rè/vỡ tiếng khi xuất WAV `16-bit PCM`.
+- **Diễn xuất Cảm xúc Đa Sắc Thái & Ngắt nghỉ Chính xác (Giữ 100% Giọng Mẫu Gốc)**:
+  - **7 Sắc thái diễn xuất**: *Bình thường, Vui vẻ, Tức giận, Buồn trầm, Khóc nghẹn • Sụt sịt, Ngạc nhiên, Thì thầm* — tự động điều phối tốc độ, nhịp ngắt câu và vi động lực học bảo toàn Formant ngay cả khi nhân vật chỉ có 1 file mẫu `normal.wav` duy nhất.
+  - **Thanh Thẻ Diễn Xuất & Ngắt Nghỉ 1 chạm**: Bấm chèn trực tiếp `[sụt sịt]`, `[nghẹn giọng]` *(rung thanh quản 5.8Hz nén khóc)*, `[thở dài]`, `[cười]`, `[hừ giọng]`, `[ngạc nhiên]`, `[nghỉ 0.5s]`, `[nghỉ 1s]` ngay tại vị trí con trỏ kịch bản, kết hợp **Khóa Seed ổn định** chống trôi màu giọng ở câu dài.
+- **Bám sát giọng mẫu tối đa & Chống giọng Robot / Kim loại (Anti-Robotic Suite)**:
+  - **Xem & chỉnh sửa Lời mẫu gốc (`Ref Transcript`)**: Cho phép xem câu thoại Whisper tự nhận diện từ file mẫu và chỉnh sửa chuẩn 100% dấu câu Tiếng Việt cho từng nhân vật, giúp AI căn chỉnh âm vị chính xác tuyệt đối.
+  - **3 Chế độ Preset thông minh**: Chọn nhanh **Tự nhiên (Chống Robot)**, **Bám sát mẫu (Giống gốc nhất)** hoặc **Studio Nét cao (56 bước)**, kèm ngăn kéo **Tinh chỉnh nâng cao** (`CFG Guidance`, `Diffusion Steps`, `Micro-shimmer thanh quản`).
+  - **Giữ trọn độ ấm ngực `55 Hz` & Khớp màu âm mẫu (`LTAS Timbre Matching ±3dB`)**: Bảo toàn dải trầm tự nhiên `55–80 Hz` của giọng thật, nối khoảng thở mượt `15ms` raised-cosine, kết hợp cân bằng đường bao phổ trung bình dài hạn và khử gắt dải `3.2–4.8 kHz`.
+  - **Bộ đọc Số, Ngày tháng, Giờ, Tiền tệ & `%` Tiếng Việt tự nhiên**: Tự động chuyển `15/08/2026`, `14h30`, `150k`, `500.000đ`, `15%`, chữ IN HOA và viết tắt thành lời đọc Tiếng Việt chuẩn trước khi đưa vào mô hình AI.
+- **Tự động nhận diện mọi dòng Card đồ họa GPU & Driver (`install.bat` & `start.bat`)**: Tự động dò tên Card (RTX 50-series Blackwell, RTX 40/30/20-series, GTX hoặc máy chỉ dùng CPU Intel/AMD) và phiên bản NVIDIA Driver để cài/đồng bộ chính xác kênh PyTorch (`cu130`, `cu128`, `cu126`, `cu124`, `cu121` hoặc `cpu`) khi mang sang bất kỳ máy nào.
+- **Chạy ngầm bền vững & Nút Xóa Cache 1 chạm**: Dù đang tạo 1 câu hay hàng chục câu mà bạn chuyển tab, nhấn F5 hay tắt trình duyệt, máy chủ vẫn chạy đến khi xong 100%; kèm nút **Xóa Cache** làm sạch tức thì bộ nhớ đệm giọng nói tránh lẫn âm cũ.
 - **Trạm Giám Sát Sóng Âm & Phổ Tần Số (Chế độ Chỉ Xem - View Only)**:
-  - **Biểu đồ dạng sóng (Waveform Envelope)**: Quan sát biên độ `[-1.0 .. +1.0]` theo trục thời gian thực kèm kim chỉ vị trí phát (Playhead).
-  - **Biểu đồ Phổ tần số FFT (`dBFS / Hz`) & Ảnh phổ nhiệt (`Spectrogram`)**: Quan sát trực quan phân bố hài âm từ `40 Hz – 12,000 Hz` và vạch trọng tâm phổ cho cả **Giọng AI Clone** lẫn **Giọng Mẫu Tham Chiếu**.
-- **Bảng thông số âm học đầy đủ**: Đo chính xác Cao độ thanh quản cơ bản `F0 (Hz)`, Trọng tâm & Dải thông phổ `85% Rolloff (Hz)`, Biên độ Đỉnh `Peak (dBFS)`, Năng lượng hiệu dụng `RMS (dBFS)`, Độ sạch tín hiệu `SNR (dB)`, Độ động `Crest Factor (dB)` và Tỷ trọng 3 dải tần `Trầm / Trung thoại / Cao sáng (%)`.
-- **Kết nối mạng LAN siêu ổn định trên 1 cổng duy nhất (`:5173`)**: Bản Production gộp chung Web UI đã đóng gói tối ưu và REST API trên cùng một cổng `5173`, hỗ trợ chuẩn `Private Network Access` giúp mọi máy tính và điện thoại cùng Wi-Fi/Switch truy cập mượt mà.
+  - **Biểu đồ dạng sóng (Waveform Envelope)**, **Phổ tần số FFT (`dBFS / Hz`)** & **Ảnh phổ nhiệt (`Spectrogram`)** tông Xanh Biển Nhẹ.
+  - **Bảng thông số âm học đầy đủ**: Đo chính xác `Pitch F0 (Hz)`, `Spectral Centroid & 85% Rolloff (Hz)`, `Peak (dBFS)`, `RMS (dBFS)`, `SNR (dB)`, `Crest Factor (dB)` và Tỷ trọng 3 dải tần `Trầm / Trung thoại / Cao sáng (%)`.
+- **Kết nối Đa Dải Mạng (`192.168.1.x`, `192.168.2.x`, `10.x.x.x`, VLAN & VPN) & Tương thích Đa Phương Tiện**: Tự động cấu hình Windows Firewall chế độ toàn dải (`RemoteIP=Any`, `Edge=Yes`), hỗ trợ Private Network Access và giao diện chuẩn Responsive kèm hiệu ứng Animation sóng âm thời gian thực trên cả Màn hình 4K, Laptop, iPad và Điện thoại di động.
 
 ---
 
@@ -82,8 +89,9 @@ ChaosCloneVoice/
         │   ├── VoiceSelector.jsx    # [Component Nhân vật] Chọn giọng, xem phổ mẫu gốc & tải lên giọng mới
         │   ├── TuningPanel.jsx      # [Component Tinh chỉnh] Điều chỉnh Thiết bị, Tốc độ, Ngữ điệu & Khử tạp âm
         │   ├── AudioVisualizer.jsx  # [Component Đồ thị] Vẽ Canvas Retina cho Dạng sóng & Phổ FFT/Spectrogram (Chỉ xem)
+        │   ├── OceanAudioPlayer.jsx # [Component Trình phát] Trình phát âm thanh Dark Ocean đồng bộ Sóng âm & Nghe liền mạch
         │   ├── AcousticMetricsGrid.jsx # [Component Thông số] Lưới 6 chỉ số kỹ thuật & thanh năng lượng 3 dải tần
-        │   └── BatchResultCard.jsx  # [Component Hàng loạt] Thẻ kết quả câu thoại kèm Mini-Waveform chỉ xem
+        │   └── BatchResultCard.jsx  # [Component Hàng loạt] Thẻ kết quả gọn kèm Tạo lại từng câu & Mini-Waveform
         ├── layouts/
         │   └── DashboardLayout.jsx  # [Layout Khung] Thanh điều hướng gọn nhẹ (có sẵn mốc bật tab mở rộng)
         └── pages/

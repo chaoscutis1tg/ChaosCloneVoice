@@ -9,6 +9,7 @@
 
 import { useState } from 'react';
 import { Wifi, Copy, Check, AlertTriangle, X, Trash2, Loader2 } from 'lucide-react';
+import { copyTextSafe } from '../services/api';
 
 export default function StudioHeader({ serverStatus, onClearAllCache, isClearingCache, cacheClearedDone }) {
   const [copied, setCopied] = useState(false);
@@ -17,12 +18,10 @@ export default function StudioHeader({ serverStatus, onClearAllCache, isClearing
 
   const handleCopyLan = async () => {
     if (!primaryLanUrl) return;
-    try {
-      await navigator.clipboard.writeText(primaryLanUrl);
+    const ok = await copyTextSafe(primaryLanUrl);
+    if (ok) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
-      window.prompt('Sao chép địa chỉ mạng LAN:', primaryLanUrl);
     }
   };
 
@@ -43,24 +42,31 @@ export default function StudioHeader({ serverStatus, onClearAllCache, isClearing
           gap: '0.65rem',
         }}
       >
-        <div>
-          <h1 style={{ fontSize: '1.3rem', fontWeight: 700, letterSpacing: '-0.02em', color: '#f0f9ff' }}>
+        <div style={{ minWidth: 0 }}>
+          <h1
+            style={{
+              fontSize: 'clamp(1.08rem, 2.2vw, 1.32rem)',
+              fontWeight: 700,
+              letterSpacing: '-0.02em',
+              color: '#f0f9ff',
+            }}
+          >
             Phòng Thu & Phân Tích Giọng Thoại AI
           </h1>
-          <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-            Sao chép giọng nói Tiếng Việt tự nhiên • Chạy ngầm bền vững • Phân tích Sóng âm & Phổ tần số
+          <p style={{ fontSize: '0.81rem', color: 'var(--text-muted)', marginTop: '0.15rem', lineHeight: 1.45 }}>
+            Sao chép giọng nói Tiếng Việt giàu cảm xúc • Chạy ngầm bền vững • Tương thích đa thiết bị & đa dải mạng
           </p>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.48rem', maxWidth: '100%' }}>
           <div
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '0.42rem',
+              gap: '0.45rem',
               padding: '0.35rem 0.75rem',
               borderRadius: '999px',
-              fontSize: '0.76rem',
+              fontSize: '0.75rem',
               fontWeight: 500,
               whiteSpace: 'nowrap',
               background: 'rgba(12, 22, 36, 0.85)',
@@ -69,12 +75,10 @@ export default function StudioHeader({ serverStatus, onClearAllCache, isClearing
             }}
           >
             <span
+              className="status-beacon"
               style={{
-                width: '7px',
-                height: '7px',
-                borderRadius: '50%',
                 background: statusColor,
-                boxShadow: `0 0 7px ${statusColor}`,
+                boxShadow: `0 0 8px ${statusColor}`,
               }}
             />
             <span>

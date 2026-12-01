@@ -30,9 +30,13 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .config import FRONTEND_DIST_DIR
+from .config import DEFAULT_APP_PORT, FRONTEND_DIST_DIR
 from .engine import voice_engine
-from .network import apply_cuda_cpu_fallback_guard, configure_lan_cors
+from .network import (
+    apply_cuda_cpu_fallback_guard,
+    configure_lan_cors,
+    ensure_multisubnet_firewall_rule,
+)
 from .routes import router as api_router
 
 apply_cuda_cpu_fallback_guard()
@@ -49,7 +53,9 @@ def create_app() -> FastAPI:
 
     @application.on_event("startup")
     def _on_startup() -> None:
-        voice_engine.initialize()
+        # Đảm bảo tường lửa đa dải mạng được mở 1 lần duy nhất lúc khởi động và nạp AI ở luồng nền
+        ensure_multisubnet_firewall_rule(DEFAULT_APP_PORT)
+        voice_engine.start_background_load()
 
     # Phục vụ giao diện tĩnh bản Production nếu thư mục `frontend/dist` đã được build
     assets_dir = os.path.join(FRONTEND_DIST_DIR, "assets")
@@ -70,8 +76,15 @@ def create_app() -> FastAPI:
                 candidate = os.path.abspath(os.path.join(FRONTEND_DIST_DIR, full_path))
                 if candidate.startswith(os.path.abspath(FRONTEND_DIST_DIR)) and os.path.isfile(candidate):
                     return FileResponse(candidate)
-            # Mọi đường dẫn điều hướng React Router trả về index.html
-            return FileResponse(index_html)
+            # Mọi đường dẫn điều hướng React Router trả về index.html (luôn lấy bản mới nhất không lưu cache cũ)
+            return FileResponse(
+                index_html,
+                headers={
+                    "Cache-Control": "no-cache, no-store, must-revalidate",
+                    "Pragma": "no-cache",
+                    "Expires": "0",
+                },
+            )
 
     return application
 

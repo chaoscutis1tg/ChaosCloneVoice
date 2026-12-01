@@ -27,7 +27,7 @@ if exist "%~dp0.venv\Scripts\python.exe" (
 goto :need_install
 
 :check_uvicorn
-"%BACKEND_VENV%\Scripts\python.exe" -c "import uvicorn, fastapi" >nul 2>&1
+"%BACKEND_VENV%\Scripts\python.exe" -c "import uvicorn, fastapi, omnivoice" >nul 2>&1
 if not errorlevel 1 goto :venv_ok
 
 :need_install
@@ -46,6 +46,34 @@ if "%BACKEND_VENV%"=="" (
 :venv_ok
 set "VENV_PY=%BACKEND_VENV%\Scripts\python.exe"
 
+REM Kiem tra tu dong: Neu may co Card GPU NVIDIA nhung PyTorch dang lech phien ban Driver (VD khi chuyen sang may khac)
+cd /d "%~dp0backend-omni"
+"%VENV_PY%" -m app.network check-pytorch-mismatch
+if errorlevel 2 goto :auto_sync_gpu
+goto :gpu_checked
+
+:auto_sync_gpu
+echo.
+echo [!] Phat hien Card do hoa GPU chua dong bo voi phien ban PyTorch hien tai!
+"%VENV_PY%" --version 2>nul | findstr /C:"3.10" >nul
+if errorlevel 1 goto :rebuild_py310_gpu
+
+echo [+] Dang tu dong cai dat goi PyTorch CUDA tuong thich nhat voi Card va Driver cua may...
+"%VENV_PY%" -m app.network install-pytorch
+goto :gpu_checked
+
+:rebuild_py310_gpu
+echo [+] Dang khoi tao moi truong Python 3.10 chuan de bat tang toc GPU CUDA cho may nay...
+cd /d "%~dp0"
+call "%~dp0install.bat" __CHAOS_SUBCALL__
+if exist "%~dp0backend-omni\venv\Scripts\python.exe" (
+    set "BACKEND_VENV=%~dp0backend-omni\venv"
+    set "VENV_PY=%~dp0backend-omni\venv\Scripts\python.exe"
+)
+
+:gpu_checked
+cd /d "%~dp0"
+
 REM Dam bao ban build giao dien Production (frontend\dist) luon san sang
 if exist "%~dp0frontend\dist\index.html" goto :dist_ok
 echo [+] Dang dong goi giao dien Production lan dau...
@@ -60,7 +88,7 @@ cd /d "%~dp0backend-omni"
 REM Lay dia chi IP mang LAN vat ly chinh xac qua module network.py
 set "LAN_IP=localhost"
 set "TMP_IP_FILE=%TEMP%\chaos_lan_ip.txt"
-"%VENV_PY%" -c "from app.network import get_lan_ipv4_list; ips=get_lan_ipv4_list(); print(ips[0] if ips else 'localhost')" > "%TMP_IP_FILE%" 2>nul
+"%VENV_PY%" -m app.network lan-ip > "%TMP_IP_FILE%" 2>nul
 if exist "%TMP_IP_FILE%" (
     set /p LAN_IP=<"%TMP_IP_FILE%"
     del /f /q "%TMP_IP_FILE%" >nul 2>&1
@@ -72,6 +100,9 @@ echo ===================================================================
 echo   - Moi truong Python     : %BACKEND_VENV%
 echo   - Truy cap tren may nay : http://localhost:%CHAOS_PORT%
 echo   - Truy cap qua mang LAN : http://%LAN_IP%:%CHAOS_PORT%
+echo ===================================================================
+"%VENV_PY%" -m app.network gpu-status
+"%VENV_PY%" -m app.network ensure-firewall %CHAOS_PORT%
 echo ===================================================================
 echo   Dang khoi tao mo hinh AI OmniVoice va Whisper ASR...
 echo   Trinh duyet se tu dong mo ngay khi may chu san sang.
@@ -85,8 +116,8 @@ REM Giai phong phien may chu cu tren cong 5173 (neu con chay ngam) de tranh xung
 REM Chay ngam luong tu mo trinh duyet ngay khi may chu san sang
 start "" /b "%VENV_PY%" -c "from app.network import wait_and_open_browser; wait_and_open_browser(%CHAOS_PORT%)"
 
-REM Chay may chu hop nhat (phuc vu ca Giao dien Web + REST API tren cong 5173)
-"%VENV_PY%" -m uvicorn main_omni:app --host 0.0.0.0 --port %CHAOS_PORT%
+REM Chay may chu hop nhat ho tro Da Dai Mang / NAT / Router phu (0.0.0.0 + Proxy Headers)
+"%VENV_PY%" -m uvicorn main_omni:app --host 0.0.0.0 --port %CHAOS_PORT% --proxy-headers --forwarded-allow-ips=* --timeout-keep-alive 65
 
 echo.
 echo ===================================================================

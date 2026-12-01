@@ -108,42 +108,40 @@ if errorlevel 1 goto :err_venv
 :venv_ready
 set "VENV_PY=%TARGET_VENV%\Scripts\python.exe"
 
-REM Dung chinh Python trong venv de do phien ban NVIDIA Driver va in ra kenh CUDA chuan
-set "CUDA_URL=https://download.pytorch.org/whl/cu124"
-set "TMP_CUDA_FILE=%TEMP%\chaos_cuda_url.txt"
-"%VENV_PY%" -c "import shutil,subprocess; u='https://download.pytorch.org/whl/cu124'; smi=shutil.which('nvidia-smi'); out=subprocess.run([smi,'--query-gpu=driver_version','--format=csv,noheader'],capture_output=True,text=True) if smi else None; v=(out.stdout.strip().splitlines() or ['0'])[0].split('.')[0] if out else '0'; m=int(v) if v.isdigit() else 0; print('https://download.pytorch.org/whl/cu130' if m>=580 else ('https://download.pytorch.org/whl/cu126' if m>=560 else u))" > "%TMP_CUDA_FILE%" 2>nul
-if exist "%TMP_CUDA_FILE%" (
-    set /p CUDA_URL=<"%TMP_CUDA_FILE%"
-    del /f /q "%TMP_CUDA_FILE%" >nul 2>&1
-)
-
-echo [+] Moi truong Python : %TARGET_VENV%
-echo [+] Kenh PyTorch CUDA : %CUDA_URL%
+echo [+] Moi truong Python   : %TARGET_VENV%
 echo.
 
 "%VENV_PY%" -m pip install --upgrade pip
 "%VENV_PY%" -m pip install fastapi uvicorn python-multipart soundfile scipy librosa
-"%VENV_PY%" -m pip install --upgrade torch torchaudio --index-url %CUDA_URL%
+
+REM Tu dong nhan dien moi dong Card do hoa GPU/Driver (RTX 20/30/40/50, GTX hoac CPU) va cai PyTorch tuong thich
+cd /d "%~dp0backend-omni"
+"%VENV_PY%" -m app.network install-pytorch
+if errorlevel 1 goto :err_pytorch
+
 "%VENV_PY%" -m pip install omnivoice
-"%VENV_PY%" -c "import torch; print('[+] Kiem tra GPU CUDA:', torch.cuda.is_available(), '-', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'Chay che do CPU')"
+"%VENV_PY%" -m app.network gpu-status
+cd /d "%~dp0"
 
 REM ===================================================================
-REM  [4/4] CAU HINH TUONG LUA WINDOWS CHO MANG LAN (NEU CO QUYEN ADMIN)
+REM  [4/4] CAU HINH TUONG LUA WINDOWS DA DAI MANG (MULTI-SUBNET LAN/VLAN/VPN)
 REM ===================================================================
 echo.
-echo [4/4] Kiem tra quyen mo cong mang LAN 5173 tren Windows Firewall...
+echo [4/4] Mo cong ket noi Da Dai Mang (192.168.1.x, 192.168.2.x, 10.x.x.x, VLAN, VPN)...
 net session >nul 2>&1
 if errorlevel 1 goto :no_admin_fw
 
 netsh advfirewall firewall delete rule name="Chaos Studio Production LAN 5173" >nul 2>&1
-netsh advfirewall firewall add rule name="Chaos Studio Production LAN 5173" dir=in action=allow protocol=TCP localport=5173 remoteip=localsubnet profile=any >nul
+netsh advfirewall firewall add rule name="Chaos Studio Production LAN 5173" dir=in action=allow protocol=TCP localport=5173,8000 remoteip=any edge=yes profile=any >nul
+netsh advfirewall firewall delete rule name="Chaos Studio Python MultiSubnet" >nul 2>&1
+netsh advfirewall firewall add rule name="Chaos Studio Python MultiSubnet" dir=in action=allow program="%VENV_PY%" remoteip=any edge=yes profile=any >nul
 powershell -NoProfile -Command "Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' -and ($_.DisplayName -eq 'python.exe' -or $_.DisplayName -eq 'python' -or $_.DisplayName -eq 'node.exe') } | Disable-NetFirewallRule -ErrorAction SilentlyContinue"
-echo [+] Da mo cong mang LAN 5173 tren Windows Firewall thanh cong!
+echo [+] Da mo cong 5173 cho TOAN BO cac dai mang (RemoteIP=Any, Edge=Yes) thanh cong!
 goto :install_done
 
 :no_admin_fw
-echo [i] Luu y: Neu muon mo tuong lua cho may khac trong mang LAN truy cap,
-echo     ban co the click chuot phai vao install.bat chon "Run as administrator" 1 lan.
+echo [i] Luu y: De cac may o KHAC dai mang (VD: 192.168.2.x, 10.x.x.x) truy cap duoc,
+echo     hay click chuot phai vao start.bat hoac install.bat chon "Run as administrator" 1 lan.
 
 :install_done
 echo.
@@ -184,5 +182,12 @@ exit /b 1
 :err_venv
 echo.
 echo [LOI] Khong the tao moi truong ao Python 3.10!
+pause
+exit /b 1
+
+:err_pytorch
+cd /d "%~dp0"
+echo.
+echo [LOI] Khong the tai va cai dat goi PyTorch cho phan cung may nay! Vui long kiem tra ket noi mang.
 pause
 exit /b 1

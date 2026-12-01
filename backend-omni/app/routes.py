@@ -1,23 +1,20 @@
 """
 ================================================================================
-MODULE: routes.py (Định nghĩa REST API cho Giao diện Studio, Chạy Ngầm & Mạng LAN)
+MODULE: routes.py (Định nghĩa REST API cho Giao diện Studio, Lời Mẫu & Chạy Ngầm)
 ĐÂY LÀ MODULE GÌ:
     Tập hợp toàn bộ các API Endpoint giao tiếp với Frontend dưới tiền tố `/api`:
     - `GET  /api/status`                     : Trạng thái AI, GPU/CPU, IP LAN & tác vụ chạy ngầm.
-    - `POST /api/cache/clear`                : Làm mới bộ nhớ đệm đặc trưng giọng mẫu.
+    - `POST /api/cache/clear`                : Làm mới toàn diện bộ nhớ đệm giọng nói & RAM/GPU.
     - `GET  /api/profiles`                   : Lấy danh sách hồ sơ nhân vật và biểu cảm.
-    - `POST /api/profiles`                   : Tạo mới hoặc thêm biểu cảm cho nhân vật.
+    - `POST /api/profiles`                   : Tạo mới hoặc thêm biểu cảm (+ lời mẫu gốc) cho nhân vật.
+    - `GET  /api/profiles/transcript`        : Xem hoặc tự nhận diện lời thoại gốc (`ref_text`) của mẫu.
+    - `PUT  /api/profiles/transcript`        : Lưu lời thoại gốc chuẩn xác do người dùng chỉnh sửa.
     - `GET  /api/reference-audio`            : Xem mẫu giọng gốc kèm thông số âm học.
     - `POST /api/jobs`                       : Khởi chạy tác vụ tạo giọng ngầm bền vững (Đơn / Hàng loạt).
     - `GET  /api/jobs/latest`                : Tự khôi phục tiến trình đang chạy / vừa xong khi mở lại trang.
     - `GET  /api/jobs/{job_id}`              : Theo dõi tiến độ thời gian thực của tác vụ.
     - `GET  /api/jobs/{job_id}/items/{idx}/audio` : Phát/tải file WAV kết quả kèm Header thông số âm học.
     - `GET  /api/jobs/{job_id}/zip`          : Tải trọn bộ file ZIP cho chế độ Hàng loạt.
-    - `POST /api/clone`                      : API đồng bộ trực tiếp (giữ tương thích cho script ngoài).
-
-HƯỚNG PHÁT TRIỂN TIẾP:
-    - Thêm nhóm route `/api/image/*` và `/api/video/*` trong các file router riêng biệt
-      rồi gắn vào `main.py` khi phát triển tính năng Tạo Ảnh / Tạo Video AI.
 ================================================================================
 """
 
@@ -30,20 +27,26 @@ import soundfile as sf
 import torch
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel
 
 from .audio_analyzer import analyze_audio_signal, encode_metrics_header
 from .audio_dsp import clean_and_trim_reference, load_mono_waveform
 from .config import DEFAULT_APP_PORT, DEFAULT_SAMPLE_RATE, SAMPLES_DIR
 from .engine import voice_engine
 from .job_manager import job_manager
-from .network import get_lan_ipv4_list
+from .network import get_cached_network_and_firewall, get_lan_ipv4_list
 
 router = APIRouter(prefix="/api", tags=["Voice Studio API"])
 
 
+class TranscriptUpdatePayload(BaseModel):
+    sample_name: str
+    emotion: str = "normal"
+    transcript: str = ""
+
+
 @router.get("/status")
 async def get_system_status(request: Request):
-    """Trả về trạng thái mô hình, tiến trình chạy ngầm, cảnh báo GPU và địa chỉ mạng LAN."""
     host_header = request.headers.get("host", "")
     port = DEFAULT_APP_PORT
     if ":" in host_header:
@@ -54,11 +57,16 @@ async def get_system_status(request: Request):
         except ValueError:
             pass
 
-    lan_ips = get_lan_ipv4_list()
+    net_bundle = get_cached_network_and_firewall(port)
+    lan_interfaces = net_bundle["interfaces"]
+    lan_ips = [item["ip"] for item in lan_interfaces] or get_lan_ipv4_list()
     lan_urls = [f"http://{ip}:{port}" for ip in lan_ips]
+    fw_status = net_bundle["firewall"]
+
     active_dev = getattr(voice_engine.model, "current_device", None) or (
         "cuda:0" if torch.cuda.is_available() else "cpu"
     )
+    total_profiles = len(voice_engine.load_profiles())
 
     return {
         "ready": voice_engine.model is not None and not voice_engine.loading,
@@ -70,6 +78,12 @@ async def get_system_status(request: Request):
         "gpu_warning": voice_engine.gpu_info.get("gpu_warning", ""),
         "lan_ips": lan_ips,
         "lan_urls": lan_urls,
+        "lan_interfaces": [
+            {"adapter": item["adapter"], "ip": item["ip"], "url": f"http://{item['ip']}:{port}"}
+            for item in lan_interfaces
+        ],
+        "firewall": fw_status,
+        "total_profiles": total_profiles,
         "cached_prompts": voice_engine.count_cached_prompts(),
         "active_job": job_manager.get_active_job_summary(),
     }
@@ -95,6 +109,7 @@ async def get_profiles():
 def create_or_update_profile(
     name: str = Form(...),
     emotion: str = Form("normal"),
+    ref_transcript: Optional[str] = Form(None),
     file: UploadFile = File(...),
 ):
     suffix = os.path.splitext(file.filename or ".wav")[1] or ".wav"
@@ -103,7 +118,12 @@ def create_or_update_profile(
         tmp_path = tmp.name
 
     try:
-        profile = voice_engine.add_or_update_profile_audio(name, emotion, tmp_path)
+        profile = voice_engine.add_or_update_profile_audio(
+            name=name,
+            emotion=emotion,
+            temp_upload_path=tmp_path,
+            ref_transcript=ref_transcript,
+        )
         return {"success": True, "profile": profile}
     finally:
         if os.path.exists(tmp_path):
@@ -111,6 +131,23 @@ def create_or_update_profile(
                 os.remove(tmp_path)
             except OSError:
                 pass
+
+
+@router.get("/profiles/transcript")
+def get_or_detect_profile_transcript(
+    sample_name: str = Query(...),
+    emotion: str = Query("normal"),
+):
+    return voice_engine.inspect_or_transcribe_profile(sample_name, emotion)
+
+
+@router.put("/profiles/transcript")
+def save_profile_transcript(payload: TranscriptUpdatePayload):
+    return voice_engine.save_custom_profile_transcript(
+        sample_name=payload.sample_name,
+        emotion=payload.emotion,
+        transcript=payload.transcript,
+    )
 
 
 @router.get("/samples")
@@ -125,7 +162,7 @@ def get_reference_audio_preview(
     emotion: str = Query("normal", description="Cảm xúc của nhân vật"),
     cleaned: bool = Query(True, description="Xem mẫu đã qua bộ lọc chuẩn hóa AI hay mẫu thô"),
 ):
-    wav_path = voice_engine.resolve_profile_wav_path(sample_name, emotion)
+    wav_path, actual_emotion = voice_engine.resolve_profile_wav_path(sample_name, emotion)
     mono = load_mono_waveform(wav_path, target_sr=DEFAULT_SAMPLE_RATE)
 
     if cleaned:
@@ -135,7 +172,7 @@ def get_reference_audio_preview(
 
     metrics = analyze_audio_signal(preview_wav, sr=DEFAULT_SAMPLE_RATE)
     metrics["source_type"] = "reference"
-    metrics["label"] = f"{sample_name} ({emotion})"
+    metrics["label"] = f"{sample_name} ({actual_emotion})"
 
     buf = io.BytesIO()
     sf.write(buf, preview_wav, DEFAULT_SAMPLE_RATE, format="WAV", subtype="PCM_16")
@@ -147,11 +184,6 @@ def get_reference_audio_preview(
     )
 
 
-# ---------------------------------------------------------------------------
-# Nhóm API Tác vụ Chạy ngầm Bền vững (Không mất tiến trình khi thoát trang)
-# ---------------------------------------------------------------------------
-
-
 @router.post("/jobs")
 def create_background_job(
     text: str = Form(...),
@@ -160,9 +192,17 @@ def create_background_job(
     sample_name: Optional[str] = Form(None),
     emotion: Optional[str] = Form("normal"),
     speed: Optional[float] = Form(1.0),
-    temperature: Optional[float] = Form(0.45),
+    temperature: Optional[float] = Form(0.42),
     denoise: Optional[bool] = Form(True),
     render_device: Optional[str] = Form("auto"),
+    guidance_scale: Optional[float] = Form(2.15),
+    num_steps: Optional[int] = Form(0),
+    class_temperature: Optional[float] = Form(0.08),
+    timbre_match: Optional[bool] = Form(True),
+    normalize_numbers: Optional[bool] = Form(True),
+    seed: Optional[int] = Form(42),
+    preset_id: Optional[str] = Form("natural"),
+    custom_ref_text: Optional[str] = Form(None),
 ):
     uploaded_bytes = None
     uploaded_ext = ".wav"
@@ -176,9 +216,17 @@ def create_background_job(
         sample_name=sample_name,
         emotion=emotion or "normal",
         speed=speed if speed is not None else 1.0,
-        temperature=temperature if temperature is not None else 0.45,
+        temperature=temperature if temperature is not None else 0.42,
         denoise=True if denoise is None else bool(denoise),
         render_device=render_device or "auto",
+        guidance_scale=guidance_scale if guidance_scale is not None else 2.15,
+        num_steps=num_steps if (num_steps and num_steps > 0) else None,
+        class_temperature=class_temperature if class_temperature is not None else 0.08,
+        timbre_match=True if timbre_match is None else bool(timbre_match),
+        normalize_numbers=True if normalize_numbers is None else bool(normalize_numbers),
+        seed=seed if seed is not None else 42,
+        preset_id=preset_id or "natural",
+        custom_ref_text=custom_ref_text,
         uploaded_bytes=uploaded_bytes,
         uploaded_ext=uploaded_ext,
     )
@@ -198,10 +246,15 @@ async def get_background_job_detail(job_id: str):
 @router.get("/jobs/{job_id}/items/{item_index}/audio")
 async def get_job_item_audio(job_id: str, item_index: int):
     wav_path, metrics = job_manager.get_item_audio_file(job_id, item_index)
-    headers = {}
+    headers = {"Cache-Control": "no-cache"}
     if metrics:
         headers["X-Audio-Analysis"] = encode_metrics_header(metrics)
     return FileResponse(wav_path, media_type="audio/wav", headers=headers)
+
+
+@router.post("/jobs/{job_id}/items/{item_index}/retry")
+def retry_job_single_item(job_id: str, item_index: int):
+    return {"job": job_manager.retry_single_item(job_id, item_index)}
 
 
 @router.get("/jobs/{job_id}/zip")
@@ -214,11 +267,6 @@ def download_job_batch_zip(job_id: str):
     )
 
 
-# ---------------------------------------------------------------------------
-# API Đồng bộ Trực tiếp (Tương thích ngược cho tích hợp bên ngoài)
-# ---------------------------------------------------------------------------
-
-
 @router.post("/clone")
 def clone_voice_endpoint(
     text: str = Form(...),
@@ -226,19 +274,32 @@ def clone_voice_endpoint(
     sample_name: Optional[str] = Form(None),
     emotion: Optional[str] = Form("normal"),
     speed: Optional[float] = Form(1.0),
-    temperature: Optional[float] = Form(0.45),
+    temperature: Optional[float] = Form(0.42),
     denoise: Optional[bool] = Form(True),
     render_device: Optional[str] = Form("auto"),
+    guidance_scale: Optional[float] = Form(2.15),
+    num_steps: Optional[int] = Form(0),
+    class_temperature: Optional[float] = Form(0.08),
+    timbre_match: Optional[bool] = Form(True),
+    normalize_numbers: Optional[bool] = Form(True),
+    seed: Optional[int] = Form(42),
+    custom_ref_text: Optional[str] = Form(None),
 ):
     is_temp_input = False
+    has_dedicated = False
+    saved_ref_text = (custom_ref_text or "").strip() or None
     if sample_name:
-        ref_path = voice_engine.resolve_profile_wav_path(sample_name, emotion or "normal")
+        ref_path, actual_emotion = voice_engine.resolve_profile_wav_path(sample_name, emotion or "normal")
+        has_dedicated = voice_engine.has_dedicated_emotion_sample(sample_name, emotion or "normal")
+        if not saved_ref_text:
+            saved_ref_text = voice_engine.get_saved_profile_transcript(sample_name, actual_emotion)
     elif file is not None:
         suffix = os.path.splitext(file.filename or ".wav")[1] or ".wav"
         with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp_in:
             tmp_in.write(file.file.read())
             ref_path = tmp_in.name
             is_temp_input = True
+        has_dedicated = (emotion or "normal") == "normal"
     else:
         raise HTTPException(status_code=400, detail="Vui lòng chọn nhân vật hoặc tải lên file giọng mẫu.")
 
@@ -247,10 +308,19 @@ def clone_voice_endpoint(
             raw_text=text,
             ref_path=ref_path,
             is_temp_ref=is_temp_input,
+            emotion=emotion or "normal",
+            has_dedicated_emotion=has_dedicated,
             speed=speed if speed is not None else 1.0,
-            temperature=temperature if temperature is not None else 0.45,
+            temperature=temperature if temperature is not None else 0.42,
             denoise=True if denoise is None else bool(denoise),
             render_device=render_device or "auto",
+            guidance_scale=guidance_scale if guidance_scale is not None else 2.15,
+            num_steps=num_steps if (num_steps and num_steps > 0) else None,
+            class_temperature=class_temperature if class_temperature is not None else 0.08,
+            timbre_match=True if timbre_match is None else bool(timbre_match),
+            normalize_numbers=True if normalize_numbers is None else bool(normalize_numbers),
+            seed=seed if (seed is not None and seed > 0) else None,
+            custom_ref_text=saved_ref_text,
         )
 
         metrics = analyze_audio_signal(final_wav, sr=sr)

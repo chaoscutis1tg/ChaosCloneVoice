@@ -1,50 +1,94 @@
 /**
  * ============================================================================
- * MODULE: services/api.js (Dịch vụ Kết nối API & Giải mã Header Âm học)
+ * MODULE: services/api.js (Kết nối Máy chủ Tự động & Quản lý Cấu hình Chung)
  * ĐÂY LÀ MODULE GÌ:
- *   Quản lý toàn bộ giao tiếp HTTP giữa Giao diện React và Máy chủ FastAPI.
- *   - Ưu tiên gọi cùng cổng (`/api/...`) để hoạt động mượt mà trên cả bản Production
- *     1 cửa sổ lẫn chế độ Vite Proxy qua mạng LAN mà không dính lỗi chặn cổng.
- *   - Giải mã thông số phân tích âm học (`X-Audio-Analysis`) đính kèm từ Backend.
- *
- * HƯỚNG PHÁT TRIỂN TIẾP:
- *   - Bổ sung hàm kết nối WebSocket nếu sau này cần nhận tiến trình render từng bước.
- *   - Thêm Interceptor gắn Authorization Token nếu mở rộng thành dịch vụ nhiều tài khoản.
+ *   1. Tự động kết nối cùng cổng máy chủ Production (`:5173`) hoặc tự động dự phòng
+ *      sang `:8000` khi lập trình — người dùng hoàn toàn không cần nhập địa chỉ kỹ thuật.
+ *   2. Lưu trữ & đồng bộ các "Cấu hình chung mặc định" giữa trang Cài đặt Hệ thống
+ *      và trang Phòng Thu Giọng AI.
+ *   3. Giải mã thông số phân tích âm học (`X-Audio-Analysis`) và sao chép an toàn qua LAN.
  * ============================================================================
  */
 
-const STORAGE_KEY = 'chaos_custom_api_base';
+const LEGACY_API_KEY = 'chaos_custom_api_base';
+const STUDIO_PREFS_KEY = 'chaos_studio_preferences_v1';
 
-export function getCustomApiBase() {
+export const DEFAULT_STUDIO_PREFS = {
+  defaultPreset: 'natural',      // 'natural' | 'similarity' | 'studio'
+  defaultDevice: 'auto',         // 'auto' | 'gpu' | 'cpu'
+  defaultSpeed: 1.0,             // 0.6 .. 1.6
+  autoPlaySingle: true,          // Tự phát âm thanh khi tạo xong câu đơn
+  normalizeNumbers: true,        // Tự đọc số, ngày tháng, tiền tệ Tiếng Việt
+  timbreMatch: true,             // Khớp độ ấm âm sắc mẫu gốc chống tiếng kim loại
+  denoise: true,                 // Lọc nhiễu nền thông minh & giữ âm trầm 55Hz
+  seedLocked: true,              // Khóa hạt giống giọng ổn định mặc định
+  defaultSeed: 42,
+};
+
+// Xóa bỏ khóa cấu hình API thủ công cũ (nếu từng lưu nhầm gây kẹt kết nối)
+try {
+  localStorage.removeItem(LEGACY_API_KEY);
+} catch {
+  // ignore
+}
+
+export function loadStudioPreferences() {
   try {
-    return (localStorage.getItem(STORAGE_KEY) || import.meta.env.VITE_API_BASE || '')
-      .trim()
-      .replace(/\/+$/, '');
+    const raw = localStorage.getItem(STUDIO_PREFS_KEY);
+    if (!raw) return { ...DEFAULT_STUDIO_PREFS };
+    const parsed = JSON.parse(raw);
+    return { ...DEFAULT_STUDIO_PREFS, ...(parsed || {}) };
   } catch {
-    return '';
+    return { ...DEFAULT_STUDIO_PREFS };
   }
 }
 
-export function setCustomApiBase(url) {
+export function saveStudioPreferences(nextPrefs) {
+  const merged = { ...DEFAULT_STUDIO_PREFS, ...(nextPrefs || {}) };
   try {
-    const clean = (url || '').trim().replace(/\/+$/, '');
-    if (clean) {
-      localStorage.setItem(STORAGE_KEY, clean);
-    } else {
-      localStorage.removeItem(STORAGE_KEY);
-    }
+    localStorage.setItem(STUDIO_PREFS_KEY, JSON.stringify(merged));
+    window.dispatchEvent(new CustomEvent('chaos-prefs-updated', { detail: merged }));
   } catch {
-    // Bỏ qua lỗi khi trình duyệt chặn localStorage
+    // ignore
   }
+  return merged;
+}
+
+export function buildApiUrl(path) {
+  return path.startsWith('/') ? path : `/${path}`;
+}
+
+export async function copyTextSafe(text) {
+  if (!text) return false;
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Chuyển sang phương án dự phòng HTTP LAN bên dưới
+    }
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    if (ok) return true;
+  } catch {
+    // ignore
+  }
+  window.prompt('Sao chép đường dẫn:', text);
+  return false;
 }
 
 export async function apiFetch(path, options = {}) {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  const customBase = getCustomApiBase();
-
-  if (customBase) {
-    return fetch(`${customBase}${normalizedPath}`, options);
-  }
 
   try {
     const res = await fetch(normalizedPath, options);
@@ -76,4 +120,3 @@ export function decodeMetricsHeader(response) {
     return null;
   }
 }
-

@@ -1,18 +1,15 @@
 """
 ================================================================================
-MODULE: engine.py (Động cơ AI OmniVoice, Whisper ASR & Quản lý Bộ nhớ đệm Giọng)
+MODULE: engine.py (Động cơ AI OmniVoice, Quản lý Lời Mẫu Gốc & Chống Giọng Robot)
 ĐÂY LÀ MODULE GÌ:
     Trái tim điều phối mô hình học sâu của hệ thống:
     - Khởi tạo OmniVoice & Whisper ASR với cơ chế ưu tiên bộ nhớ đệm Offline cục bộ.
-    - Quản lý chuyển đổi linh hoạt CPU / GPU (CUDA) an toàn luồng (Thread-safe Lock).
-    - Quản lý danh sách nhân vật (`profiles.json`) và lưu/đọc bộ nhớ đệm đặc trưng giọng
-      (`VoiceClonePrompt` trong `samples/.prompt_cache/`) giúp tăng tốc gấp nhiều lần.
-
-HƯỚNG PHÁT TRIỂN TIẾP:
-    - Bổ sung chế độ "Voice Design" (tạo giọng nhân vật hoàn toàn mới bằng mô tả giới tính,
-      độ tuổi, cao độ thông qua tham số `instruct` có sẵn của OmniVoice).
-    - Hỗ trợ đa ngôn ngữ (Anh, Nhật, Hàn, Trung...) bằng cách mở tham số `language` ra API.
-    - Cho phép người dùng tự sửa tay văn bản mẫu (`custom_ref_text`) trong `profiles.json`.
+    - Quản lý hồ sơ nhân vật kèm Lời thoại gốc (`transcripts` trong `profiles.json`)
+      giúp người dùng xem & chỉnh sửa chính xác 100% câu nói trong file mẫu -> tăng tối đa
+      độ giống giọng (Voice Similarity) và độ rõ chữ.
+    - Điều khiển các tham số giải mã chuyên sâu chống giọng Robot:
+      `guidance_scale` (CFG), `num_step`, `class_temperature` (vi biến thiên dây thanh)
+      và `timbre_match` (khớp độ ấm âm sắc phổ với mẫu gốc).
 ================================================================================
 """
 
@@ -22,23 +19,34 @@ import json
 import os
 import re
 import threading
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import soundfile as sf
 import torch
 from fastapi import HTTPException
 
-from .audio_dsp import clean_and_trim_reference, load_mono_waveform, postprocess_generated_audio
+from .audio_dsp import (
+    apply_emotion_contour_dsp,
+    clean_and_trim_reference,
+    load_mono_waveform,
+    postprocess_generated_audio,
+    synthesize_acoustic_cue,
+    trim_clause_edges,
+)
 from .config import (
     DEFAULT_SAMPLE_RATE,
+    EMOTION_PROFILES,
     PROFILES_FILE,
     PROMPT_CACHE_DIR,
     PROMPT_CACHE_VERSION,
     SAMPLES_DIR,
 )
 from .network import detect_gpu_info
-from .text_processor import clean_reference_transcript, sanitize_vietnamese_text
+from .text_processor import (
+    clean_reference_transcript,
+    parse_emotional_script_segments,
+)
 
 
 def _resolve_hf_repo_offline_first(repo_id: str) -> str:
@@ -62,7 +70,23 @@ class VoiceCloneEngine:
         self.load_error: Optional[str] = None
         self.gpu_info: Dict[str, str] = {"gpu_name": "", "gpu_warning": ""}
         self.inference_lock = threading.Lock()
+        self.profile_lock = threading.RLock()
+        self._init_started: bool = False
+        self.max_memory_cached_voices: int = 16
         self.prompt_memory_cache: Dict[str, object] = {}
+        self.ref_wav_memory_cache: Dict[str, np.ndarray] = {}
+
+    def start_background_load(self) -> None:
+        """Khởi chạy nạp OmniVoice & Whisper trên luồng nền an toàn (chỉ chạy 1 lần duy nhất)."""
+        if self._init_started:
+            return
+        self._init_started = True
+        loader = threading.Thread(
+            target=self.initialize,
+            name="ChaosOmniVoiceLoader",
+            daemon=True,
+        )
+        loader.start()
 
     def initialize(self) -> None:
         """Nạp mô hình OmniVoice & Whisper ASR khi khởi động máy chủ."""
@@ -95,21 +119,55 @@ class VoiceCloneEngine:
             self.loading = False
 
     # ------------------------------------------------------------------
-    # Quản lý Hồ sơ Nhân vật (Profiles CRUD)
+    # Quản lý Hồ sơ Nhân vật & Lời Mẫu Gốc (Ref Transcript CRUD)
     # ------------------------------------------------------------------
 
     def load_profiles(self) -> Dict:
-        if os.path.exists(PROFILES_FILE):
-            with open(PROFILES_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
-        return {}
+        with self.profile_lock:
+            if os.path.exists(PROFILES_FILE):
+                try:
+                    with open(PROFILES_FILE, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                        if isinstance(data, dict) and data:
+                            return data
+                except Exception as exc:
+                    print(f"[ChaosEngine] Canh bao doc profiles.json: {exc}")
+
+            # Tự động khôi phục danh sách nhân vật từ các file .wav sẵn có trong samples/ nếu thiếu JSON
+            recovered: Dict = {}
+            if os.path.isdir(SAMPLES_DIR):
+                for fname in sorted(os.listdir(SAMPLES_DIR)):
+                    if not fname.lower().endswith(".wav"):
+                        continue
+                    stem = fname[:-4]
+                    emo = "normal"
+                    char_name = stem
+                    for known_emo in ("normal", "happy", "angry", "sad", "crying", "surprised", "whisper"):
+                        suffix = f"_{known_emo}"
+                        if stem.lower().endswith(suffix):
+                            char_name = stem[: -len(suffix)].replace("_", " ").strip()
+                            emo = known_emo
+                            break
+                    if char_name:
+                        recovered.setdefault(char_name, {"emotions": {}, "transcripts": {}})
+                        recovered[char_name]["emotions"][emo] = fname
+            return recovered
 
     def save_profiles(self, profiles: Dict) -> None:
-        with open(PROFILES_FILE, "w", encoding="utf-8") as f:
-            json.dump(profiles, f, ensure_ascii=False, indent=2)
+        with self.profile_lock:
+            tmp_path = f"{PROFILES_FILE}.tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(profiles, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, PROFILES_FILE)
 
-    def add_or_update_profile_audio(self, name: str, emotion: str, temp_upload_path: str) -> Dict:
-        """Chuẩn hóa file ghi âm tải lên về chuẩn WAV 24kHz Mono PCM_16 và lưu vào kho nhân vật."""
+    def add_or_update_profile_audio(
+        self,
+        name: str,
+        emotion: str,
+        temp_upload_path: str,
+        ref_transcript: Optional[str] = None,
+    ) -> Dict:
+        """Chuẩn hóa file ghi âm tải lên về WAV 24kHz Mono PCM_16 và lưu vào kho nhân vật."""
         clean_name = name.strip()
         if not clean_name:
             raise HTTPException(status_code=400, detail="Tên nhân vật không được để trống.")
@@ -129,21 +187,38 @@ class VoiceCloneEngine:
 
         profiles = self.load_profiles()
         if clean_name not in profiles:
-            profiles[clean_name] = {"emotions": {}}
+            profiles[clean_name] = {"emotions": {}, "transcripts": {}}
+        if "transcripts" not in profiles[clean_name]:
+            profiles[clean_name]["transcripts"] = {}
+
         profiles[clean_name]["emotions"][emotion] = safe_filename
+        if ref_transcript and ref_transcript.strip():
+            profiles[clean_name]["transcripts"][emotion] = ref_transcript.strip()
+        else:
+            # Xóa transcript cũ (nếu ghi đè file âm thanh mới) để Whisper tự nhận diện lại
+            profiles[clean_name]["transcripts"].pop(emotion, None)
+
         self.save_profiles(profiles)
         return profiles[clean_name]
 
-    def resolve_profile_wav_path(self, sample_name: str, emotion: str = "normal") -> str:
-        """Tìm đường dẫn file .wav vật lý tương ứng với tên nhân vật và cảm xúc."""
+    def resolve_profile_wav_path(self, sample_name: str, emotion: str = "normal") -> Tuple[str, str]:
+        """Trả về `(đường_dẫn_wav, sắc_thái_thực_tế_được_chọn)` của nhân vật."""
         profiles = self.load_profiles()
         target_path = None
+        resolved_emotion = emotion or "normal"
 
         if sample_name in profiles:
             emotions = profiles[sample_name].get("emotions", {})
-            wav_name = emotions.get(emotion) or emotions.get("normal")
-            if not wav_name and emotions:
-                wav_name = next(iter(emotions.values()))
+            if resolved_emotion in emotions:
+                wav_name = emotions[resolved_emotion]
+            elif "normal" in emotions:
+                resolved_emotion = "normal"
+                wav_name = emotions["normal"]
+            elif emotions:
+                resolved_emotion, wav_name = next(iter(emotions.items()))
+            else:
+                wav_name = None
+
             if wav_name:
                 target_path = os.path.join(SAMPLES_DIR, wav_name)
         else:
@@ -155,34 +230,119 @@ class VoiceCloneEngine:
                 status_code=404,
                 detail=f"Không tìm thấy file giọng mẫu của nhân vật '{sample_name}'.",
             )
-        return target_path
+        return target_path, resolved_emotion
+
+    def has_dedicated_emotion_sample(self, sample_name: Optional[str], emotion: str = "normal") -> bool:
+        """Kiểm tra nhân vật đã có file ghi âm riêng cho sắc thái `emotion` hay đang dùng mẫu Bình thường."""
+        if not sample_name or emotion == "normal":
+            return True
+        profiles = self.load_profiles()
+        if sample_name not in profiles:
+            return False
+        emotions = profiles[sample_name].get("emotions", {})
+        wav_name = emotions.get(emotion)
+        return bool(wav_name and os.path.exists(os.path.join(SAMPLES_DIR, wav_name)))
+
+    def get_saved_profile_transcript(self, sample_name: str, emotion: str = "normal") -> Optional[str]:
+        """Lấy lời thoại mẫu gốc đã được lưu trong `profiles.json` (nếu có)."""
+        profiles = self.load_profiles()
+        if sample_name not in profiles:
+            return None
+        _, actual_emotion = self.resolve_profile_wav_path(sample_name, emotion)
+        txt = profiles[sample_name].get("transcripts", {}).get(actual_emotion, "")
+        return txt.strip() if txt and txt.strip() else None
+
+    def inspect_or_transcribe_profile(self, sample_name: str, emotion: str = "normal") -> Dict:
+        """
+        Trả về lời thoại gốc của file mẫu nhân vật. Nếu chưa có trong `profiles.json`,
+        dùng Whisper Tiếng Việt nhận diện tự động từ đoạn mẫu sạch và lưu lại để người dùng sửa.
+        """
+        wav_path, actual_emotion = self.resolve_profile_wav_path(sample_name, emotion)
+        saved = self.get_saved_profile_transcript(sample_name, actual_emotion)
+        if saved:
+            return {
+                "sample_name": sample_name,
+                "emotion": actual_emotion,
+                "transcript": saved,
+                "is_custom": True,
+            }
+
+        if self.loading or self.model is None:
+            raise HTTPException(status_code=503, detail="Mô hình Whisper ASR đang khởi tạo, vui lòng thử lại sau giây lát.")
+
+        sr = int(self.model.sampling_rate)
+        raw_mono = load_mono_waveform(wav_path, target_sr=sr)
+        cleaned_wav = clean_and_trim_reference(raw_mono, sr=sr, apply_denoise=True)
+
+        with self.inference_lock:
+            auto_text = self._transcribe_vi(cleaned_wav, sr=sr) or ""
+
+        if auto_text:
+            profiles = self.load_profiles()
+            if sample_name in profiles:
+                profiles[sample_name].setdefault("transcripts", {})[actual_emotion] = auto_text
+                self.save_profiles(profiles)
+
+        return {
+            "sample_name": sample_name,
+            "emotion": actual_emotion,
+            "transcript": auto_text,
+            "is_custom": False,
+        }
+
+    def save_custom_profile_transcript(self, sample_name: str, emotion: str, transcript: str) -> Dict:
+        """Lưu lời thoại gốc do người dùng chỉnh sửa và xóa cache cũ để áp dụng ngay."""
+        profiles = self.load_profiles()
+        if sample_name not in profiles:
+            raise HTTPException(status_code=404, detail=f"Không tìm thấy nhân vật '{sample_name}'.")
+
+        _, actual_emotion = self.resolve_profile_wav_path(sample_name, emotion)
+        clean_t = transcript.strip()
+        profiles[sample_name].setdefault("transcripts", {})
+        if clean_t:
+            if not clean_t.endswith((".", "!", "?", "…")):
+                clean_t += "."
+            profiles[sample_name]["transcripts"][actual_emotion] = clean_t
+        else:
+            profiles[sample_name]["transcripts"].pop(actual_emotion, None)
+
+        self.save_profiles(profiles)
+        self.clear_cache()
+        return {
+            "success": True,
+            "sample_name": sample_name,
+            "emotion": actual_emotion,
+            "transcript": clean_t,
+        }
 
     # ------------------------------------------------------------------
-    # Quản lý Cache Đặc trưng Giọng & Tổng hợp Tiếng nói
+    # Quản lý Cache Đặc trưng Giọng & Tổng hợp Tiếng nói Chống Robot
     # ------------------------------------------------------------------
 
     def clear_cache(self) -> int:
-        """Dọn sạch bộ nhớ đệm đặc trưng giọng (RAM + Đĩa) và giải phóng bộ nhớ đệm PyTorch/CUDA."""
-        mem_count = len(self.prompt_memory_cache)
-        self.prompt_memory_cache.clear()
-        removed = 0
-        if os.path.isdir(PROMPT_CACHE_DIR):
-            for fname in os.listdir(PROMPT_CACHE_DIR):
-                if fname.endswith(".pt"):
-                    try:
-                        os.remove(os.path.join(PROMPT_CACHE_DIR, fname))
-                        removed += 1
-                    except OSError:
-                        pass
+        """Dọn sạch bộ nhớ đệm đặc trưng giọng (RAM + Đĩa) và giải phóng bộ nhớ đệm PyTorch/CUDA an toàn luồng."""
+        with self.inference_lock:
+            mem_count = len(self.prompt_memory_cache)
+            self.prompt_memory_cache.clear()
+            self.ref_wav_memory_cache.clear()
+            removed = 0
+            if os.path.isdir(PROMPT_CACHE_DIR):
+                for fname in os.listdir(PROMPT_CACHE_DIR):
+                    if fname.endswith(".pt"):
+                        try:
+                            os.remove(os.path.join(PROMPT_CACHE_DIR, fname))
+                            removed += 1
+                        except OSError:
+                            pass
 
-        gc.collect()
-        if torch.cuda.is_available():
-            try:
-                torch.cuda.empty_cache()
-                torch.cuda.ipc_collect()
-            except Exception:
-                pass
-        return max(mem_count, removed)
+            gc.collect()
+            if torch.cuda.is_available():
+                try:
+                    torch.cuda.empty_cache()
+                    torch.cuda.ipc_collect()
+                except Exception:
+                    pass
+            return max(mem_count, removed)
 
     def count_cached_prompts(self) -> int:
         disk_count = (
@@ -234,32 +394,51 @@ class VoiceCloneEngine:
             weight_calculator=self.model.duration_estimator.calculate_total_weight,
         )
 
-    def _get_or_build_prompt(self, ref_path: str, apply_denoise: bool, cacheable: bool = True):
+    def _get_or_build_prompt(
+        self,
+        ref_path: str,
+        apply_denoise: bool,
+        custom_ref_text: Optional[str] = None,
+        cacheable: bool = True,
+    ) -> Tuple[object, np.ndarray]:
+        """Trả về `(VoiceClonePrompt, cleaned_reference_wav)`."""
         from omnivoice.models.omnivoice import VoiceClonePrompt
 
-        sr = self.model.sampling_rate
+        sr = int(self.model.sampling_rate)
         cache_key = None
         disk_path = None
+        norm_custom = (custom_ref_text or "").strip()
 
         if cacheable and os.path.exists(ref_path):
             st = os.stat(ref_path)
-            raw_id = f"{PROMPT_CACHE_VERSION}|{os.path.abspath(ref_path)}|{st.st_mtime_ns}|{st.st_size}|dn={int(apply_denoise)}"
+            raw_id = (
+                f"{PROMPT_CACHE_VERSION}|{os.path.abspath(ref_path)}|"
+                f"{st.st_mtime_ns}|{st.st_size}|dn={int(apply_denoise)}|txt={norm_custom}"
+            )
             cache_key = hashlib.sha1(raw_id.encode("utf-8")).hexdigest()
-            if cache_key in self.prompt_memory_cache:
-                return self.prompt_memory_cache[cache_key]
+
+            if cache_key in self.prompt_memory_cache and cache_key in self.ref_wav_memory_cache:
+                return self.prompt_memory_cache[cache_key], self.ref_wav_memory_cache[cache_key]
 
             disk_path = os.path.join(PROMPT_CACHE_DIR, f"{cache_key}.pt")
             if os.path.exists(disk_path):
                 try:
                     loaded = VoiceClonePrompt.load(disk_path, map_location="cpu")
+                    raw_mono = load_mono_waveform(ref_path, target_sr=sr)
+                    cleaned_wav = clean_and_trim_reference(raw_mono, sr=sr, apply_denoise=apply_denoise)
                     self.prompt_memory_cache[cache_key] = loaded
-                    return loaded
+                    self.ref_wav_memory_cache[cache_key] = cleaned_wav
+                    return loaded, cleaned_wav
                 except Exception:
                     pass
 
         raw_mono = load_mono_waveform(ref_path, target_sr=sr)
         cleaned_wav = clean_and_trim_reference(raw_mono, sr=sr, apply_denoise=apply_denoise)
-        ref_text = self._transcribe_vi(cleaned_wav, sr=sr)
+
+        if norm_custom:
+            ref_text = norm_custom if norm_custom.endswith((".", "!", "?", "…")) else f"{norm_custom}."
+        else:
+            ref_text = self._transcribe_vi(cleaned_wav, sr=sr)
 
         prompt = self.model.create_voice_clone_prompt(
             ref_audio=(torch.from_numpy(cleaned_wav), sr),
@@ -268,27 +447,46 @@ class VoiceCloneEngine:
         )
 
         if cache_key:
+            # Giới hạn số lượng giọng giữ trên RAM (LRU đơn giản) tránh tràn bộ nhớ khi chạy liên tục nhiều ngày
+            if len(self.prompt_memory_cache) >= self.max_memory_cached_voices:
+                oldest_k = next(iter(self.prompt_memory_cache.keys()))
+                self.prompt_memory_cache.pop(oldest_k, None)
+                self.ref_wav_memory_cache.pop(oldest_k, None)
             self.prompt_memory_cache[cache_key] = prompt
+            self.ref_wav_memory_cache[cache_key] = cleaned_wav
             if disk_path:
                 try:
                     prompt.save(disk_path)
                 except Exception:
                     pass
 
-        return prompt
+        return prompt, cleaned_wav
 
     def synthesize(
         self,
         raw_text: str,
         ref_path: str,
         is_temp_ref: bool,
+        emotion: str = "normal",
+        has_dedicated_emotion: bool = False,
         speed: float = 1.0,
-        temperature: float = 0.45,
+        temperature: float = 0.42,
         denoise: bool = True,
         render_device: str = "auto",
+        guidance_scale: float = 2.15,
+        num_steps: Optional[int] = None,
+        class_temperature: float = 0.08,
+        timbre_match: bool = True,
+        normalize_numbers: bool = True,
+        seed: Optional[int] = 42,
+        custom_ref_text: Optional[str] = None,
     ) -> Tuple[np.ndarray, int]:
         """
-        Thực thi trọn vẹn chu trình tổng hợp tiếng nói AI và trả về `(waveform_1d, sample_rate)`.
+        Thực thi chu trình tổng hợp tiếng nói AI theo từng vế cảm xúc & ngắt nghỉ chính xác:
+        - Giữ nguyên 100% đặc trưng giọng mẫu gốc (`VoiceClonePrompt`) xuyên suốt mọi vế câu.
+        - Khóa `Seed` ổn định (nếu `seed > 0`) để không trôi màu giọng ở kịch bản dài.
+        - Hỗ trợ sắc thái Vui / Giận / Buồn / Khóc sụt sịt / Thì thầm và các thẻ diễn xuất
+          `[thở dài]`, `[sụt sịt]`, `[nghẹn giọng]`, `[cười]`, `[hừ giọng]`, `[nghỉ Xs]`.
         """
         if self.loading:
             raise HTTPException(
@@ -301,58 +499,146 @@ class VoiceCloneEngine:
                 detail=f"Mô hình OmniVoice chưa sẵn sàng: {self.load_error or 'Lỗi không xác định'}",
             )
 
-        clean_text = sanitize_vietnamese_text(raw_text)
-        if not clean_text:
+        emo_key = (emotion or "normal").strip().lower()
+        emo_cfg = EMOTION_PROFILES.get(emo_key, EMOTION_PROFILES["normal"])
+        events = parse_emotional_script_segments(
+            raw_text,
+            emotion=emo_key,
+            normalize_numbers=normalize_numbers,
+        )
+        if not events or not any(ev["type"] in ("speech", "sniffle", "shaky_breath") for ev in events):
             raise HTTPException(status_code=400, detail="Kịch bản lồng tiếng không hợp lệ.")
 
+        apply_macro_style = not has_dedicated_emotion
         clamped_speed = float(np.clip(speed, 0.5, 2.0))
+        effective_speed = float(
+            np.clip(clamped_speed * (emo_cfg["speed_mul"] if apply_macro_style else 1.0), 0.5, 2.0)
+        )
+        emo_instruct = emo_cfg.get("instruct") if apply_macro_style else None
+
         clamped_temp = float(np.clip(temperature, 0.05, 1.0))
-        pos_temp = round(float(np.clip(clamped_temp * 2.4, 0.20, 2.40)), 3)
+        pos_temp = round(float(np.clip(clamped_temp * 2.3, 0.20, 2.30)), 3)
+        clamped_cfg = round(float(np.clip(guidance_scale, 1.0, 3.6)), 2)
+        clamped_class_temp = round(float(np.clip(class_temperature, 0.0, 0.25)), 3)
+
+        base_seed = int(seed) if (seed is not None and int(seed) > 0) else None
+        dsp_seed = base_seed if base_seed is not None else int(np.random.randint(1, 100000))
 
         from omnivoice import OmniVoiceGenerationConfig
 
+        sr = int(self.model.sampling_rate)
+        rendered_speech_map: Dict[int, np.ndarray] = {}
+
         with self.inference_lock:
             active_dev = self._switch_device_if_needed(render_device)
-            num_steps = 32 if active_dev.startswith("cuda") else 24
+            if num_steps is not None and int(num_steps) > 0:
+                actual_steps = int(np.clip(int(num_steps), 12, 64))
+            else:
+                actual_steps = 36 if active_dev.startswith("cuda") else 28
 
-            voice_prompt = self._get_or_build_prompt(
+            voice_prompt, cleaned_ref_wav = self._get_or_build_prompt(
                 ref_path=ref_path,
                 apply_denoise=denoise,
+                custom_ref_text=custom_ref_text,
                 cacheable=not is_temp_ref,
             )
 
             gen_config = OmniVoiceGenerationConfig(
-                num_step=num_steps,
-                guidance_scale=2.0,
+                num_step=actual_steps,
+                guidance_scale=clamped_cfg,
                 t_shift=0.1,
                 layer_penalty_factor=5.0,
                 position_temperature=pos_temp,
-                class_temperature=0.0,
+                class_temperature=clamped_class_temp,
                 denoise=denoise,
                 preprocess_prompt=False,
                 postprocess_output=True,
-                audio_chunk_duration=12.0,
-                audio_chunk_threshold=18.0,
-                pad_duration=0.02,
-                fade_duration=0.02,
+                audio_chunk_duration=11.0,
+                audio_chunk_threshold=15.0,
+                pad_duration=0.015,
+                fade_duration=0.015,
             )
 
-            print(
-                f"[ChaosEngine] Render ({active_dev}, steps={num_steps}, temp={pos_temp}, speed={clamped_speed}): {clean_text}"
-            )
-            audios = self.model.generate(
-                text=clean_text,
-                language="vi",
-                voice_clone_prompt=voice_prompt,
-                speed=clamped_speed,
-                generation_config=gen_config,
-            )
+            speech_count = 0
+            for idx, ev in enumerate(events):
+                if ev["type"] != "speech":
+                    continue
+                if base_seed is not None:
+                    clause_seed = base_seed + speech_count * 31
+                    torch.manual_seed(clause_seed)
+                    if torch.cuda.is_available():
+                        torch.cuda.manual_seed_all(clause_seed)
 
-        sr = int(self.model.sampling_rate)
-        final_wav = postprocess_generated_audio(audios[0], sr=sr)
+                print(
+                    f"[ChaosEngine] Clause #{speech_count + 1} ({active_dev}, emo={emo_key}, "
+                    f"spd={effective_speed:.2f}, seed={base_seed or 'rand'}): {ev['text']}"
+                )
+                audios = self.model.generate(
+                    text=ev["text"],
+                    language="vi",
+                    voice_clone_prompt=voice_prompt,
+                    instruct=emo_instruct,
+                    speed=effective_speed,
+                    generation_config=gen_config,
+                )
+                clause_wav = trim_clause_edges(audios[0], sr=sr)
+                clause_wav = apply_emotion_contour_dsp(
+                    clause_wav,
+                    sr=sr,
+                    emotion=emo_key,
+                    apply_tremor=bool(ev.get("tremor", False)),
+                    apply_macro_style=apply_macro_style,
+                    seed=dsp_seed + speech_count * 7,
+                )
+                rendered_speech_map[idx] = clause_wav
+                speech_count += 1
+
+        if rendered_speech_map:
+            rms_vals = [
+                float(np.sqrt(np.mean(w**2)))
+                for w in rendered_speech_map.values()
+                if len(w) > 0
+            ]
+            avg_speech_rms = float(np.mean(rms_vals)) if rms_vals else 0.09
+        else:
+            avg_speech_rms = 0.09
+
+        timeline_pieces: List[np.ndarray] = []
+        for idx, ev in enumerate(events):
+            ev_type = ev["type"]
+            if ev_type == "speech" and idx in rendered_speech_map:
+                timeline_pieces.append(rendered_speech_map[idx])
+            elif ev_type == "pause":
+                n_sil = max(1, int(float(ev["duration"]) * sr))
+                timeline_pieces.append(np.zeros(n_sil, dtype=np.float32))
+            elif ev_type in ("sniffle", "shaky_breath"):
+                cue_wav = synthesize_acoustic_cue(
+                    cue_type=ev_type,
+                    duration_sec=float(ev["duration"]),
+                    sr=sr,
+                    target_rms=avg_speech_rms,
+                    seed=dsp_seed + idx * 13,
+                )
+                timeline_pieces.append(cue_wav)
+
+        assembled_wav = (
+            np.concatenate(timeline_pieces)
+            if timeline_pieces
+            else np.zeros(int(0.2 * sr), dtype=np.float32)
+        )
+        lead_pause = bool(events and events[0]["type"] == "pause" and events[0].get("explicit"))
+        trail_pause = bool(events and events[-1]["type"] == "pause" and events[-1].get("explicit"))
+
+        final_wav = postprocess_generated_audio(
+            assembled_wav,
+            sr=sr,
+            reference_wav=cleaned_ref_wav,
+            timbre_match=(timbre_match and emo_key != "whisper"),
+            preserve_lead_pause=lead_pause,
+            preserve_trail_pause=trail_pause,
+        )
         return final_wav, sr
 
 
 # Khởi tạo Singleton Engine dùng chung cho toàn bộ API Router
 voice_engine = VoiceCloneEngine()
-

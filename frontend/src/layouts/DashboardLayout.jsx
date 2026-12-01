@@ -14,7 +14,7 @@
 
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Mic2, Settings, AudioWaveform, Loader2 } from 'lucide-react';
+import { Mic2, Settings, AudioWaveform } from 'lucide-react';
 import { apiFetch } from '../services/api';
 
 const NAV_ITEMS = [
@@ -22,7 +22,7 @@ const NAV_ITEMS = [
   // Bỏ comment 2 dòng dưới khi triển khai xong module Tạo Ảnh / Tạo Video AI:
   // { path: '/image-gen', label: 'Tạo Ảnh AI', icon: ImageIcon },
   // { path: '/video-gen', label: 'Tạo Video AI', icon: Video },
-  { path: '/settings', label: 'Hệ thống & Mạng LAN', icon: Settings },
+  { path: '/settings', label: 'Cài đặt & Mạng LAN', icon: Settings },
 ];
 
 export default function DashboardLayout({ children }) {
@@ -63,10 +63,15 @@ export default function DashboardLayout({ children }) {
           <span className="brand-version">v2.5 Production</span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
           {activeJob && (
             <Link to="/" className="nav-running-pill" title="Nhấn để quay về xem tiến trình tạo giọng đang chạy ngầm">
-              <Loader2 size={13} className="loader" />
+              <span className="mini-eq" aria-hidden="true">
+                <span />
+                <span />
+                <span />
+                <span />
+              </span>
               <span>
                 Đang tạo ngầm:{' '}
                 {activeJob.total_items > 1

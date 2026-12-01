@@ -125,14 +125,28 @@ class BackgroundJobManager:
         temperature: float,
         denoise: bool,
         render_device: str,
+        guidance_scale: float = 2.15,
+        num_steps: Optional[int] = None,
+        class_temperature: float = 0.08,
+        timbre_match: bool = True,
+        normalize_numbers: bool = True,
+        seed: int = 42,
+        preset_id: str = "natural",
+        custom_ref_text: Optional[str] = None,
         uploaded_bytes: Optional[bytes] = None,
         uploaded_ext: str = ".wav",
     ) -> Dict:
+        def _has_speakable_content(s: str) -> bool:
+            # Bỏ qua các dòng chỉ chứa gạch ngang phân cách ('---', '***') hoặc toàn dấu câu trống
+            if re.search(r"\[[^\[\]]+\]", s):
+                return True
+            return bool(re.search(r"[0-9A-Za-zÀ-ỹ]", s))
+
         if is_batch:
-            lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip()]
+            lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip() and _has_speakable_content(ln)]
         else:
             cleaned = raw_text.strip()
-            lines = [cleaned] if cleaned else []
+            lines = [cleaned] if (cleaned and _has_speakable_content(cleaned)) else []
 
         if not lines:
             raise HTTPException(status_code=400, detail="Vui lòng nhập nội dung kịch bản lồng tiếng.")
@@ -142,8 +156,13 @@ class BackgroundJobManager:
         os.makedirs(job_dir, exist_ok=True)
 
         is_temp_ref = False
+        has_dedicated_emotion = False
+        resolved_ref_text = (custom_ref_text or "").strip() or None
         if sample_name:
-            ref_path = voice_engine.resolve_profile_wav_path(sample_name, emotion or "normal")
+            ref_path, actual_emotion = voice_engine.resolve_profile_wav_path(sample_name, emotion or "normal")
+            has_dedicated_emotion = voice_engine.has_dedicated_emotion_sample(sample_name, emotion or "normal")
+            if not resolved_ref_text:
+                resolved_ref_text = voice_engine.get_saved_profile_transcript(sample_name, actual_emotion)
             voice_label = sample_name
         elif uploaded_bytes:
             ext = uploaded_ext if uploaded_ext.startswith(".") else f".{uploaded_ext}"
@@ -151,6 +170,7 @@ class BackgroundJobManager:
             with open(ref_path, "wb") as f:
                 f.write(uploaded_bytes)
             is_temp_ref = True
+            has_dedicated_emotion = (emotion or "normal") == "normal"
             voice_label = "Giọng tải lên"
         else:
             shutil.rmtree(job_dir, ignore_errors=True)
@@ -178,6 +198,7 @@ class BackgroundJobManager:
             "voice_label": voice_label,
             "ref_path": ref_path,
             "is_temp_ref": is_temp_ref,
+            "has_dedicated_emotion": has_dedicated_emotion,
             "params": {
                 "raw_text": raw_text,
                 "is_batch": is_batch,
@@ -187,6 +208,14 @@ class BackgroundJobManager:
                 "temperature": float(temperature),
                 "denoise": bool(denoise),
                 "render_device": render_device or "auto",
+                "guidance_scale": float(guidance_scale),
+                "num_steps": int(num_steps) if num_steps else 0,
+                "class_temperature": float(class_temperature),
+                "timbre_match": bool(timbre_match),
+                "normalize_numbers": bool(normalize_numbers),
+                "seed": int(seed) if seed is not None else 42,
+                "preset_id": preset_id or "natural",
+                "custom_ref_text": resolved_ref_text or "",
             },
             "total_items": len(items),
             "completed_items": 0,
@@ -240,20 +269,37 @@ class BackgroundJobManager:
         last_err: Optional[str] = None
 
         for idx, item in enumerate(job["items"]):
+            if item.get("status") == "completed":
+                success_count += 1
+                continue
+
             with self._lock:
                 job["current_index"] = idx + 1
                 item["status"] = "running"
                 job["updated_at"] = time.time()
 
             try:
+                base_seed = int(params.get("seed", 42))
+                retry_n = int(item.get("retry_count", 0))
+                effective_seed = (base_seed + retry_n * 97) if base_seed > 0 else None
+
                 wav_1d, sr = voice_engine.synthesize(
                     raw_text=item["line"],
                     ref_path=ref_path,
                     is_temp_ref=is_temp_ref,
+                    emotion=params.get("emotion", "normal"),
+                    has_dedicated_emotion=bool(job.get("has_dedicated_emotion", False)),
                     speed=params["speed"],
                     temperature=params["temperature"],
                     denoise=params["denoise"],
                     render_device=params["render_device"],
+                    guidance_scale=params.get("guidance_scale", 2.15),
+                    num_steps=params.get("num_steps") or None,
+                    class_temperature=params.get("class_temperature", 0.08),
+                    timbre_match=params.get("timbre_match", True),
+                    normalize_numbers=params.get("normalize_numbers", True),
+                    seed=effective_seed,
+                    custom_ref_text=params.get("custom_ref_text") or None,
                 )
 
                 metrics = analyze_audio_signal(wav_1d, sr=sr)
@@ -262,14 +308,15 @@ class BackgroundJobManager:
 
                 out_wav_path = os.path.join(job_dir, f"item_{idx:03d}.wav")
                 sf.write(out_wav_path, wav_1d, sr, format="WAV", subtype="PCM_16")
+                ver_tag = f"?v={retry_n}" if retry_n > 0 else ""
 
                 with self._lock:
                     item["status"] = "completed"
-                    item["audio_url"] = f"/api/jobs/{job_id}/items/{idx}/audio"
+                    item["audio_url"] = f"/api/jobs/{job_id}/items/{idx}/audio{ver_tag}"
                     item["metrics"] = metrics
                     item["error"] = None
                     success_count += 1
-                    job["completed_items"] = success_count
+                    job["completed_items"] = sum(1 for x in job["items"] if x.get("status") == "completed")
                     job["updated_at"] = time.time()
                     self._save_persisted_jobs_unlocked()
 
@@ -360,6 +407,37 @@ class BackgroundJobManager:
             raise HTTPException(status_code=404, detail="File âm thanh chưa sẵn sàng hoặc đã bị xóa.")
         return wav_path, metrics
 
+    def retry_single_item(self, job_id: str, item_index: int) -> Dict:
+        """
+        Tạo lại riêng 1 câu lẻ trong danh sách Hàng loạt (giữ nguyên toàn bộ các câu đã xong khác).
+        """
+        with self._lock:
+            job = self.jobs.get(job_id)
+            if not job:
+                raise HTTPException(status_code=404, detail="Không tìm thấy tiến trình.")
+            if job.get("status") in ("queued", "running"):
+                raise HTTPException(status_code=400, detail="Tiến trình đang chạy, vui lòng đợi xong câu hiện tại.")
+            if item_index < 0 or item_index >= len(job["items"]):
+                raise HTTPException(status_code=404, detail="Chỉ mục câu thoại không hợp lệ.")
+            if not os.path.exists(job.get("ref_path", "")):
+                raise HTTPException(status_code=400, detail="File mẫu gốc của phiên tạm đã hết hạn, hãy bấm Tạo mới.")
+
+            target = job["items"][item_index]
+            target["status"] = "pending"
+            target["error"] = None
+            target["retry_count"] = int(target.get("retry_count", 0)) + 1
+
+            job["status"] = "queued"
+            job["error"] = None
+            job["current_index"] = item_index + 1
+            job["completed_items"] = sum(1 for x in job["items"] if x.get("status") == "completed")
+            job["updated_at"] = time.time()
+            self._save_persisted_jobs_unlocked()
+            pub = json.loads(json.dumps(self._public_view(job)))
+
+        self._queue.put(job_id)
+        return pub
+
     def build_batch_zip_bytes(self, job_id: str) -> tuple[bytes, str]:
         job = self.get_job(job_id)
         job_dir = os.path.join(JOBS_DIR, job_id)
@@ -367,11 +445,21 @@ class BackgroundJobManager:
         added = 0
 
         with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+            import unicodedata
+
             for item in job["items"]:
                 idx = item["index"]
                 wav_path = os.path.join(job_dir, f"item_{idx:03d}.wav")
                 if item["status"] == "completed" and os.path.isfile(wav_path):
-                    safe_slug = re.sub(r"[^a-zA-Z0-9]+", "_", item["line"]).strip("_").lower()[:30]
+                    # Bỏ các thẻ diễn xuất [sụt sịt], [nghỉ 0.5s] và chuyển Tiếng Việt có dấu sang không dấu đẹp mắt
+                    clean_line = re.sub(r"\[[^\[\]]*\]", " ", item["line"])
+                    clean_line = clean_line.replace("đ", "d").replace("Đ", "D")
+                    ascii_line = (
+                        unicodedata.normalize("NFKD", clean_line)
+                        .encode("ascii", "ignore")
+                        .decode("ascii")
+                    )
+                    safe_slug = re.sub(r"[^a-zA-Z0-9]+", "_", ascii_line).strip("_").lower()[:36]
                     if not safe_slug:
                         safe_slug = f"cau_{idx + 1}"
                     arcname = f"{idx + 1:02d}_{safe_slug}.wav"
