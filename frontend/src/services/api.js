@@ -76,3 +76,4 @@ export function decodeMetricsHeader(response) {
     return null;
   }
 }
+

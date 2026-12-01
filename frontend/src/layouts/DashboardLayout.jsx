@@ -27,35 +27,35 @@ export default function DashboardLayout({ children }) {
   const location = useLocation();
 
   return (
-    <div className="app-shell">
-      <header className="top-navbar">
-        <div className="brand-group">
-          <div className="brand-badge">
-            <AudioWaveform size={20} />
-          </div>
-          <span className="brand-title">Chaos Studio</span>
-          <span className="brand-version">v2.5 Production</span>
+            <div className="app-shell">
+              <header className="top-navbar">
+                <div className="brand-group">
+                  <div className="brand-badge">
+                    <AudioWaveform size={20} />
+                  </div>
+                  <span className="brand-title">Chaos Studio</span>
+                  <span className="brand-version">v2.5 Production</span>
+                </div>
+
+            <nav className="top-nav-links">
+              {NAV_ITEMS.map((item) => {
+                const IconComponent = item.icon;
+                const isActive = location.pathname === item.path;
+                return (
+                  <Link
+                    key={item.path}
+                    to={item.path}
+                    className={`top-nav-item ${isActive ? 'active' : ''}`}
+                  >
+                    <IconComponent size={16} />
+                    <span>{item.label}</span>
+                  </Link>
+                );
+              })}
+            </nav>
+          </header>
+
+          <main className="page-container">{children}</main>
         </div>
-
-        <nav className="top-nav-links">
-          {NAV_ITEMS.map((item) => {
-            const IconComponent = item.icon;
-            const isActive = location.pathname === item.path;
-            return (
-              <Link
-                key={item.path}
-                to={item.path}
-                className={`top-nav-item ${isActive ? 'active' : ''}`}
-              >
-                <IconComponent size={16} />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
-        </nav>
-      </header>
-
-      <main className="page-container">{children}</main>
-    </div>
-  );
+        );
 }
