@@ -61,6 +61,10 @@ def create_app() -> FastAPI:
 
         @application.get("/{full_path:path}", include_in_schema=False)
         async def serve_spa(full_path: str):
+            if full_path == "api" or full_path.startswith("api/"):
+                from fastapi import HTTPException
+
+                raise HTTPException(status_code=404, detail="API endpoint not found")
             # Phục vụ các file tĩnh ở gốc dist (favicon.svg, icons.svg...) nếu tồn tại
             if full_path:
                 candidate = os.path.abspath(os.path.join(FRONTEND_DIST_DIR, full_path))

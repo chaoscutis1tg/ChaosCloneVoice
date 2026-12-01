@@ -1,10 +1,15 @@
 @echo off
+if /i not "%~1"=="__CHAOS_KEEP_OPEN__" if /i not "%~1"=="__CHAOS_SUBCALL__" (
+    cmd /k ""%~f0" __CHAOS_KEEP_OPEN__"
+    exit /b
+)
+
 chcp 65001 >nul
 cd /d "%~dp0"
 title Chaos Studio v2.5 - Cai dat va Dong goi Production
 
 echo ===================================================================
-echo     CHAOS STUDIO v2.5 - TRINH CAI DAT TU DONG ^(PRODUCTION^)
+echo     CHAOS STUDIO v2.5 - TRINH CAI DAT TU DONG (PRODUCTION)
 echo ===================================================================
 echo.
 
@@ -19,36 +24,34 @@ echo [1/4] Kiem tra moi truong Python 3.10...
 set "PY_CMD="
 
 py -3.10 --version >nul 2>&1
-if %errorlevel% equ 0 (
+if not errorlevel 1 (
     set "PY_CMD=py -3.10"
     goto :python_ready
 )
 
 where python3.10 >nul 2>&1
-if %errorlevel% equ 0 (
+if not errorlevel 1 (
     set "PY_CMD=python3.10"
     goto :python_ready
 )
 
-for %%P in (
-    "%LOCALAPPDATA%\Programs\Python\Python310\python.exe"
-    "%PROGRAMFILES%\Python310\python.exe"
-    "C:\Python310\python.exe"
-) do (
-    if exist %%P (
-        set "PY_CMD="%%~P""
-        goto :python_ready
-    )
+if exist "%LOCALAPPDATA%\Programs\Python\Python310\python.exe" (
+    set "PY_CMD="%LOCALAPPDATA%\Programs\Python\Python310\python.exe""
+    goto :python_ready
+)
+if exist "%PROGRAMFILES%\Python310\python.exe" (
+    set "PY_CMD="%PROGRAMFILES%\Python310\python.exe""
+    goto :python_ready
+)
+if exist "C:\Python310\python.exe" (
+    set "PY_CMD="C:\Python310\python.exe""
+    goto :python_ready
 )
 
 echo [!] Khong tim thay Python 3.10. Dang tu dong cai dat qua winget...
 winget install --id Python.Python.3.10 -e --source winget --accept-package-agreements --accept-source-agreements
-if errorlevel 1 (
-    echo [LOI] Khong the tu dong cai dat Python 3.10.
-    echo Vui long tai tu https://www.python.org/downloads/release/python-31011/ ^(tich chon Add Python to PATH^).
-    pause
-    exit /b 1
-)
+if errorlevel 1 goto :err_python
+
 set "PATH=%LOCALAPPDATA%\Programs\Python\Python310\;%LOCALAPPDATA%\Programs\Python\Python310\Scripts\;%PATH%"
 if exist "%LOCALAPPDATA%\Programs\Python\Python310\python.exe" (
     set "PY_CMD="%LOCALAPPDATA%\Programs\Python\Python310\python.exe""
@@ -60,36 +63,26 @@ if exist "%LOCALAPPDATA%\Programs\Python\Python310\python.exe" (
 echo [+] Su dung Python: %PY_CMD%
 
 REM ===================================================================
-REM  [2/4] KIEM TRA NODE.JS VA DONG GOI GIAO DIEN PRODUCTION (VITE BUILD)
+REM  [2/4] KIEM TRA NODE.JS VA DONG GOI GIAO DIEN PRODUCTION
 REM ===================================================================
 echo.
 echo [2/4] Kiem tra Node.js va dong goi Giao dien Production...
 node -v >nul 2>&1
-if errorlevel 1 (
-    echo [!] Khong tim thay Node.js. Dang tu dong cai dat qua winget...
-    winget install --id OpenJS.NodeJS -e --source winget --accept-package-agreements --accept-source-agreements
-    if errorlevel 1 (
-        echo [LOI] Khong the cai dat Node.js. Vui long tai tu https://nodejs.org
-        pause
-        exit /b 1
-    )
-    if exist "C:\Program Files\nodejs" set "PATH=C:\Program Files\nodejs;%PATH%"
-)
+if not errorlevel 1 goto :node_ready
 
+echo [!] Khong tim thay Node.js. Dang tu dong cai dat qua winget...
+winget install --id OpenJS.NodeJS -e --source winget --accept-package-agreements --accept-source-agreements
+if errorlevel 1 goto :err_node
+if exist "C:\Program Files\nodejs" set "PATH=C:\Program Files\nodejs;%PATH%"
+
+:node_ready
 cd /d "%~dp0frontend"
 call npm install
-if errorlevel 1 (
-    echo [LOI] Loi khi cai dat thu vien Giao dien ^(npm install^).
-    pause
-    exit /b 1
-)
-echo [+] Dang bien dich ban Giao dien Production toi uu ^(frontend\dist^)...
+if errorlevel 1 goto :err_npm_install
+
+echo [+] Dang bien dich ban Giao dien Production toi uu...
 call npm run build
-if errorlevel 1 (
-    echo [LOI] Bien dich Giao dien Production that bai! Vui long kiem tra thong bao loi phia tren.
-    pause
-    exit /b 1
-)
+if errorlevel 1 goto :err_npm_build
 cd /d "%~dp0"
 
 REM ===================================================================
@@ -98,68 +91,98 @@ REM ===================================================================
 echo.
 echo [3/4] Cai dat thu vien AI OmniVoice va DSP phan tich am hoc...
 
-REM Luon tao moi truong Python 3.10 chuan tai backend-omni\venv de tuong thich 100%% voi PyTorch CUDA
 set "TARGET_VENV=%~dp0backend-omni\venv"
-if exist "backend-omni\venv\Scripts\python.exe" (
-    "backend-omni\venv\Scripts\python.exe" --version 2>nul | findstr /C:"3.10" >nul
-    if errorlevel 1 (
-        echo [!] Moi truong cu sai phien ban Python. Dang tao lai voi Python 3.10...
-        rmdir /s /q "backend-omni\venv"
-    )
-)
+if not exist "%TARGET_VENV%\Scripts\python.exe" goto :create_venv
 
-if not exist "backend-omni\venv\Scripts\python.exe" (
-    echo [+] Dang khoi tao moi truong ao Python 3.10 tai backend-omni\venv...
-    %PY_CMD% -m venv "%~dp0backend-omni\venv"
-    if errorlevel 1 (
-        echo [LOI] Khong the tao moi truong ao Python 3.10!
-        pause
-        exit /b 1
-    )
-)
+"%TARGET_VENV%\Scripts\python.exe" --version 2>nul | findstr /C:"3.10" >nul
+if not errorlevel 1 goto :venv_ready
 
-REM Dung PowerShell doc chinh xac phien ban NVIDIA Driver (tranh loi dau phay cua cmd.exe)
+echo [!] Moi truong cu sai phien ban Python. Dang tao lai voi Python 3.10...
+rmdir /s /q "%TARGET_VENV%"
+
+:create_venv
+echo [+] Dang khoi tao moi truong ao Python 3.10 tai backend-omni\venv...
+%PY_CMD% -m venv "%TARGET_VENV%"
+if errorlevel 1 goto :err_venv
+
+:venv_ready
+set "VENV_PY=%TARGET_VENV%\Scripts\python.exe"
+
+REM Dung chinh Python trong venv de do phien ban NVIDIA Driver va in ra kenh CUDA chuan
 set "CUDA_URL=https://download.pytorch.org/whl/cu124"
-for /f "usebackq delims=" %%M in (`powershell -NoProfile -Command "try { $v = (nvidia-smi --query-gpu=driver_version --format='csv,noheader' 2>$null | Select-Object -First 1).Trim(); if ($v -match '^(\d+)') { [int]$Matches[1] } } catch {}"`) do (
-    if %%M GEQ 580 (
-        set "CUDA_URL=https://download.pytorch.org/whl/cu130"
-    ) else if %%M GEQ 560 (
-        set "CUDA_URL=https://download.pytorch.org/whl/cu126"
-    ) else (
-        set "CUDA_URL=https://download.pytorch.org/whl/cu124"
-    )
+set "TMP_CUDA_FILE=%TEMP%\chaos_cuda_url.txt"
+"%VENV_PY%" -c "import shutil,subprocess; u='https://download.pytorch.org/whl/cu124'; smi=shutil.which('nvidia-smi'); out=subprocess.run([smi,'--query-gpu=driver_version','--format=csv,noheader'],capture_output=True,text=True) if smi else None; v=(out.stdout.strip().splitlines() or ['0'])[0].split('.')[0] if out else '0'; m=int(v) if v.isdigit() else 0; print('https://download.pytorch.org/whl/cu130' if m>=580 else ('https://download.pytorch.org/whl/cu126' if m>=560 else u))" > "%TMP_CUDA_FILE%" 2>nul
+if exist "%TMP_CUDA_FILE%" (
+    set /p CUDA_URL=<"%TMP_CUDA_FILE%"
+    del /f /q "%TMP_CUDA_FILE%" >nul 2>&1
 )
 
-echo [+] Moi truong Python: %TARGET_VENV%
-echo [+] Kenh PyTorch CUDA phu hop voi Driver: %CUDA_URL%
+echo [+] Moi truong Python : %TARGET_VENV%
+echo [+] Kenh PyTorch CUDA : %CUDA_URL%
+echo.
 
-call "%TARGET_VENV%\Scripts\activate.bat"
-python -m pip install --upgrade pip
-pip install fastapi uvicorn python-multipart soundfile scipy librosa
-pip install --upgrade torch torchaudio --index-url %CUDA_URL%
-pip install omnivoice
-python -c "import torch; print('[+] Kiem tra GPU CUDA:', torch.cuda.is_available(), '-', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'Chay che do CPU')"
-call deactivate
+"%VENV_PY%" -m pip install --upgrade pip
+"%VENV_PY%" -m pip install fastapi uvicorn python-multipart soundfile scipy librosa
+"%VENV_PY%" -m pip install --upgrade torch torchaudio --index-url %CUDA_URL%
+"%VENV_PY%" -m pip install omnivoice
+"%VENV_PY%" -c "import torch; print('[+] Kiem tra GPU CUDA:', torch.cuda.is_available(), '-', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'Chay che do CPU')"
 
 REM ===================================================================
 REM  [4/4] CAU HINH TUONG LUA WINDOWS CHO MANG LAN (NEU CO QUYEN ADMIN)
 REM ===================================================================
 echo.
-echo [4/4] Kiem tra quyen mo cong mang LAN ^(TCP 5173^) tren Windows Firewall...
+echo [4/4] Kiem tra quyen mo cong mang LAN 5173 tren Windows Firewall...
 net session >nul 2>&1
-if %errorlevel% equ 0 (
-    netsh advfirewall firewall delete rule name="Chaos Studio Production LAN (TCP 5173)" >nul 2>&1
-    netsh advfirewall firewall add rule name="Chaos Studio Production LAN (TCP 5173)" dir=in action=allow protocol=TCP localport=5173 remoteip=localsubnet profile=any >nul
-    powershell -NoProfile -Command "Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' -and $_.DisplayName -match '^(python|python\.exe|node|node\.exe)$' } | Disable-NetFirewallRule -ErrorAction SilentlyContinue"
-    echo [+] Da mo cong mang LAN 5173 tren Windows Firewall thanh cong!
-) else (
-    echo [i] Luu y: Neu can mo tuong lua cho may khac trong mang LAN truy cap,
-    echo     ban co the click chuot phai vao install.bat -^> "Run as administrator" 1 lan.
-)
+if errorlevel 1 goto :no_admin_fw
 
+netsh advfirewall firewall delete rule name="Chaos Studio Production LAN 5173" >nul 2>&1
+netsh advfirewall firewall add rule name="Chaos Studio Production LAN 5173" dir=in action=allow protocol=TCP localport=5173 remoteip=localsubnet profile=any >nul
+powershell -NoProfile -Command "Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' -and ($_.DisplayName -eq 'python.exe' -or $_.DisplayName -eq 'python' -or $_.DisplayName -eq 'node.exe') } | Disable-NetFirewallRule -ErrorAction SilentlyContinue"
+echo [+] Da mo cong mang LAN 5173 tren Windows Firewall thanh cong!
+goto :install_done
+
+:no_admin_fw
+echo [i] Luu y: Neu muon mo tuong lua cho may khac trong mang LAN truy cap,
+echo     ban co the click chuot phai vao install.bat chon "Run as administrator" 1 lan.
+
+:install_done
 echo.
 echo ===================================================================
 echo   HOAN TAT CAI DAT BAN PRODUCTION CHAOS STUDIO!
 echo   Hay chay file start.bat de bat dau su dung ngay.
 echo ===================================================================
+if /i not "%~1"=="__CHAOS_SUBCALL__" pause
+exit /b 0
+
+:err_python
+echo.
+echo [LOI] Khong the tu dong cai dat Python 3.10.
+echo Vui long tai tu https://www.python.org/downloads/release/python-31011/ va tich chon Add Python to PATH.
 pause
+exit /b 1
+
+:err_node
+echo.
+echo [LOI] Khong the cai dat Node.js. Vui long tai tu https://nodejs.org
+pause
+exit /b 1
+
+:err_npm_install
+cd /d "%~dp0"
+echo.
+echo [LOI] Cai dat thu vien Giao dien npm install that bai!
+pause
+exit /b 1
+
+:err_npm_build
+cd /d "%~dp0"
+echo.
+echo [LOI] Bien dich Giao dien Production npm run build that bai!
+pause
+exit /b 1
+
+:err_venv
+echo.
+echo [LOI] Khong the tao moi truong ao Python 3.10!
+pause
+exit /b 1

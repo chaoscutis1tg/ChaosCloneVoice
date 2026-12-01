@@ -115,6 +115,47 @@ def build_lan_urls(port: int = DEFAULT_APP_PORT) -> List[str]:
     return [f"http://{ip}:{port}" for ip in get_lan_ipv4_list()]
 
 
+def wait_and_open_browser(port: int = DEFAULT_APP_PORT, timeout_sec: int = 90) -> None:
+    """Đợi máy chủ phản hồi thành công trên cổng `port` rồi tự động mở trình duyệt mặc định."""
+    import time
+    import urllib.request
+    import webbrowser
+
+    url = f"http://127.0.0.1:{port}/api/status"
+    target = f"http://localhost:{port}"
+    for _ in range(timeout_sec):
+        time.sleep(1.0)
+        try:
+            with urllib.request.urlopen(url, timeout=1.5) as resp:
+                if resp.status == 200:
+                    webbrowser.open(target)
+                    return
+        except Exception:
+            continue
+
+
+def release_stale_port(port: int = DEFAULT_APP_PORT) -> None:
+    """Giải phóng tiến trình máy chủ cũ đang giữ cổng `port` (nếu có) trước khi khởi động phiên mới."""
+    import os
+
+    my_pid = os.getpid()
+    try:
+        out = subprocess.check_output(["netstat", "-ano"], text=True, stderr=subprocess.DEVNULL)
+        for line in out.splitlines():
+            if f":{port} " in line and "LISTENING" in line:
+                parts = line.split()
+                pid = int(parts[-1])
+                if pid > 0 and pid != my_pid:
+                    print(f"[+] Dang dong phien may chu cu tren cong {port} (PID {pid})...")
+                    subprocess.run(
+                        ["taskkill", "/F", "/T", "/PID", str(pid)],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+    except Exception:
+        pass
+
+
 def configure_lan_cors(app: FastAPI) -> None:
     """
     Đăng ký CORS & Private Network Access (LNA/PNA) cho phép mọi thiết bị trong mạng LAN

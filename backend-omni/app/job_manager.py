@@ -387,3 +387,4 @@ class BackgroundJobManager:
 
 # Singleton quản lý tiến trình chạy ngầm toàn hệ thống
 job_manager = BackgroundJobManager()
+
