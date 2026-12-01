@@ -8,9 +8,9 @@
  */
 
 import { useState } from 'react';
-import { Wifi, Copy, Check, AlertTriangle, X } from 'lucide-react';
+import { Wifi, Copy, Check, AlertTriangle, X, Trash2, Loader2 } from 'lucide-react';
 
-export default function StudioHeader({ serverStatus }) {
+export default function StudioHeader({ serverStatus, onClearAllCache, isClearingCache, cacheClearedDone }) {
   const [copied, setCopied] = useState(false);
   const [dismissedGpuNotice, setDismissedGpuNotice] = useState(false);
   const primaryLanUrl = serverStatus?.lan_urls?.[0] || '';
@@ -85,6 +85,36 @@ export default function StudioHeader({ serverStatus }) {
                   : 'Đang kết nối máy chủ...'}
             </span>
           </div>
+
+          {onClearAllCache && (
+            <button
+              type="button"
+              onClick={onClearAllCache}
+              disabled={isClearingCache}
+              className="btn-secondary"
+              style={{
+                borderRadius: '999px',
+                padding: '0.35rem 0.78rem',
+                fontSize: '0.76rem',
+                borderColor: cacheClearedDone ? 'rgba(16, 185, 129, 0.45)' : undefined,
+                color: cacheClearedDone ? '#6ee7b7' : undefined,
+              }}
+              title="Xóa toàn bộ Cache đặc trưng giọng & bộ nhớ đệm âm thanh để tránh lẫn âm cũ"
+            >
+              {isClearingCache ? (
+                <Loader2 key="spin" size={13} className="loader" color="#38bdf8" />
+              ) : cacheClearedDone ? (
+                <Check key="done" size={13} color="#10b981" />
+              ) : (
+                <Trash2 key="tr" size={13} color="#38bdf8" />
+              )}
+              <span>
+                {cacheClearedDone
+                  ? 'Đã làm sạch Cache!'
+                  : `Xóa Cache Âm${serverStatus.cached_prompts ? ` (${serverStatus.cached_prompts})` : ''}`}
+              </span>
+            </button>
+          )}
 
           {primaryLanUrl && (
             <button

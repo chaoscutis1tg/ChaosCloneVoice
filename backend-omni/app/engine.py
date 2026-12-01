@@ -16,6 +16,7 @@ HƯỚNG PHÁT TRIỂN TIẾP:
 ================================================================================
 """
 
+import gc
 import hashlib
 import json
 import os
@@ -161,6 +162,8 @@ class VoiceCloneEngine:
     # ------------------------------------------------------------------
 
     def clear_cache(self) -> int:
+        """Dọn sạch bộ nhớ đệm đặc trưng giọng (RAM + Đĩa) và giải phóng bộ nhớ đệm PyTorch/CUDA."""
+        mem_count = len(self.prompt_memory_cache)
         self.prompt_memory_cache.clear()
         removed = 0
         if os.path.isdir(PROMPT_CACHE_DIR):
@@ -171,7 +174,15 @@ class VoiceCloneEngine:
                         removed += 1
                     except OSError:
                         pass
-        return removed
+
+        gc.collect()
+        if torch.cuda.is_available():
+            try:
+                torch.cuda.empty_cache()
+                torch.cuda.ipc_collect()
+            except Exception:
+                pass
+        return max(mem_count, removed)
 
     def count_cached_prompts(self) -> int:
         disk_count = (

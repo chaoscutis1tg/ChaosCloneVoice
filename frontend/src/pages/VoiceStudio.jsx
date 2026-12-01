@@ -23,6 +23,8 @@ import {
   Waves,
   Headphones,
   Radio,
+  Trash2,
+  Check,
 } from 'lucide-react';
 
 import { apiFetch, decodeMetricsHeader } from '../services/api';
@@ -83,7 +85,10 @@ export default function VoiceStudio() {
     active_device: '',
     lan_urls: [],
     gpu_warning: '',
+    cached_prompts: 0,
   });
+  const [isClearingCache, setIsClearingCache] = useState(false);
+  const [cacheClearedDone, setCacheClearedDone] = useState(false);
 
   // Tải & phân tích Sóng/Phổ 1 lần duy nhất cho mỗi đường dẫn âm thanh kết quả
   const loadItemAnalysisOnce = useCallback(async (audioUrl, fallbackMetrics) => {
@@ -234,6 +239,7 @@ export default function VoiceStudio() {
         active_device: data.active_device || 'cpu',
         lan_urls: Array.isArray(data.lan_urls) ? data.lan_urls : [],
         gpu_warning: data.gpu_warning || '',
+        cached_prompts: data.cached_prompts || 0,
       });
       return Boolean(data.ready);
     } catch {
@@ -376,6 +382,43 @@ export default function VoiceStudio() {
     }
   };
 
+  // Xóa sạch toàn bộ Cache đặc trưng giọng (RAM/Đĩa/GPU) & kết quả âm thanh cũ tránh lẫn âm
+  const handleClearVoiceCache = async () => {
+    if (isClearingCache) return;
+    setIsClearingCache(true);
+    try {
+      const res = await apiFetch('/api/cache/clear', { method: 'POST' });
+      if (!res.ok) throw new Error('Không thể xóa cache trên máy chủ');
+
+      // Giải phóng toàn bộ Blob âm thanh cũ trên trình duyệt
+      if (clonedInspect?.url) URL.revokeObjectURL(clonedInspect.url);
+      batchItemsView.forEach((it) => {
+        if (it?.url && it.url.startsWith('blob:')) URL.revokeObjectURL(it.url);
+      });
+      analyzedCacheRef.current.clear();
+
+      if (!activeJobId) {
+        setCurrentJob(null);
+        setClonedInspect(null);
+        setBatchItemsView([]);
+        setPlayProgress(0);
+        try {
+          localStorage.removeItem(LAST_JOB_STORAGE_KEY);
+        } catch {
+          // ignore
+        }
+      }
+
+      await fetchStatus();
+      setCacheClearedDone(true);
+      setTimeout(() => setCacheClearedDone(false), 2500);
+    } catch (err) {
+      alert('Lỗi khi xóa Cache: ' + err.message);
+    } finally {
+      setIsClearingCache(false);
+    }
+  };
+
   // Gửi yêu cầu Tạo Giọng Chạy Ngầm Bền Vững (`POST /api/jobs`)
   const handleGenerate = async () => {
     if (!text.trim() || (!isCreatingProfile && !selectedProfile) || (isCreatingProfile && !file)) return;
@@ -437,7 +480,12 @@ export default function VoiceStudio() {
 
   return (
     <div>
-      <StudioHeader serverStatus={serverStatus} />
+      <StudioHeader
+        serverStatus={serverStatus}
+        onClearAllCache={handleClearVoiceCache}
+        isClearingCache={isClearingCache}
+        cacheClearedDone={cacheClearedDone}
+      />
 
       <div className="studio-grid">
         {/* ==================== CỘT TRÁI: ĐIỀU KHIỂN & KỊCH BẢN ==================== */}
@@ -556,32 +604,58 @@ export default function VoiceStudio() {
               </div>
             )}
 
-            <button
-              type="button"
-              className="btn-generate"
-              onClick={handleGenerate}
-              disabled={
-                isJobRunning ||
-                !text.trim() ||
-                (!isCreatingProfile && !selectedProfile) ||
-                (isCreatingProfile && !file)
-              }
-            >
-              {isJobRunning ? (
-                <Loader2 key="spin" size={18} className="loader" />
-              ) : (
-                <PlayCircle key="go" size={18} />
-              )}
-              <span>
-                {isJobRunning
-                  ? currentJob?.total_items > 1
-                    ? `Đang xử lý ngầm (${currentJob.completed_items}/${currentJob.total_items})...`
-                    : 'Đang tổng hợp giọng AI trên máy chủ...'
-                  : isBatch
-                    ? 'Bắt đầu Kết xuất Hàng Loạt'
-                    : 'Tạo Giọng Thoại AI'}
-              </span>
-            </button>
+            <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '0.6rem' }}>
+              <button
+                type="button"
+                onClick={handleClearVoiceCache}
+                disabled={isClearingCache || isJobRunning}
+                className="btn-secondary"
+                style={{
+                  height: '44px',
+                  padding: '0 0.9rem',
+                  borderRadius: '10px',
+                  borderColor: cacheClearedDone ? 'rgba(16, 185, 129, 0.48)' : 'rgba(56, 189, 248, 0.28)',
+                  color: cacheClearedDone ? '#6ee7b7' : '#bae6fd',
+                }}
+                title="Làm sạch bộ nhớ đệm giọng nói trước khi tạo câu mới để không lẫn âm cũ"
+              >
+                {isClearingCache ? (
+                  <Loader2 key="cspin" size={16} className="loader" />
+                ) : cacheClearedDone ? (
+                  <Check key="cok" size={16} color="#10b981" />
+                ) : (
+                  <Trash2 key="cdel" size={16} color="#38bdf8" />
+                )}
+                <span>{cacheClearedDone ? 'Đã sạch Cache' : 'Xóa Cache'}</span>
+              </button>
+
+              <button
+                type="button"
+                className="btn-generate"
+                onClick={handleGenerate}
+                disabled={
+                  isJobRunning ||
+                  !text.trim() ||
+                  (!isCreatingProfile && !selectedProfile) ||
+                  (isCreatingProfile && !file)
+                }
+              >
+                {isJobRunning ? (
+                  <Loader2 key="spin" size={18} className="loader" />
+                ) : (
+                  <PlayCircle key="go" size={18} />
+                )}
+                <span>
+                  {isJobRunning
+                    ? currentJob?.total_items > 1
+                      ? `Đang xử lý ngầm (${currentJob.completed_items}/${currentJob.total_items})...`
+                      : 'Đang tổng hợp giọng AI trên máy chủ...'
+                    : isBatch
+                      ? 'Bắt đầu Kết xuất Hàng Loạt'
+                      : 'Tạo Giọng Thoại AI'}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
 

@@ -385,6 +385,26 @@ class BackgroundJobManager:
         return buf.getvalue(), f"ChaosStudio_{voice_slug}_{job_id[-6:]}.zip"
 
 
+    def clear_finished_jobs(self) -> int:
+        """Xóa toàn bộ các phiên kết quả âm thanh cũ đã hoàn tất/lỗi (giữ nguyên phiên đang chạy nếu có)."""
+        removed = 0
+        with self._lock:
+            keep_ids = []
+            for jid in self.job_order:
+                jb = self.jobs.get(jid)
+                if jb and jb.get("status") in ("queued", "running"):
+                    keep_ids.append(jid)
+                else:
+                    self.jobs.pop(jid, None)
+                    job_dir = os.path.join(JOBS_DIR, jid)
+                    if os.path.isdir(job_dir):
+                        shutil.rmtree(job_dir, ignore_errors=True)
+                    removed += 1
+            self.job_order = keep_ids
+            self._save_persisted_jobs_unlocked()
+        return removed
+
+
 # Singleton quản lý tiến trình chạy ngầm toàn hệ thống
 job_manager = BackgroundJobManager()
 

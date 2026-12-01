@@ -20,6 +20,36 @@ from typing import List, Optional
 from .config import VALID_NONVERBAL_TAGS, WHISPER_HALLUCINATION_PATTERNS
 
 
+# Các từ viết tắt tiếng Anh ngắn phổ biến cần giữ nguyên chữ in hoa
+_COMMON_ACRONYMS = {
+    "AI", "IT", "MC", "DJ", "OK", "TV", "PC", "PR", "HR", "CEO",
+    "VIP", "NPC", "GPU", "CPU", "RAM", "LAN", "USB", "PDF", "API",
+}
+
+_VIET_DIACRITIC_UPPER_RE = re.compile(
+    r"[ÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬĐÈÉẺẼẸÊỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢÙÚỦŨỤƯỪỨỬỮỰỲÝỶỸỴ]"
+)
+
+
+def _normalize_allcaps_vietnamese_words(text: str) -> str:
+    """
+    Chuyển các từ Tiếng Việt viết IN HOA TOÀN BỘ (VD: 'ĐỖ VĂN KHOA' -> 'Đỗ Văn Khoa')
+    để tránh bộ Tokenizer tách thành từng chữ cái rời làm AI đọc đánh vần hoặc lẫn âm lạ.
+    """
+    def _fix_word(match: re.Match) -> str:
+        word = match.group(0)
+        if len(word) < 2 or not word.isupper():
+            return word
+        if word in _COMMON_ACRONYMS:
+            return word
+        # Nếu có dấu Tiếng Việt hoa (VD: ĐỖ, VĂN) hoặc dài >= 4 ký tự thuần chữ -> viết hoa chữ đầu
+        if _VIET_DIACRITIC_UPPER_RE.search(word) or len(word) >= 4:
+            return word[0].upper() + word[1:].lower()
+        return word
+
+    return re.sub(r"[^\W\d_]+", _fix_word, text, flags=re.UNICODE)
+
+
 def sanitize_vietnamese_text(raw_text: str) -> str:
     """
     Làm sạch kịch bản người dùng nhập để ngăn chặn mô hình đọc nhầm thẻ rác
@@ -39,6 +69,7 @@ def sanitize_vietnamese_text(raw_text: str) -> str:
         return " "
 
     text = re.sub(r"\[([^\[\]]*)\]", _filter_bracket_tag, text)
+    text = _normalize_allcaps_vietnamese_words(text)
 
     # 3. Tách theo từng dòng và chèn dấu chấm kết câu an toàn giữa các dòng
     lines = [ln.strip() for ln in re.split(r"[\r\n]+", text) if ln.strip()]

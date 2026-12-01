@@ -77,8 +77,13 @@ async def get_system_status(request: Request):
 
 @router.post("/cache/clear")
 async def clear_voice_cache():
-    removed = voice_engine.clear_cache()
-    return {"success": True, "removed": removed}
+    removed_prompts = voice_engine.clear_cache()
+    removed_jobs = job_manager.clear_finished_jobs()
+    return {
+        "success": True,
+        "removed": removed_prompts,
+        "removed_jobs": removed_jobs,
+    }
 
 
 @router.get("/profiles")
