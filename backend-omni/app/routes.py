@@ -39,6 +39,8 @@ from .config import (
     DESKTOP_EXE_FILE,
     EXPORTS_DIR,
     MAX_UPLOAD_BYTES,
+    PRODUCTION_DESKTOP_DIR,
+    PRODUCTION_WEB_LAN_DIR,
     SAMPLES_DIR,
     get_deployment_mode,
 )
@@ -59,7 +61,11 @@ from .licensing import (
     save_vendor_contact,
 )
 from .network import get_cached_network_and_firewall, get_lan_ipv4_list
-from .packager import build_commercial_package_zip
+from .packager import (
+    build_both_production_packages,
+    build_commercial_package_zip,
+    get_production_packages_status,
+)
 from .text_processor import (
     load_pronunciation_dict,
     save_pronunciation_dict,
@@ -280,6 +286,7 @@ def seller_management_info(request: Request):
         "hwid": get_machine_hwid(),
         "voices": list(voice_engine.load_profiles().keys()),
         "vendor_contact": get_vendor_contact(),
+        "production_packages": get_production_packages_status(),
     }
 
 
@@ -312,15 +319,27 @@ def seller_issue_commercial_license(payload: LicenseIssuePayload, request: Reque
 @router.post("/license/prepare-package")
 def seller_prepare_commercial_package(payload: CommercialExportPayload, request: Request):
     _require_local_seller(request)
-    _, zip_filename = build_commercial_package_zip(
+    zip_path, zip_filename = build_commercial_package_zip(
         selected_demo_profiles=payload.demo_profiles,
         package_mode=payload.package_mode,
     )
     return {
         "success": True,
         "filename": zip_filename,
+        "saved_path": zip_path,
         "package_mode": payload.package_mode,
+        "production_packages": get_production_packages_status(),
         "download_url": f"/api/license/download-package/{zip_filename}",
+    }
+
+
+@router.post("/license/build-production")
+def seller_build_both_production_folders(payload: CommercialExportPayload, request: Request):
+    _require_local_seller(request)
+    status_map = build_both_production_packages(selected_demo_profiles=payload.demo_profiles)
+    return {
+        "success": True,
+        "production_packages": status_map,
     }
 
 
@@ -328,11 +347,17 @@ def seller_prepare_commercial_package(payload: CommercialExportPayload, request:
 def seller_download_prepared_package(filename: str, request: Request):
     _require_local_seller(request)
     safe_name = os.path.basename(filename)
-    zip_path = os.path.abspath(os.path.join(EXPORTS_DIR, safe_name))
-    if not zip_path.startswith(os.path.abspath(EXPORTS_DIR)) or not os.path.isfile(zip_path):
+    candidate_dirs = [PRODUCTION_DESKTOP_DIR, PRODUCTION_WEB_LAN_DIR, EXPORTS_DIR]
+    resolved_zip = None
+    for base_d in candidate_dirs:
+        cand = os.path.abspath(os.path.join(base_d, safe_name))
+        if cand.startswith(os.path.abspath(base_d)) and os.path.isfile(cand):
+            resolved_zip = cand
+            break
+    if not resolved_zip:
         raise HTTPException(status_code=404, detail="Không tìm thấy bản đóng gói yêu cầu.")
     return FileResponse(
-        zip_path,
+        resolved_zip,
         media_type="application/zip",
         filename=safe_name,
         headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},

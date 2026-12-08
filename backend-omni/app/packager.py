@@ -1,15 +1,18 @@
 """
 ================================================================================
-MODULE: packager.py (Trình Đóng Gói 2 Phiên Bản Thương Mại: Bản App 1 Máy & Bản Web LAN)
+MODULE: packager.py (Trình Đóng Gói & Lưu Trữ 2 Bản Production: Bản App 1 Máy & Bản Web LAN)
 ĐÂY LÀ MODULE GÌ:
-    Công cụ dành riêng cho Chủ sở hữu phần mềm để xuất riêng biệt 2 dòng sản phẩm:
-    1. `Bản Ứng Dụng (Chỉ 1 Máy)` (`package_mode = 'desktop'`):
-       - Kèm ứng dụng cửa sổ riêng `ChaoStudio.exe` + biểu tượng `chaostudio.ico`.
-       - Khóa cứng `edition_mode.json` (`deployment_mode: 'desktop'`): Chỉ hoạt động cục bộ
-         `127.0.0.1` trên đúng 1 máy tính duy nhất, không phát mạng LAN cho máy khác.
-    2. `Bản Web Mạng LAN (Đa Máy Nội Bộ)` (`package_mode = 'web_lan'`):
-       - Chạy trên trình duyệt Web qua `start.bat` (`deployment_mode: 'web_lan'`, không kèm `.exe`).
-       - Mở kết nối đa dải mạng LAN cho phép cả phòng thu / văn phòng cùng truy cập sử dụng.
+    Công cụ dành riêng cho Chủ sở hữu phần mềm để xuất và lưu trực tiếp 2 dòng sản phẩm
+    vào thư mục `production/` sẵn sàng gửi cho khách hàng:
+    1. `production/Ban_Ung_Dung_1_May/ChaoStudio_Ban_Ung_Dung_1May.zip`:
+       - Khách hàng giải nén và CHỈ CẦN NHẤP ĐÚP `ChaoStudio.exe` là sử dụng ngay (không có file `.bat`).
+       - Lần đầu mở, `ChaoStudio.exe` tự hiển thị Giao diện Cài đặt Đồ họa (chỉ cài 1 lần duy nhất)
+         rồi tự mở thẳng vào ứng dụng; các lần sau bấm là mở ngay tức thì.
+       - Khóa cứng `edition_mode.json` (`deployment_mode: 'desktop'`): Chỉ hoạt động cục bộ `127.0.0.1`
+         trên đúng 1 máy tính duy nhất, chặn & ẩn hoàn toàn mạng LAN.
+    2. `production/Ban_Web_Mang_LAN/ChaoStudio_Ban_Web_Mang_LAN.zip`:
+       - Chạy máy chủ Web trên trình duyệt qua `install.bat` & `start.bat` (không kèm `.exe`).
+       - Mở kết nối đa dải mạng LAN cho phép nhiều máy tính & điện thoại cùng phòng thu sử dụng.
 ================================================================================
 """
 
@@ -28,8 +31,9 @@ from .config import (
     BACKEND_DIR,
     BRAND_NAME,
     DESKTOP_EXE_FILE,
-    EXPORTS_DIR,
     FRONTEND_DIST_DIR,
+    PRODUCTION_DESKTOP_DIR,
+    PRODUCTION_WEB_LAN_DIR,
     PROJECT_ROOT,
     SAMPLES_DIR,
 )
@@ -39,26 +43,20 @@ from .text_processor import DEFAULT_PRONUNCIATION_ENTRIES
 
 CUSTOMER_README_DESKTOP = """# ChaoStudio — Bản Ứng Dụng Cá Nhân (Sử Dụng Trên 1 Máy Tính)
 
-Cảm ơn bạn đã sử dụng **ChaoStudio (Bản Ứng Dụng Desktop)** — phần mềm nhân bản giọng nói Tiếng Việt, dựng hội thoại đa nhân vật và đồng bộ phụ đề `.SRT` hoạt động độc lập, bảo mật 100% trên máy tính của bạn.
+Cảm ơn bạn đã sử dụng **ChaoStudio** — ứng dụng nhân bản giọng nói Tiếng Việt, dựng hội thoại đa nhân vật và đồng bộ phụ đề `.SRT` hoạt động độc lập, bảo mật 100% trên máy tính của bạn.
 
 ---
 
-## 1. Cài đặt môi trường lần đầu (`install.bat`)
+## Cách Sử Dụng (Chỉ Cần Bấm `ChaoStudio.exe`)
 
 1. Giải nén thư mục **ChaoStudio** ra ổ cứng máy tính (ví dụ: `D:\\ChaoStudio`).
-2. Nhấp chuột phải vào file **`install.bat`** và chọn **Run as administrator**.
-3. Sau khi hoàn tất, biểu tượng ứng dụng **ChaoStudio** sẽ tự động xuất hiện trên Màn hình chính (Desktop).
-
----
-
-## 2. Mở Ứng Dụng & Kích Hoạt / Gia Hạn Bản Quyền (`ChaoStudio.exe`)
-
-1. Nhấp đúp vào biểu tượng **`ChaoStudio`** trên Desktop (hoặc file **`ChaoStudio.exe`** trong thư mục) để mở cửa sổ ứng dụng độc lập.
-2. **Lưu ý phiên bản**: Đây là **Bản Ứng Dụng Cá Nhân (Chỉ 1 Máy)**, hoạt động riêng biệt trên máy tính này (không chia sẻ qua mạng LAN).
-3. Mở khóa hoặc Gia hạn License Key:
-   - Bấm nút **Sao chép Mã máy** (`CS-XXXX-XXXX-XXXX`) và gửi cho Admin theo thông tin liên hệ trên màn hình.
-   - Dán **License Key (`CHAO1...`)** Admin cấp vào ô kích hoạt, tích xác nhận cam kết pháp lý và bấm **Kích Hoạt** để sử dụng.
-   - Khi hết hạn gói cũ: Toàn bộ Kho Giọng & dữ liệu vẫn được giữ nguyên 100%; chỉ cần liên hệ Admin nhận Key mới và dán vào là dùng tiếp ngay.
+2. Nhấp đúp trực tiếp vào ứng dụng **`ChaoStudio.exe`**:
+   - **Lần mở đầu tiên (chỉ 1 lần duy nhất)**: Ứng dụng tự động hiển thị giao diện cài đặt & tối ưu phần cứng của máy, tự tạo biểu tượng **ChaoStudio** ngoài Màn hình chính (Desktop) rồi tự động mở thẳng vào ứng dụng.
+   - **Từ lần mở thứ 2 trở đi**: Nhấp đúp biểu tượng **ChaoStudio** trên Desktop (hoặc `ChaoStudio.exe`) là mở thẳng Phòng Thu ngay lập tức.
+3. **Kích hoạt hoặc Gia hạn Bản quyền**:
+   - Bấm **Sao chép Mã máy** (`CS-XXXX-XXXX-XXXX`) trên màn hình ứng dụng gửi cho Admin để nhận **License Key (`CHAO1...`)**.
+   - Dán License Key vào ô kích hoạt, tích xác nhận cam kết pháp lý và bấm **Kích Hoạt** để sử dụng.
+   - *Lưu ý*: Đây là **Bản Ứng Dụng Cá Nhân (Chỉ 1 Máy)**; khi hết hạn gói cũ, toàn bộ Kho Giọng & dữ liệu vẫn giữ nguyên 100%, chỉ cần dán Key mới từ Admin là dùng tiếp ngay.
 """
 
 CUSTOMER_README_WEB_LAN = """# ChaoStudio — Bản Web Phòng Thu (Chia Sẻ Nhiều Máy Qua Mạng LAN)
@@ -70,7 +68,7 @@ Cảm ơn bạn đã sử dụng **ChaoStudio (Bản Web Mạng LAN)** — hệ 
 ## 1. Cài đặt lần đầu trên Máy Chủ Phòng Thu (`install.bat`)
 
 1. Giải nén thư mục **ChaoStudio** ra ổ cứng của máy chủ phòng thu (ví dụ: `D:\\ChaoStudio`).
-2. Nhấp chuột phải vào file **`install.bat`** và chọn **Run as administrator** để cài đặt môi trường và tự động mở tường lửa mạng nội bộ (LAN).
+2. Nhấp chuột phải vào file **`install.bat`** và chọn **Run as administrator** (chỉ chạy 1 lần đầu tiên) để cài đặt môi trường và tự động mở tường lửa mạng nội bộ (LAN).
 
 ---
 
@@ -85,14 +83,42 @@ Cảm ơn bạn đã sử dụng **ChaoStudio (Bản Web Mạng LAN)** — hệ 
 """
 
 
+def get_production_packages_status() -> Dict[str, Dict]:
+    """Đọc trạng thái hiện có của 2 gói `.ZIP` trong thư mục `production/`."""
+    os.makedirs(PRODUCTION_DESKTOP_DIR, exist_ok=True)
+    os.makedirs(PRODUCTION_WEB_LAN_DIR, exist_ok=True)
+
+    desktop_zip = os.path.join(PRODUCTION_DESKTOP_DIR, f"{BRAND_NAME}_Ban_Ung_Dung_1May.zip")
+    web_zip = os.path.join(PRODUCTION_WEB_LAN_DIR, f"{BRAND_NAME}_Ban_Web_Mang_LAN.zip")
+
+    def _stat_zip(p: str, rel_folder: str) -> Dict:
+        exists = os.path.isfile(p)
+        return {
+            "exists": exists,
+            "filename": os.path.basename(p),
+            "folder": rel_folder,
+            "relative_path": f"{rel_folder}/{os.path.basename(p)}",
+            "full_path": p,
+            "size_kb": round(os.path.getsize(p) / 1024, 1) if exists else 0,
+            "updated_at": time.strftime("%d/%m/%Y %H:%M", time.localtime(os.path.getmtime(p))) if exists else "",
+        }
+
+    return {
+        "desktop": _stat_zip(desktop_zip, "production/Ban_Ung_Dung_1_May"),
+        "web_lan": _stat_zip(web_zip, "production/Ban_Web_Mang_LAN"),
+    }
+
+
 def build_commercial_package_zip(
     selected_demo_profiles: Optional[List[str]] = None,
     package_mode: str = "desktop",
 ) -> Tuple[str, str]:
     """
-    Đóng gói bản thương mại sạch (`.pyc` + `frontend/dist`) theo đúng dòng sản phẩm:
-    - `package_mode == 'desktop'` : Bản Ứng Dụng Cá Nhân (Chỉ 1 Máy, có `ChaoStudio.exe`, khóa LAN).
-    - `package_mode == 'web_lan'` : Bản Web Mạng LAN (Đa máy nội bộ qua trình duyệt, không kèm `.exe`).
+    Đóng gói bản thương mại sạch (`.pyc` + `frontend/dist`) và lưu trực tiếp vào thư mục `production/`:
+    - `package_mode == 'desktop'` -> `production/Ban_Ung_Dung_1_May/ChaoStudio_Ban_Ung_Dung_1May.zip`
+      (Chỉ có `ChaoStudio.exe` tự cài giao diện đồ họa lần đầu, KHÔNG kèm `.bat`, khóa cứng 1 Máy).
+    - `package_mode == 'web_lan'` -> `production/Ban_Web_Mang_LAN/ChaoStudio_Ban_Web_Mang_LAN.zip`
+      (Kèm `install.bat` & `start.bat` phát Web mạng LAN đa máy, KHÔNG kèm `.exe`).
     """
     if not is_seller_machine():
         raise HTTPException(
@@ -110,18 +136,18 @@ def build_commercial_package_zip(
     mode_clean = "web_lan" if (package_mode or "").strip().lower() == "web_lan" else "desktop"
     is_desktop_pkg = mode_clean == "desktop"
 
-    os.makedirs(EXPORTS_DIR, exist_ok=True)
-    for old_f in os.listdir(EXPORTS_DIR):
+    target_dir = PRODUCTION_DESKTOP_DIR if is_desktop_pkg else PRODUCTION_WEB_LAN_DIR
+    os.makedirs(target_dir, exist_ok=True)
+    for old_f in os.listdir(target_dir):
         if old_f.lower().endswith(".zip"):
             try:
-                os.remove(os.path.join(EXPORTS_DIR, old_f))
+                os.remove(os.path.join(target_dir, old_f))
             except OSError:
                 pass
 
-    stamp = time.strftime("%Y%m%d_%H%M")
     mode_slug = "Ban_Ung_Dung_1May" if is_desktop_pkg else "Ban_Web_Mang_LAN"
-    zip_filename = f"{BRAND_NAME}_{mode_slug}_{stamp}.zip"
-    out_zip_path = os.path.join(EXPORTS_DIR, zip_filename)
+    zip_filename = f"{BRAND_NAME}_{mode_slug}.zip"
+    out_zip_path = os.path.join(target_dir, zip_filename)
     root_arc = BRAND_NAME
 
     backend_app_dir = os.path.join(BACKEND_DIR, "app")
@@ -153,16 +179,24 @@ def build_commercial_package_zip(
 
     readme_text = CUSTOMER_README_DESKTOP if is_desktop_pkg else CUSTOMER_README_WEB_LAN
 
+    tmp_zip_path = f"{out_zip_path}.tmp"
     with tempfile.TemporaryDirectory() as tmp_compile_dir:
-        with zipfile.ZipFile(out_zip_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-            # 1. File thực thi (chỉ Bản Ứng Dụng 1 Máy mới có ChaoStudio.exe), 2 script .bat & README riêng
-            if is_desktop_pkg and os.path.isfile(DESKTOP_EXE_FILE):
+        with zipfile.ZipFile(tmp_zip_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+            # 1. Phân tách triệt để cách khởi chạy 2 phiên bản:
+            #    - Bản App 1 Máy: CHỈ có `ChaoStudio.exe` (tự cài đặt bằng giao diện đồ họa lần đầu, không kèm .bat).
+            #    - Bản Web Mạng LAN: Kèm `install.bat` & `start.bat` để chạy máy chủ Web nội bộ (không kèm .exe).
+            if is_desktop_pkg:
+                if not os.path.isfile(DESKTOP_EXE_FILE):
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Chưa tìm thấy file ChaoStudio.exe để đóng gói Bản Ứng Dụng.",
+                    )
                 zf.write(DESKTOP_EXE_FILE, arcname=f"{root_arc}/ChaoStudio.exe")
-
-            for root_script in ("install.bat", "start.bat"):
-                src_script = os.path.join(PROJECT_ROOT, root_script)
-                if os.path.isfile(src_script):
-                    zf.write(src_script, arcname=f"{root_arc}/{root_script}")
+            else:
+                for root_script in ("install.bat", "start.bat"):
+                    src_script = os.path.join(PROJECT_ROOT, root_script)
+                    if os.path.isfile(src_script):
+                        zf.write(src_script, arcname=f"{root_arc}/{root_script}")
 
             zf.writestr(f"{root_arc}/README.md", readme_text.encode("utf-8"))
 
@@ -230,4 +264,15 @@ def build_commercial_package_zip(
                     arcname=f"{root_arc}/samples/{wav_fn}",
                 )
 
+        os.replace(tmp_zip_path, out_zip_path)
+
     return out_zip_path, zip_filename
+
+
+def build_both_production_packages(
+    selected_demo_profiles: Optional[List[str]] = None,
+) -> Dict[str, Dict]:
+    """Đóng gói và lưu đồng thời cả 2 bản (`Bản App 1 Máy` & `Bản Web Mạng LAN`) vào thư mục `production/`."""
+    build_commercial_package_zip(selected_demo_profiles=selected_demo_profiles, package_mode="desktop")
+    build_commercial_package_zip(selected_demo_profiles=selected_demo_profiles, package_mode="web_lan")
+    return get_production_packages_status()

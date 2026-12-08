@@ -28,6 +28,7 @@ import {
   Save,
   Monitor,
   Globe,
+  FolderCheck,
 } from 'lucide-react';
 import { apiFetch, buildApiUrl, copyTextSafe } from '../services/api';
 
@@ -55,9 +56,10 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
   const [savingContact, setSavingContact] = useState(false);
   const [contactSaved, setContactSaved] = useState(false);
 
-  // Xuất riêng 2 bộ cài .ZIP (Desktop 1 Máy vs Web Mạng LAN)
+  // Xuất riêng 2 bộ cài .ZIP lưu trực tiếp vào thư mục production/
   const [selectedDemoVoices, setSelectedDemoVoices] = useState([]);
-  const [exportingMode, setExportingMode] = useState(''); // '' | 'desktop' | 'web_lan'
+  const [prodPackages, setProdPackages] = useState(null);
+  const [exportingMode, setExportingMode] = useState(''); // '' | 'desktop' | 'web_lan' | 'both'
   const [exportMsg, setExportMsg] = useState('');
   const [exportErr, setExportErr] = useState('');
 
@@ -75,6 +77,9 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
             setAdminName(data.vendor_contact.admin_name || 'Admin ChaoStudio');
             setPhoneZalo(data.vendor_contact.phone_zalo || '');
             setContactLink(data.vendor_contact.contact_link || '');
+          }
+          if (data.production_packages) {
+            setProdPackages(data.production_packages);
           }
         }
       } catch {
@@ -212,6 +217,10 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         throw new Error(data.detail || 'Không thể đóng gói bộ cài thương mại.');
       }
 
+      if (data.production_packages) {
+        setProdPackages(data.production_packages);
+      }
+
       const dlUrl = buildApiUrl(data.download_url);
       const a = document.createElement('a');
       a.href = dlUrl;
@@ -220,15 +229,56 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
       a.click();
       document.body.removeChild(a);
 
-      const labelDesc =
+      const folderNote =
         pkgMode === 'desktop'
-          ? 'Bản Ứng Dụng Desktop • Khóa cứng chỉ 1 Máy (kèm ChaoStudio.exe)'
-          : 'Bản Web Mạng LAN • Mở chia sẻ nhiều máy trong mạng nội bộ';
+          ? 'production/Ban_Ung_Dung_1_May/'
+          : 'production/Ban_Web_Mang_LAN/';
       setExportMsg(
-        `Đã xuất "${data.filename}" (${labelDesc} • ${selectedDemoVoices.length} giọng Demo)!`
+        `Đã lưu vào "${folderNote}${data.filename}" và tải về máy (${selectedDemoVoices.length} giọng Demo)!`
       );
     } catch (err) {
       setExportErr(err.message || 'Lỗi khi xuất bộ cài giao khách.');
+    } finally {
+      setExportingMode('');
+    }
+  };
+
+  const handleBuildBothToProductionFolder = async () => {
+    if (exportingMode) return;
+    setExportingMode('both');
+    setExportErr('');
+    setExportMsg('');
+    try {
+      await apiFetch('/api/seller/contact', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          admin_name: adminName.trim() || 'Admin ChaoStudio',
+          phone_zalo: phoneZalo.trim(),
+          contact_link: contactLink.trim(),
+        }),
+      });
+
+      const res = await apiFetch('/api/license/build-production', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          demo_profiles: selectedDemoVoices,
+          package_mode: 'both',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || 'Không thể đóng gói vào thư mục production.');
+      }
+      if (data.production_packages) {
+        setProdPackages(data.production_packages);
+      }
+      setExportMsg(
+        `Đã cập nhật đồng thời cả 2 bản .ZIP vào thư mục "production/Ban_Ung_Dung_1_May" và "production/Ban_Web_Mang_LAN" (${selectedDemoVoices.length} giọng Demo)!`
+      );
+    } catch (err) {
+      setExportErr(err.message || 'Lỗi khi lưu vào thư mục production.');
     } finally {
       setExportingMode('');
     }
@@ -284,7 +334,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
               <span>1. Bản Ứng Dụng Cá Nhân (Chỉ 1 Máy)</span>
             </div>
             <span style={{ color: '#cbd5e1' }}>
-              Chạy cửa sổ App riêng <code>ChaoStudio.exe</code>. Khóa cứng kết nối cục bộ <code>127.0.0.1</code> trên đúng <strong>1 máy tính duy nhất</strong>, ẩn toàn bộ tính năng chia sẻ LAN và chặn máy khác truy cập.
+              Khách chỉ cần giải nén & bấm <code>ChaoStudio.exe</code> là dùng ngay (tự hiện giao diện cài đặt 1 lần đầu duy nhất, không dùng <code>.bat</code>). Khóa cứng <strong>chỉ 1 máy</strong>, ẩn & chặn mạng LAN.
             </span>
           </div>
 
@@ -643,6 +693,47 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
           </div>
         )}
 
+        {/* NÚT CẬP NHẬT ĐỒNG THỜI CẢ 2 THƯ MỤC TRONG production/ */}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '0.65rem',
+            padding: '0.72rem 0.92rem',
+            marginBottom: '0.85rem',
+            borderRadius: '10px',
+            background: 'rgba(14, 165, 233, 0.08)',
+            border: '1px solid rgba(56, 189, 248, 0.28)',
+          }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.18rem' }}>
+            <span style={{ fontSize: '0.8rem', fontWeight: 600, color: '#e0f2fe', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <FolderCheck size={15} color="#2dd4bf" />
+              <span>Thư mục lưu trữ gửi khách trên ổ cứng: <code>production/</code></span>
+            </span>
+            <span style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
+              Tự động lưu riêng vào <code>production/Ban_Ung_Dung_1_May/</code> và <code>production/Ban_Web_Mang_LAN/</code>
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleBuildBothToProductionFolder}
+            disabled={Boolean(exportingMode)}
+            className="btn-generate"
+            style={{ width: 'auto', height: '37px', padding: '0 1.1rem', fontSize: '0.8rem' }}
+          >
+            {exportingMode === 'both' ? <Loader2 size={14} className="loader" /> : <FolderCheck size={15} />}
+            <span>
+              {exportingMode === 'both'
+                ? 'Đang đóng gói vào production/...'
+                : 'Cập Nhật Cả 2 Bản Vào Thư Mục production/'}
+            </span>
+          </button>
+        </div>
+
         {/* 2 HỘP XUẤT RIÊNG BIỆT: BẢN ỨNG DỤNG 1 MÁY vs BẢN WEB MẠNG LAN */}
         <div className="responsive-2col" style={{ gap: '0.85rem' }}>
           <div
@@ -663,8 +754,13 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                 <span>Gói 1: Bản Ứng Dụng (Chỉ 1 Máy)</span>
               </div>
               <p style={{ fontSize: '0.76rem', color: '#cbd5e1', lineHeight: 1.48, marginTop: '0.32rem' }}>
-                Đóng gói kèm <code>ChaoStudio.exe</code> mở cửa sổ App riêng. Khóa cứng <code>127.0.0.1</code> chỉ dùng trên đúng <strong>1 máy duy nhất</strong>, ẩn mục chia sẻ LAN.
+                Chỉ có <code>ChaoStudio.exe</code> — khách bấm vào là tự hiện giao diện cài đặt 1 lần đầu duy nhất rồi vào dùng ngay. Khóa cứng <strong>chỉ 1 máy</strong>.
               </p>
+              {prodPackages?.desktop?.exists && (
+                <p style={{ fontSize: '0.71rem', color: '#5eead4', marginTop: '0.28rem' }}>
+                  ✓ Đã lưu sẵn: <code>{prodPackages.desktop.relative_path}</code> ({prodPackages.desktop.size_kb} KB)
+                </p>
+              )}
             </div>
 
             <button
@@ -688,7 +784,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                 <Monitor size={15} color="#5eead4" />
               )}
               <span>
-                {exportingMode === 'desktop' ? 'Đang đóng gói Bản App...' : 'Xuất Bản Ứng Dụng 1 Máy (.ZIP)'}
+                {exportingMode === 'desktop' ? 'Đang đóng gói Bản App...' : 'Xuất & Tải Bản Ứng Dụng 1 Máy (.ZIP)'}
               </span>
             </button>
           </div>
@@ -711,8 +807,13 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                 <span>Gói 2: Bản Web (Mạng LAN Đa Máy)</span>
               </div>
               <p style={{ fontSize: '0.76rem', color: '#cbd5e1', lineHeight: 1.48, marginTop: '0.32rem' }}>
-                Đóng gói máy chủ Web chạy qua <code>start.bat</code> trên trình duyệt. Mở kết nối <strong>Mạng LAN nội bộ</strong> cho phép nhiều máy tính & điện thoại cùng sử dụng.
+                Máy chủ Web chạy qua <code>start.bat</code> trên trình duyệt. Mở kết nối <strong>Mạng LAN nội bộ</strong> cho phép nhiều máy tính & điện thoại cùng sử dụng.
               </p>
+              {prodPackages?.web_lan?.exists && (
+                <p style={{ fontSize: '0.71rem', color: '#7dd3fc', marginTop: '0.28rem' }}>
+                  ✓ Đã lưu sẵn: <code>{prodPackages.web_lan.relative_path}</code> ({prodPackages.web_lan.size_kb} KB)
+                </p>
+              )}
             </div>
 
             <button
@@ -736,7 +837,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                 <Globe size={15} color="#7dd3fc" />
               )}
               <span>
-                {exportingMode === 'web_lan' ? 'Đang đóng gói Bản Web...' : 'Xuất Bản Web Mạng LAN (.ZIP)'}
+                {exportingMode === 'web_lan' ? 'Đang đóng gói Bản Web...' : 'Xuất & Tải Bản Web Mạng LAN (.ZIP)'}
               </span>
             </button>
           </div>

@@ -15,6 +15,7 @@ MODULE: desktop_app.py (Ứng dụng Desktop Độc Lập ChaoStudio cho Windows
 """
 
 import ctypes
+from ctypes import wintypes
 import os
 import subprocess
 import sys
@@ -32,6 +33,18 @@ from .config import (
     PROJECT_ROOT,
 )
 from .licensing import is_seller_machine
+
+_LOADED_WIN32_ICONS: list[int] = []
+
+
+def _set_windows_app_user_model_id() -> None:
+    """Định danh tiến trình là ứng dụng độc lập ChaoStudio trên Windows Taskbar (không gom nhóm vào Python)."""
+    if os.name != "nt":
+        return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ChaoStudio.DesktopApp.3.0")
+    except Exception:
+        pass
 
 
 def _ensure_gui_stdio_safe() -> None:
@@ -89,16 +102,83 @@ def _focus_existing_app_window(titles: list[str]) -> bool:
 
 
 def _apply_windows_dark_titlebar_and_icon(window_title: str) -> None:
-    """Bật thanh tiêu đề tối (Immersive Dark Mode) trên Windows 10/11 cho cửa sổ App."""
+    """
+    Bật thanh tiêu đề tối (Immersive Dark Mode) và gắn trực tiếp Icon 3D `chaostudio.ico`
+    ở cấp hạt nhân Win32 (`WM_SETICON` + `SetClassLongPtrW`), thay thế hoàn toàn icon Python mặc định.
+    """
     if os.name != "nt":
         return
     try:
-        hwnd = ctypes.windll.user32.FindWindowW(None, window_title)
-        if hwnd:
-            val = ctypes.c_int(1)
-            # DWMWA_USE_IMMERSIVE_DARK_MODE = 20 (Win11 & Win10 20H1+), fallback 19
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(val), ctypes.sizeof(val))
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 19, ctypes.byref(val), ctypes.sizeof(val))
+        user32 = ctypes.windll.user32
+        hwnd = 0
+        for _ in range(30):
+            hwnd = user32.FindWindowW(None, window_title)
+            if hwnd:
+                break
+            time.sleep(0.05)
+        if not hwnd:
+            return
+
+        val = ctypes.c_int(1)
+        # DWMWA_USE_IMMERSIVE_DARK_MODE = 20 (Win11 & Win10 20H1+), fallback 19
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            wintypes.HWND(hwnd), 20, ctypes.byref(val), ctypes.sizeof(val)
+        )
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            wintypes.HWND(hwnd), 19, ctypes.byref(val), ctypes.sizeof(val)
+        )
+
+        if os.path.isfile(APP_ICON_FILE):
+            LoadImageW = user32.LoadImageW
+            LoadImageW.argtypes = [
+                wintypes.HINSTANCE,
+                wintypes.LPCWSTR,
+                wintypes.UINT,
+                ctypes.c_int,
+                ctypes.c_int,
+                wintypes.UINT,
+            ]
+            LoadImageW.restype = wintypes.HANDLE
+
+            SendMessageW = user32.SendMessageW
+            SendMessageW.argtypes = [
+                wintypes.HWND,
+                wintypes.UINT,
+                wintypes.WPARAM,
+                wintypes.LPARAM,
+            ]
+            SendMessageW.restype = wintypes.LPARAM
+
+            IMAGE_ICON = 1
+            LR_LOADFROMFILE = 0x0010
+            WM_SETICON = 0x0080
+            ICON_SMALL = 0
+            ICON_BIG = 1
+
+            sm_cx = user32.GetSystemMetrics(49) or 16  # SM_CXSMICON (DPI-aware)
+            sm_cy = user32.GetSystemMetrics(50) or 16  # SM_CYSMICON
+            lg_cx = user32.GetSystemMetrics(11) or 32  # SM_CXICON
+            lg_cy = user32.GetSystemMetrics(12) or 32  # SM_CYICON
+
+            hicon_small = LoadImageW(None, APP_ICON_FILE, IMAGE_ICON, sm_cx, sm_cy, LR_LOADFROMFILE)
+            hicon_big = LoadImageW(None, APP_ICON_FILE, IMAGE_ICON, lg_cx, lg_cy, LR_LOADFROMFILE)
+
+            if hicon_small:
+                _LOADED_WIN32_ICONS.append(hicon_small)
+                SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hicon_small)
+            if hicon_big:
+                _LOADED_WIN32_ICONS.append(hicon_big)
+                SendMessageW(hwnd, WM_SETICON, ICON_BIG, hicon_big)
+
+            # Đồng bộ luôn Class Icon của cửa sổ WinForms để Alt+Tab & Taskbar nhận 100%
+            set_cls = getattr(user32, "SetClassLongPtrW", None) or getattr(user32, "SetClassLongW", None)
+            if set_cls is not None:
+                set_cls.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.LPARAM]
+                set_cls.restype = wintypes.LPARAM
+                if hicon_big:
+                    set_cls(hwnd, -14, hicon_big)    # GCLP_HICON
+                if hicon_small:
+                    set_cls(hwnd, -34, hicon_small)  # GCLP_HICONSM
     except Exception:
         pass
 
@@ -284,6 +364,7 @@ def _launch_edge_app_fallback(app_url: str, server_owned: bool, uvicorn_srv: Opt
 def launch_desktop_app() -> None:
     """Điểm khởi chạy chính của ứng dụng Desktop `ChaoStudio.exe` (Khóa cứng chế độ 1 Máy `127.0.0.1`)."""
     os.environ["CHAOS_RUNTIME_MODE"] = "desktop"
+    _set_windows_app_user_model_id()
     _ensure_gui_stdio_safe()
 
     publisher_title = f"{BRAND_NAME} — Phòng Thu & Sản Xuất Giọng Thoại AI (Bản Quản Trị)"
@@ -341,13 +422,20 @@ def launch_desktop_app() -> None:
         def _configure_native_form_and_load() -> None:
             _apply_windows_dark_titlebar_and_icon(win_title)
 
-            # Gắn Icon ChaoStudio.ico trực tiếp lên cửa sổ WinForms & tự động cấp quyền Micro/Clipboard cục bộ
+            # Gắn Icon ChaoStudio.ico an toàn trên luồng UI WinForms & tự động cấp quyền Micro/Clipboard cục bộ
             try:
                 native_form = getattr(window, "native", None)
                 if native_form is not None and os.path.isfile(APP_ICON_FILE):
+                    from System import Action
                     from System.Drawing import Icon as NetIcon
 
-                    native_form.Icon = NetIcon(APP_ICON_FILE)
+                    def _set_net_icon():
+                        native_form.Icon = NetIcon(APP_ICON_FILE)
+
+                    if getattr(native_form, "InvokeRequired", False):
+                        native_form.Invoke(Action(_set_net_icon))
+                    else:
+                        _set_net_icon()
 
                 browser_ctrl = getattr(native_form, "browser", None) if native_form is not None else None
                 wv2 = getattr(browser_ctrl, "webview", None) if browser_ctrl is not None else None
