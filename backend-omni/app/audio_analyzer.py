@@ -20,10 +20,12 @@ HƯỚNG PHÁT TRIỂN TIẾP:
 
 import base64
 import json
-from typing import Dict
+from typing import Dict, List
 
 import numpy as np
 from scipy import signal
+
+from .audio_dsp import measure_integrated_lufs
 
 
 def _estimate_f0_pitch(wav: np.ndarray, sr: int) -> Dict[str, float]:
@@ -100,6 +102,7 @@ def analyze_audio_signal(wav_1d: np.ndarray, sr: int) -> Dict:
             "peak_dbfs": -96.0,
             "rms_amplitude": 0.0,
             "rms_dbfs": -96.0,
+            "lufs_integrated": -70.0,
             "crest_factor_db": 0.0,
             "snr_db": 0.0,
             "f0_mean_hz": 0.0,
@@ -158,6 +161,7 @@ def analyze_audio_signal(wav_1d: np.ndarray, sr: int) -> Dict:
     e_tot = e_low + e_mid + e_high + 1e-12
 
     pitch_info = _estimate_f0_pitch(wav, sr)
+    lufs_val = measure_integrated_lufs(wav, sr)
 
     return {
         "duration_sec": round(duration_sec, 2),
@@ -168,6 +172,7 @@ def analyze_audio_signal(wav_1d: np.ndarray, sr: int) -> Dict:
         "peak_dbfs": round(peak_dbfs, 2),
         "rms_amplitude": round(rms_amp, 4),
         "rms_dbfs": round(rms_dbfs, 2),
+        "lufs_integrated": round(lufs_val, 1),
         "crest_factor_db": round(crest_factor_db, 2),
         "snr_db": round(snr_db, 1),
         **pitch_info,
@@ -177,6 +182,111 @@ def analyze_audio_signal(wav_1d: np.ndarray, sr: int) -> Dict:
         "band_low_pct": round(e_low / e_tot * 100.0, 1),
         "band_mid_pct": round(e_mid / e_tot * 100.0, 1),
         "band_high_pct": round(e_high / e_tot * 100.0, 1),
+    }
+
+
+def evaluate_voice_sample_quality(wav_1d: np.ndarray, sr: int) -> Dict:
+    """
+    Chấm điểm Chất lượng Mẫu Giọng tự động (0–100 điểm) trước khi lưu vào Kho Giọng:
+    - Kiểm tra thời lượng tiếng nói hữu ích (lý tưởng 4.5s – 12s).
+    - Phát hiện vỡ tiếng / rè đỉnh (Clipping), âm lượng quá nhỏ, tạp âm nền / nhạc nền liên tục
+      và độ rõ của tần số dây thanh quản con người (F0).
+    """
+    wav = np.asarray(wav_1d, dtype=np.float32).squeeze()
+    if wav.ndim != 1 or len(wav) < int(0.4 * sr):
+        return {
+            "score": 10,
+            "tier": "poor",
+            "tier_label": "Quá ngắn / Lỗi",
+            "duration_sec": round(len(wav) / float(max(1, sr)), 1) if wav.ndim == 1 else 0.0,
+            "speech_sec": 0.0,
+            "snr_db": 0.0,
+            "f0_hz": 0.0,
+            "warnings": ["Đoạn âm thanh quá ngắn (< 0.5 giây), chưa đủ dữ liệu nhận diện màu giọng."],
+            "recommendation": "Hãy thu hoặc chọn đoạn giọng nói rõ ràng dài từ 5 đến 10 giây.",
+        }
+
+    base = analyze_audio_signal(wav, sr=sr)
+    total_dur = float(base["duration_sec"])
+    snr_db = float(base["snr_db"])
+    f0_hz = float(base["f0_mean_hz"])
+    peak_dbfs = float(base["peak_dbfs"])
+
+    # Đo thời lượng tiếng nói thực tế và phát hiện nền nhạc liên tục trên khung 20ms
+    win = max(1, int(0.02 * sr))
+    n_win = len(wav) // win
+    frms = np.sqrt(np.mean(wav[: n_win * win].reshape(n_win, win) ** 2, axis=1)) if n_win > 2 else np.array([0.05])
+    non_zero = frms[frms > 1e-6]
+    p90 = float(np.percentile(non_zero, 90)) if len(non_zero) > 3 else 0.01
+    p15 = float(np.percentile(non_zero, 15)) if len(non_zero) > 3 else 0.0
+    speech_thresh = max(p15 * 1.55, p90 * 0.08, 10 ** (-48.0 / 20.0))
+    speech_sec = float(np.sum(frms > speech_thresh)) * 0.02
+
+    # Tỷ lệ mẫu chạm trần biên độ gây rè đỉnh
+    clip_ratio = float(np.mean(np.abs(wav) >= 0.985))
+    # Nếu nền P20 vẫn rất cao so với P85 trên mẫu > 3s -> thường là dính nhạc nền BGM
+    p85 = float(np.percentile(non_zero, 85)) if len(non_zero) > 5 else 0.01
+    p20 = float(np.percentile(non_zero, 20)) if len(non_zero) > 5 else 0.0
+    bgm_ratio = p20 / (p85 + 1e-7) if total_dur >= 3.0 else 0.0
+
+    penalties = 0.0
+    warnings: List[str] = []
+
+    if speech_sec < 2.2:
+        penalties += 38.0
+        warnings.append(f"Thời lượng tiếng nói quá ngắn ({speech_sec:.1f}s). Cần tối thiểu 4–10 giây để bắt chuẩn màu giọng.")
+    elif speech_sec < 3.8:
+        penalties += 13.0
+        warnings.append(f"Mẫu hơi ngắn ({speech_sec:.1f}s thoại). Mẫu dài 5–10 giây sẽ cho ngữ điệu tự nhiên hơn.")
+    elif total_dur > 25.0:
+        warnings.append(f"File gốc dài ({total_dur:.0f}s) — hệ thống sẽ tự động trích đoạn 8–10s rõ tiếng nhất.")
+
+    if f0_hz <= 0.0:
+        penalties += 42.0
+        warnings.append("Không nhận diện được âm sắc giọng nói rõ ràng (có thể file bị rỗng hoặc chỉ có tiếng ồn).")
+
+    if clip_ratio > 0.005:
+        penalties += 24.0
+        warnings.append("Phát hiện âm thanh bị vỡ / rè đỉnh (quá sát Micro). Nên hạ nhẹ âm lượng thu.")
+    elif clip_ratio > 0.0012:
+        penalties += 9.0
+        warnings.append("Một vài âm nhấn hơi chạm ngưỡng rè nhẹ.")
+
+    if peak_dbfs < -27.0:
+        penalties += 14.0
+        warnings.append("Âm lượng thu hơi nhỏ. Hãy đặt Micro gần hơn (cách miệng 10–15 cm).")
+
+    if snr_db < 14.5 or bgm_ratio > 0.34:
+        penalties += 26.0
+        warnings.append("Phát hiện nền nhạc hoặc tạp âm môi trường lớn — nên dùng mẫu thu ở nơi yên tĩnh, không có nhạc nền.")
+    elif snr_db < 21.5:
+        penalties += 10.0
+        warnings.append("Có tạp âm nền nhẹ (bộ lọc phòng thu của ChaoStudio sẽ tự động làm sạch).")
+
+    score = int(np.clip(round(100.0 - penalties), 8, 100))
+    if score >= 85:
+        tier, tier_label = "excellent", "Chuẩn Phòng Thu"
+        rec = "Mẫu giọng rất sạch và rõ nét — sẵn sàng nhân bản đạt độ giống cao nhất!"
+    elif score >= 68:
+        tier, tier_label = "good", "Đạt Yêu Cầu"
+        rec = "Mẫu giọng sử dụng tốt. Bấm lưu hoặc nhập kèm lời thoại mẫu để tối ưu độ giống."
+    elif score >= 45:
+        tier, tier_label = "fair", "Cần Lưu Ý"
+        rec = "Vẫn có thể lưu, nhưng nếu thu lại ở nơi yên tĩnh hơn (không nhạc nền) giọng sẽ giống hơn nhiều."
+    else:
+        tier, tier_label = "poor", "Chất Lượng Thấp"
+        rec = "Khuyên bạn nên thu lại hoặc chọn file mẫu khác sạch tiếng nói hơn trước khi lưu."
+
+    return {
+        "score": score,
+        "tier": tier,
+        "tier_label": tier_label,
+        "duration_sec": round(total_dur, 1),
+        "speech_sec": round(speech_sec, 1),
+        "snr_db": round(snr_db, 1),
+        "f0_hz": round(f0_hz, 1),
+        "warnings": warnings,
+        "recommendation": rec,
     }
 
 

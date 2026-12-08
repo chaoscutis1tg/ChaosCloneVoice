@@ -16,15 +16,158 @@ HƯỚNG PHÁT TRIỂN TIẾP:
 ================================================================================
 """
 
+import json
+import os
 import re
+import threading
 from typing import Dict, List, Optional
 
 from .config import (
     EMOTION_PROFILES,
+    PRONUNCIATION_DICT_FILE,
     VALID_NONVERBAL_TAGS,
     VIETNAMESE_NONVERBAL_ALIASES,
     WHISPER_HALLUCINATION_PATTERNS,
 )
+
+_DICT_LOCK = threading.RLock()
+_DICT_CACHE_MTIME: int = -1
+_DICT_CACHE_ENTRIES: List[Dict] = []
+
+DEFAULT_PRONUNCIATION_ENTRIES: List[Dict] = [
+    {"term": "NPC", "pronunciation": "en pi xi", "enabled": True, "note": "Nhân vật phụ trong game"},
+    {"term": "VIP", "pronunciation": "víp", "enabled": True, "note": "Khách hàng / cấp độ ưu tiên"},
+    {"term": "AI", "pronunciation": "ây ai", "enabled": False, "note": "Bật nếu muốn đọc AI theo âm tiếng Anh"},
+    {"term": "PK", "pronunciation": "pê ca", "enabled": False, "note": "Thuật ngữ giao đấu game"},
+]
+
+_DIALOGUE_EMOTION_ALIASES: Dict[str, str] = {
+    "normal": "normal",
+    "bình thường": "normal",
+    "binh thuong": "normal",
+    "chuẩn": "normal",
+    "mặc định": "normal",
+    "happy": "happy",
+    "vui": "happy",
+    "vui vẻ": "happy",
+    "vui ve": "happy",
+    "hào hứng": "happy",
+    "angry": "angry",
+    "giận": "angry",
+    "tức giận": "angry",
+    "tuc gian": "angry",
+    "phẫn nộ": "angry",
+    "quát": "angry",
+    "sad": "sad",
+    "buồn": "sad",
+    "buồn trầm": "sad",
+    "buon": "sad",
+    "buon tram": "sad",
+    "trầm": "sad",
+    "crying": "crying",
+    "khóc": "crying",
+    "khóc sụt sịt": "crying",
+    "khoc": "crying",
+    "nghẹn ngào": "crying",
+    "surprised": "surprised",
+    "ngạc nhiên": "surprised",
+    "ngac nhien": "surprised",
+    "bất ngờ": "surprised",
+    "whisper": "whisper",
+    "thì thầm": "whisper",
+    "thi tham": "whisper",
+    "nói nhỏ": "whisper",
+}
+
+
+def load_pronunciation_dict() -> List[Dict]:
+    """Đọc Từ điển Phát âm riêng dùng chung toàn mạng LAN (có bộ đệm mtime chống đọc đĩa thừa)."""
+    global _DICT_CACHE_MTIME, _DICT_CACHE_ENTRIES
+    with _DICT_LOCK:
+        if not os.path.exists(PRONUNCIATION_DICT_FILE):
+            save_pronunciation_dict(DEFAULT_PRONUNCIATION_ENTRIES)
+            return list(_DICT_CACHE_ENTRIES)
+
+        try:
+            st_mtime = os.stat(PRONUNCIATION_DICT_FILE).st_mtime_ns
+            if st_mtime == _DICT_CACHE_MTIME and _DICT_CACHE_ENTRIES:
+                return list(_DICT_CACHE_ENTRIES)
+
+            with open(PRONUNCIATION_DICT_FILE, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            entries_in = raw.get("entries", raw) if isinstance(raw, dict) else raw
+            cleaned: List[Dict] = []
+            if isinstance(entries_in, list):
+                for item in entries_in:
+                    if not isinstance(item, dict):
+                        continue
+                    term = str(item.get("term", "")).strip()
+                    pron = str(item.get("pronunciation", "")).strip()
+                    if not term or not pron or term.lower().startswith("@@omnitag"):
+                        continue
+                    cleaned.append(
+                        {
+                            "term": term,
+                            "pronunciation": pron,
+                            "enabled": bool(item.get("enabled", True)),
+                            "note": str(item.get("note", "")).strip(),
+                        }
+                    )
+            _DICT_CACHE_ENTRIES = cleaned
+            _DICT_CACHE_MTIME = st_mtime
+            return list(cleaned)
+        except Exception as exc:
+            print(f"[TextProcessor] Canh bao doc pronunciation_dict.json: {exc}")
+            return list(_DICT_CACHE_ENTRIES)
+
+
+def save_pronunciation_dict(entries: List[Dict]) -> List[Dict]:
+    """Lưu an toàn Từ điển Phát âm riêng xuống đĩa để mọi máy trạm trong mạng LAN dùng chung ngay."""
+    global _DICT_CACHE_MTIME, _DICT_CACHE_ENTRIES
+    with _DICT_LOCK:
+        dedup_map: Dict[str, Dict] = {}
+        for item in entries or []:
+            if not isinstance(item, dict):
+                continue
+            term = str(item.get("term", "")).strip()
+            pron = str(item.get("pronunciation", "")).strip()
+            if not term or not pron or term.lower().startswith("@@omnitag"):
+                continue
+            dedup_map[term.lower()] = {
+                "term": term,
+                "pronunciation": pron,
+                "enabled": bool(item.get("enabled", True)),
+                "note": str(item.get("note", "")).strip(),
+            }
+
+        cleaned_list = list(dedup_map.values())
+        tmp_path = f"{PRONUNCIATION_DICT_FILE}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump({"entries": cleaned_list}, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, PRONUNCIATION_DICT_FILE)
+
+        _DICT_CACHE_ENTRIES = cleaned_list
+        _DICT_CACHE_MTIME = os.stat(PRONUNCIATION_DICT_FILE).st_mtime_ns
+        return list(cleaned_list)
+
+
+def apply_custom_pronunciation_dict(text: str) -> str:
+    """
+    Áp dụng Từ điển Phát âm riêng một lượt duy nhất (Single-Pass Longest-First Alternation)
+    tránh hiện tượng thay thế chồng chéo nhiều vòng và tôn trọng ranh giới từ Unicode.
+    """
+    if not text:
+        return text
+    entries = [e for e in load_pronunciation_dict() if e.get("enabled") and e.get("term") and e.get("pronunciation")]
+    if not entries:
+        return text
+
+    # Sắp xếp cụm từ dài trước để khớp 'Lạc Long Quân' trước 'Long'
+    entries.sort(key=lambda x: len(x["term"]), reverse=True)
+    lookup = {e["term"].lower(): e["pronunciation"] for e in entries}
+    escaped_terms = [re.escape(e["term"]) for e in entries]
+    pattern = re.compile(r"(?<!\w)(?:" + "|".join(escaped_terms) + r")(?!\w)", flags=re.IGNORECASE | re.UNICODE)
+    return pattern.sub(lambda m: lookup.get(m.group(0).lower(), m.group(0)), text)
 
 _COMMON_ACRONYMS = {
     "AI", "IT", "MC", "DJ", "OK", "TV", "PC", "PR", "HR", "CEO",
@@ -320,6 +463,7 @@ def sanitize_vietnamese_text(
         return " "
 
     text = re.sub(r"\[([^\[\]]*)\]", _hold_bracket_tag, text)
+    text = apply_custom_pronunciation_dict(text)
     text = _normalize_allcaps_vietnamese_words(text)
 
     if normalize_numbers:
@@ -551,3 +695,279 @@ def clean_reference_transcript(
     if not ref_text.endswith((".", "!", "?", "…")):
         ref_text += "."
     return ref_text
+
+
+def _is_reserved_acting_or_pause_tag(inner_text: str) -> bool:
+    """Kiểm tra nội dung trong ngoặc vuông có phải thẻ diễn xuất / ngắt nhịp thay vì tên nhân vật."""
+    norm = re.sub(r"\s+", " ", (inner_text or "").strip()).lower()
+    if not norm:
+        return True
+    if (
+        norm in VALID_NONVERBAL_TAGS
+        or norm in VIETNAMESE_NONVERBAL_ALIASES
+        or norm in _SNIFFLE_WORDS
+        or norm in _CHOKED_WORDS
+        or norm in _BREATH_WORDS
+    ):
+        return True
+    return bool(_PAUSE_TAG_RE.match(norm))
+
+
+def _resolve_profile_key(candidate: str, available_profiles: Optional[Dict]) -> Optional[str]:
+    """Đối chiếu tên nhân vật không phân biệt hoa/thường hoặc dấu gạch dưới với Kho Giọng."""
+    if not candidate or not available_profiles:
+        return None
+    cand_norm = re.sub(r"[\s_]+", " ", candidate.strip()).lower()
+    for prof_name in available_profiles.keys():
+        prof_norm = re.sub(r"[\s_]+", " ", prof_name.strip()).lower()
+        if cand_norm == prof_norm:
+            return prof_name
+    return None
+
+
+def _resolve_dialogue_emotion(raw_emo: Optional[str], default_emotion: str = "normal") -> str:
+    if not raw_emo or not raw_emo.strip():
+        return default_emotion or "normal"
+    clean = re.sub(r"\s+", " ", raw_emo.strip()).lower()
+    return _DIALOGUE_EMOTION_ALIASES.get(clean, default_emotion or "normal")
+
+
+def parse_dialogue_line(
+    raw_line: str,
+    available_profiles: Optional[Dict],
+    default_speaker: Optional[str] = None,
+    default_emotion: str = "normal",
+) -> Dict:
+    """
+    Phân tích một dòng kịch bản Hội thoại Đa Nhân Vật:
+    - Cú pháp 1: `[Lạc Long Quân | tức giận]: Quân giặc đâu, mau lui bước!`
+    - Cú pháp 2: `[Âu Cơ]: Thiếp xin nghe theo chàng.`
+    - Cú pháp 3: `Lạc Long Quân (giận): Quân giặc đâu!` hoặc `Lạc Long Quân: Quân giặc đâu!`
+      (tự nhận diện khi tên trước dấu `:` khớp với nhân vật có trong Kho Giọng).
+    - Tự bảo vệ các thẻ diễn xuất đầu câu như `[thở dài] Ta mệt rồi...` không bị nhầm thành tên vai.
+    """
+    line = (raw_line or "").strip()
+    fallback_emo = (default_emotion or "normal").strip().lower()
+    if not line:
+        return {
+            "speaker": default_speaker,
+            "speaker_label": default_speaker or "",
+            "emotion": fallback_emo,
+            "text": "",
+            "has_speaker_tag": False,
+        }
+
+    # 1. Dạng ngoặc vuông đầu dòng: `[Tên Vai | Cảm xúc]: Lời thoại` hoặc `[Tên Vai] Lời thoại`
+    m_bracket = re.match(
+        r"^\[([^\[\]|]+?)(?:\s*[|]\s*([^\[\]]+?))?\]\s*([:：\-–—])?\s*(.+)$",
+        line,
+    )
+    if m_bracket:
+        cand_speaker = m_bracket.group(1).strip()
+        cand_emo = m_bracket.group(2)
+        sep_char = m_bracket.group(3)
+        body_text = m_bracket.group(4).strip()
+
+        if not (cand_emo is None and _is_reserved_acting_or_pause_tag(cand_speaker)):
+            matched_prof = _resolve_profile_key(cand_speaker, available_profiles)
+            if matched_prof or sep_char or cand_emo is not None:
+                resolved_emo = _resolve_dialogue_emotion(cand_emo, fallback_emo)
+                return {
+                    "speaker": matched_prof or default_speaker,
+                    "speaker_label": matched_prof or cand_speaker,
+                    "emotion": resolved_emo,
+                    "text": body_text,
+                    "has_speaker_tag": True,
+                }
+
+    # 2. Dạng tên trực tiếp trước dấu hai chấm: `Lạc Long Quân (tức giận): ...` hoặc `Âu Cơ: ...`
+    m_colon = re.match(
+        r"^([^:\[\]()]{1,42}?)(?:\s*\(([^()]{1,25})\))?\s*[:：]\s*(.+)$",
+        line,
+    )
+    if m_colon:
+        cand_speaker = m_colon.group(1).strip()
+        cand_emo = m_colon.group(2)
+        body_text = m_colon.group(3).strip()
+        matched_prof = _resolve_profile_key(cand_speaker, available_profiles)
+        if matched_prof:
+            resolved_emo = _resolve_dialogue_emotion(cand_emo, fallback_emo)
+            return {
+                "speaker": matched_prof,
+                "speaker_label": matched_prof,
+                "emotion": resolved_emo,
+                "text": body_text,
+                "has_speaker_tag": True,
+            }
+
+    return {
+        "speaker": default_speaker,
+        "speaker_label": default_speaker or "",
+        "emotion": fallback_emo,
+        "text": line,
+        "has_speaker_tag": False,
+    }
+
+
+def strip_acting_tags_for_subtitle(raw_text: str) -> str:
+    """Làm sạch các thẻ diễn xuất (`[sụt sịt]`, `[nghỉ 0.5s]`, `[sigh]`) để xuất phụ đề `.SRT` đẹp chuẩn phim."""
+    if not raw_text:
+        return ""
+    cleaned = re.sub(r"\[[^\[\]]*\]", " ", raw_text)
+    cleaned = re.sub(r"\s+([.,!?;:…])", r"\1", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
+_SRT_TIMECODE_LINE_RE = re.compile(
+    r"^\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{2})[,.](\d{1,3})\s*-->\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{2})[,.](\d{1,3})"
+)
+
+
+def _hms_to_seconds(hh_opt: Optional[str], mm: str, ss: str, ms: str) -> float:
+    h_val = int(hh_opt) if hh_opt else 0
+    m_val = int(mm)
+    s_val = int(ss)
+    ms_str = ms.ljust(3, "0")[:3]
+    return h_val * 3600.0 + m_val * 60.0 + s_val + int(ms_str) / 1000.0
+
+
+def is_srt_formatted_text(raw_text: str) -> bool:
+    """Nhận diện nhanh chuỗi văn bản có chứa định dạng mốc thời gian phụ đề `.SRT` hay không."""
+    if not raw_text or "-->" not in raw_text:
+        return False
+    for ln in raw_text.splitlines()[:30]:
+        if _SRT_TIMECODE_LINE_RE.match(ln):
+            return True
+    return False
+
+
+def parse_srt_subtitles(raw_text: str) -> List[Dict]:
+    """
+    Phân tích nội dung file phụ đề `.SRT` thành danh sách các câu thoại gắn mốc thời gian video gốc:
+    `[{"cue_index": 0, "target_start_sec": 1.2, "target_end_sec": 4.5, "slot_duration_sec": 3.3, "text": "..."}]`
+    """
+    if not raw_text:
+        return []
+    cleaned = raw_text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    lines = cleaned.split("\n")
+
+    cues: List[Dict] = []
+    i = 0
+    n = len(lines)
+    while i < n:
+        line = lines[i].strip()
+        if not line:
+            i += 1
+            continue
+
+        m = _SRT_TIMECODE_LINE_RE.match(line)
+        if not m and line.isdigit() and (i + 1) < n:
+            m = _SRT_TIMECODE_LINE_RE.match(lines[i + 1].strip())
+            if m:
+                i += 1
+
+        if m:
+            start_s = _hms_to_seconds(m.group(1), m.group(2), m.group(3), m.group(4))
+            end_s = _hms_to_seconds(m.group(5), m.group(6), m.group(7), m.group(8))
+            if end_s <= start_s:
+                end_s = start_s + 1.5
+            i += 1
+            text_lines: List[str] = []
+            while i < n and lines[i].strip():
+                # Dừng nếu dòng kế tiếp vô tình là mốc thời gian mới không có dòng trống ngăn cách
+                if _SRT_TIMECODE_LINE_RE.match(lines[i].strip()):
+                    break
+                if lines[i].strip().isdigit() and (i + 1) < n and _SRT_TIMECODE_LINE_RE.match(lines[i + 1].strip()):
+                    break
+                # Loại bỏ thẻ HTML định dạng phụ đề như <i>...</i>, <font...>
+                clean_ln = re.sub(r"<[^>]+>", " ", lines[i]).strip()
+                if clean_ln:
+                    text_lines.append(clean_ln)
+                i += 1
+
+            joined = re.sub(r"\s+", " ", " ".join(text_lines)).strip()
+            if joined and re.search(r"[0-9A-Za-zÀ-ỹ]", joined):
+                cues.append(
+                    {
+                        "cue_index": len(cues),
+                        "target_start_sec": round(start_s, 3),
+                        "target_end_sec": round(end_s, 3),
+                        "slot_duration_sec": round(max(0.25, end_s - start_s), 3),
+                        "text": joined,
+                    }
+                )
+        else:
+            i += 1
+
+    cues.sort(key=lambda c: c["target_start_sec"])
+    for idx, c in enumerate(cues):
+        c["cue_index"] = idx
+    return cues
+
+
+def split_long_story_into_chunks(raw_text: str, max_chars: int = 240) -> List[str]:
+    """
+    Tự động chia kịch bản / chương truyện dài hàng nghìn chữ thành các đoạn ngắn an toàn (<= ~240 ký tự)
+    theo đúng dấu ngắt câu Tiếng Việt mà không bao giờ cắt đứt bên trong thẻ ngoặc vuông `[...]`.
+    """
+    if not raw_text or not raw_text.strip():
+        return []
+
+    paragraphs = [p.strip() for p in re.split(r"[\r\n]+", raw_text) if p.strip()]
+    chunks: List[str] = []
+
+    for para in paragraphs:
+        if len(para) <= max_chars:
+            chunks.append(para)
+            continue
+
+        # Tách câu theo dấu chấm / chấm hỏi / chấm than / ba chấm (bảo vệ bên trong [...])
+        sentences: List[str] = []
+        buf: List[str] = []
+        in_bracket = 0
+        for idx, ch in enumerate(para):
+            if ch == "[":
+                in_bracket += 1
+            elif ch == "]" and in_bracket > 0:
+                in_bracket -= 1
+            buf.append(ch)
+            if in_bracket == 0 and ch in (".", "!", "?", "…", ";"):
+                # Tránh tách nhầm số thập phân / viết tắt kiểu TP.HCM
+                next_ch = para[idx + 1] if idx + 1 < len(para) else " "
+                if next_ch.isspace() or idx + 1 == len(para):
+                    s_clean = "".join(buf).strip()
+                    if s_clean:
+                        sentences.append(s_clean)
+                    buf = []
+        rem = "".join(buf).strip()
+        if rem:
+            sentences.append(rem)
+
+        cur = ""
+        for sent in sentences:
+            if len(sent) > max_chars:
+                if cur:
+                    chunks.append(cur)
+                    cur = ""
+                # Câu quá dài không dấu chấm -> tách mềm tại dấu phẩy gần điểm giữa
+                parts = [p.strip() for p in sent.split(",") if p.strip()]
+                sub_cur = ""
+                for p_idx, part in enumerate(parts):
+                    piece = part + ("," if p_idx < len(parts) - 1 else "")
+                    if sub_cur and len(sub_cur) + 1 + len(piece) > max_chars:
+                        chunks.append(sub_cur)
+                        sub_cur = piece
+                    else:
+                        sub_cur = f"{sub_cur} {piece}".strip() if sub_cur else piece
+                if sub_cur:
+                    chunks.append(sub_cur)
+            elif cur and len(cur) + 1 + len(sent) > max_chars:
+                chunks.append(cur)
+                cur = sent
+            else:
+                cur = f"{cur} {sent}".strip() if cur else sent
+        if cur:
+            chunks.append(cur)
+
+    return [c for c in chunks if re.search(r"[0-9A-Za-zÀ-ỹ\[\]]", c)]

@@ -1,14 +1,12 @@
 /**
  * ============================================================================
- * MODULE: pages/Settings.jsx (Trang Cài Đặt Hệ Thống, Mạng Nội Bộ & Cấu Hình Chung)
+ * MODULE: pages/Settings.jsx (Cài Đặt Hệ Thống, Mạng Nội Bộ & Tùy Chọn Phòng Thu)
  * ĐÂY LÀ MODULE GÌ:
- *   Trung tâm quản lý hệ thống thân thiện cho người sử dụng (không dùng thuật ngữ kỹ thuật rối rắm):
- *   1. Bảng Tổng quan Trạng thái: Kiểm tra trực tiếp Máy chủ, Card đồ họa (GPU/CPU),
- *      Kho nhân vật, Bộ nhớ đệm giọng nói (Cache) và tự động kết nối lại mỗi 3 giây.
- *   2. Chia sẻ Mạng Nội Bộ (LAN / Wi-Fi / Đa dải mạng): Sao chép 1 chạm đường dẫn để
- *      máy tính, iPad hoặc điện thoại khác cùng truy cập sử dụng ngay.
- *   3. Cấu Hình Chung Mặc Định: Thiết lập sẵn chất lượng giọng, tốc độ đọc, tự động phát,
- *      tự động đọc số Tiếng Việt và lọc nhiễu mặc định mỗi khi mở Phòng Thu.
+ *   Trang Cài đặt Hệ thống sạch gọn, dễ hiểu dành cho người dùng ChaoStudio:
+ *   1. Trạng thái Hệ thống & Phần cứng (kèm lối tắt xem License trên Header).
+ *   2. Chia sẻ sử dụng chung qua Mạng nội bộ (LAN / Wi-Fi).
+ *   3. Từ điển Phát âm riêng dùng chung toàn phòng thu.
+ *   4. Tùy chọn mặc định khi mở Phòng Thu Giọng AI.
  * ============================================================================
  */
 
@@ -29,6 +27,9 @@ import {
   ExternalLink,
   HardDrive,
   Server,
+  BookOpen,
+  Plus,
+  KeyRound,
 } from 'lucide-react';
 import {
   apiFetch,
@@ -36,18 +37,28 @@ import {
   DEFAULT_STUDIO_PREFS,
   loadStudioPreferences,
   saveStudioPreferences,
+  VOICE_FX_OPTIONS,
 } from '../services/api';
 
 export default function Settings() {
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [copiedUrl, setCopiedUrl] = useState('');
+  const [copiedText, setCopiedText] = useState('');
   const [clearingCache, setClearingCache] = useState(false);
   const [cacheDone, setCacheDone] = useState(false);
 
-  // Cấu hình chung mặc định của Phòng Thu
+  // Tùy chọn mặc định của Phòng Thu
   const [prefs, setPrefs] = useState(() => loadStudioPreferences());
   const [prefsSaved, setPrefsSaved] = useState(false);
+
+  // Từ điển phát âm riêng dùng chung toàn mạng nội bộ
+  const [dictEntries, setDictEntries] = useState([]);
+  const [dictLoading, setDictLoading] = useState(true);
+  const [dictSaving, setDictSaving] = useState(false);
+  const [dictSavedDone, setDictSavedDone] = useState(false);
+  const [newTerm, setNewTerm] = useState('');
+  const [newPron, setNewPron] = useState('');
+  const [newNote, setNewNote] = useState('');
 
   const fetchStatusData = useCallback(async () => {
     try {
@@ -66,7 +77,6 @@ export default function Settings() {
     setLoading(false);
   }, [fetchStatusData]);
 
-  // Tự động kiểm tra và tự kết nối lại mỗi 3.5 giây nếu máy chủ vừa được bật lên
   useEffect(() => {
     let active = true;
     const poll = async () => {
@@ -76,7 +86,21 @@ export default function Settings() {
         setLoading(false);
       }
     };
+    const loadDict = async () => {
+      try {
+        const res = await apiFetch('/api/pronunciation-dict');
+        if (active && res.ok) {
+          const data = await res.json();
+          setDictEntries(Array.isArray(data.entries) ? data.entries : []);
+        }
+      } catch {
+        // ignore
+      } finally {
+        if (active) setDictLoading(false);
+      }
+    };
     poll();
+    loadDict();
     const timer = setInterval(poll, 3500);
     return () => {
       active = false;
@@ -84,11 +108,11 @@ export default function Settings() {
     };
   }, [fetchStatusData]);
 
-  const handleCopy = async (url) => {
-    const ok = await copyTextSafe(url);
+  const handleCopy = async (val, tag) => {
+    const ok = await copyTextSafe(val);
     if (ok) {
-      setCopiedUrl(url);
-      setTimeout(() => setCopiedUrl(''), 2200);
+      setCopiedText(tag || val);
+      setTimeout(() => setCopiedText(''), 2200);
     }
   };
 
@@ -123,16 +147,66 @@ export default function Settings() {
     setTimeout(() => setPrefsSaved(false), 2400);
   };
 
+  const persistPronunciationEntries = async (nextList) => {
+    setDictSaving(true);
+    try {
+      const res = await apiFetch('/api/pronunciation-dict', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entries: nextList }),
+      });
+      if (!res.ok) throw new Error('Lưu từ điển thất bại');
+      const data = await res.json();
+      setDictEntries(Array.isArray(data.entries) ? data.entries : nextList);
+      setDictSavedDone(true);
+      setTimeout(() => setDictSavedDone(false), 2400);
+    } catch {
+      alert('Không thể lưu Từ điển phát âm. Hãy kiểm tra kết nối máy chủ start.bat!');
+    } finally {
+      setDictSaving(false);
+    }
+  };
+
+  const handleAddDictEntry = async () => {
+    const t = newTerm.trim();
+    const p = newPron.trim();
+    if (!t || !p) return;
+    const filtered = dictEntries.filter((e) => e.term.toLowerCase() !== t.toLowerCase());
+    const nextList = [
+      { term: t, pronunciation: p, enabled: true, note: newNote.trim() },
+      ...filtered,
+    ];
+    setDictEntries(nextList);
+    setNewTerm('');
+    setNewPron('');
+    setNewNote('');
+    await persistPronunciationEntries(nextList);
+  };
+
+  const handleToggleDictEntry = async (idx) => {
+    const nextList = dictEntries.map((item, i) =>
+      i === idx ? { ...item, enabled: !item.enabled } : item
+    );
+    setDictEntries(nextList);
+    await persistPronunciationEntries(nextList);
+  };
+
+  const handleRemoveDictEntry = async (idx) => {
+    const nextList = dictEntries.filter((_, i) => i !== idx);
+    setDictEntries(nextList);
+    await persistPronunciationEntries(nextList);
+  };
+
   const isOnline = Boolean(status);
   const isModelReady = Boolean(status?.ready);
   const deviceLabel = status
-    ? status.cuda_available || String(status.active_device || '').startsWith('cuda')
-      ? `GPU Rời: ${status.gpu_name || 'NVIDIA CUDA'}`
-      : `Vi xử lý CPU ${status.gpu_name ? `(Chưa bật GPU ${status.gpu_name})` : '(Chế độ tương thích)'}`
+    ? status.hardware_accelerated || status.acceleration_mode === 'gpu'
+      ? `Card đồ họa rời: ${status.hardware_name || 'Đã bật tăng tốc'}`
+      : `Vi xử lý tiêu chuẩn ${status.hardware_name ? `(${status.hardware_name})` : '(Tương thích mọi máy)'}`
     : 'Đang kiểm tra phần cứng...';
 
   return (
-    <div style={{ maxWidth: '940px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.05rem' }}>
+    <div style={{ maxWidth: '920px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.05rem' }}>
       {/* Tiêu đề trang */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
@@ -140,16 +214,26 @@ export default function Settings() {
             <Settings2 size={19} />
           </div>
           <div>
-            <h1 style={{ fontSize: 'clamp(1.12rem, 2.2vw, 1.3rem)', fontWeight: 700, color: '#f0f9ff' }}>
-              Cài Đặt Hệ Thống & Cấu Hình Chung
+            <h1 style={{ fontSize: 'clamp(1.12rem, 2.2vw, 1.28rem)', fontWeight: 700, color: '#f0f9ff' }}>
+              Cài Đặt Hệ Thống & Mạng Nội Bộ
             </h1>
             <p style={{ fontSize: '0.81rem', color: 'var(--text-muted)', marginTop: '0.1rem' }}>
-              Kiểm tra phần cứng, lấy đường dẫn chia sẻ mạng nội bộ và thiết lập mặc định cho Phòng Thu
+              Quản lý kết nối phòng thu nội bộ, từ điển phát âm chung và các thiết lập mặc định
             </p>
           </div>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent('chaostudio-open-license'))}
+            className="btn-secondary"
+            style={{ height: '36px' }}
+          >
+            <KeyRound size={14} color="#2dd4bf" />
+            <span>Thông tin License</span>
+          </button>
+
           <button
             type="button"
             onClick={handleClearCache}
@@ -168,17 +252,16 @@ export default function Settings() {
             ) : (
               <Trash2 size={14} color="#38bdf8" />
             )}
-            <span>{cacheDone ? 'Đã dọn sạch Cache!' : 'Dọn sạch Cache Giọng'}</span>
+            <span>{cacheDone ? 'Đã dọn bộ nhớ tạm!' : 'Dọn bộ nhớ tạm'}</span>
           </button>
 
           <button type="button" onClick={reloadStatus} className="btn-secondary" style={{ height: '36px' }}>
             <RefreshCw size={14} className={loading ? 'loader' : ''} />
-            <span>Kiểm tra lại</span>
+            <span>Làm mới</span>
           </button>
         </div>
       </div>
 
-      {/* Cảnh báo thân thiện nếu người dùng tắt cửa sổ start.bat */}
       {!loading && !isOnline && (
         <div
           className="studio-card"
@@ -193,28 +276,27 @@ export default function Settings() {
           <AlertTriangle size={20} color="#fbbf24" style={{ flexShrink: 0, marginTop: '2px' }} />
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.28rem' }}>
             <strong style={{ color: '#fde68a', fontSize: '0.9rem' }}>
-              Máy chủ phần mềm hiện đang tạm tắt (chưa mở cửa sổ start.bat)
+              Máy chủ ChaoStudio hiện đang tạm tắt (chưa mở cửa sổ start.bat)
             </strong>
             <span style={{ fontSize: '0.81rem', color: '#cbd5e1', lineHeight: 1.5 }}>
-              Bạn hãy nhấp đúp mở file <strong>start.bat</strong> trong thư mục cài đặt <code>ChaosCloneVoice</code>.
-              Trang này đang tự động dò mỗi 3 giây và sẽ chuyển sang trạng thái <strong>Sẵn sàng</strong> ngay khi máy chủ bật lên!
+              Bạn hãy nhấp đúp mở file <strong>start.bat</strong> trong thư mục cài đặt phần mềm. Hệ thống sẽ tự động kết nối lại ngay khi bật lên.
             </span>
           </div>
         </div>
       )}
 
-      {/* KHỐI 1: TỔNG QUAN TRẠNG THÁI PHẦN CỨNG & HỆ THỐNG */}
+      {/* KHỐI 1: TỔNG QUAN TRẠNG THÁI HỆ THỐNG & PHẦN CỨNG */}
       <div className="studio-card">
         <div className="section-header">
           <div className="section-title">
             <Cpu size={16} color="#2dd4bf" />
-            <span>1. Trạng thái Phần cứng & Động cơ Giọng nói AI</span>
+            <span>1. Trạng thái Hoạt động & Phần cứng</span>
           </div>
         </div>
 
         <div className="metrics-grid">
           <div className="metric-tile">
-            <span className="metric-label">Trạng thái Hoạt động</span>
+            <span className="metric-label">Trạng thái Phòng Thu</span>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', marginTop: '0.1rem' }}>
               <span
                 className="status-beacon"
@@ -232,19 +314,19 @@ export default function Settings() {
                 {isModelReady
                   ? 'Sẵn sàng hoạt động'
                   : isOnline
-                    ? 'Đang nạp mô hình AI...'
+                    ? 'Đang khởi động hệ thống...'
                     : 'Đang chờ bật start.bat'}
               </span>
             </div>
             <span className="metric-sub">
-              {status?.active_job ? 'Đang có tiến trình tạo giọng chạy ngầm' : 'Chế độ chạy ngầm bền vững: Bật'}
+              {status?.active_job ? 'Đang xử lý tạo giọng chạy ngầm' : 'Hỗ trợ xử lý chạy ngầm ổn định'}
             </span>
           </div>
 
           <div className="metric-tile">
-            <span className="metric-label">Bộ xử lý Âm thanh (GPU / CPU)</span>
+            <span className="metric-label">Tăng tốc Phần cứng</span>
             <span className="metric-value" style={{ fontSize: '0.86rem', color: '#7dd3fc', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {isOnline ? (status.cuda_available ? 'Tăng tốc GPU CUDA' : 'Chế độ CPU') : '—'}
+              {isOnline ? (status.hardware_accelerated ? 'Tăng tốc Đồ họa Rời' : 'Chế độ Tiêu chuẩn') : '—'}
             </span>
             <span className="metric-sub" title={deviceLabel}>
               {deviceLabel}
@@ -252,40 +334,38 @@ export default function Settings() {
           </div>
 
           <div className="metric-tile">
-            <span className="metric-label">Kho Nhân vật & Bộ nhớ đệm</span>
+            <span className="metric-label">Kho Giọng Nhân vật</span>
             <span className="metric-value" style={{ fontSize: '0.88rem', color: '#e0f2fe' }}>
               {isOnline ? `${status.total_profiles ?? 0} nhân vật` : '—'}
             </span>
             <span className="metric-sub">
-              {isOnline ? `Đang lưu đệm nhanh: ${status.cached_prompts || 0} mẫu giọng` : 'Tự động trích xuất giọng mẫu'}
+              {isOnline ? `Bộ nhớ đệm sẵn sàng: ${status.cached_prompts || 0} giọng` : 'Tự động tối ưu tốc độ tạo giọng'}
             </span>
           </div>
         </div>
       </div>
 
-      {/* KHỐI 2: CHIA SẺ SỬ DỤNG QUA MẠNG NỘI BỘ (LAN / WI-FI / ĐA DẢI MẠNG) */}
+      {/* KHỐI 2: CHIA SẺ SỬ DỤNG QUA MẠNG NỘI BỘ */}
       <div className="studio-card">
         <div className="section-header">
           <div className="section-title">
             <Wifi size={16} color="#38bdf8" />
-            <span>2. Chia sẻ cho Máy tính & Điện thoại khác cùng dùng (Mạng nội bộ)</span>
+            <span>2. Mở Phòng Thu trên Máy tính & Điện thoại khác cùng Mạng nội bộ</span>
           </div>
           {status?.firewall?.multi_subnet && (
             <span className="readonly-badge" style={{ color: '#6ee7b7', borderColor: 'rgba(16, 185, 129, 0.35)', background: 'rgba(16, 185, 129, 0.10)' }}>
               <ShieldCheck size={11} />
-              <span>Đã mở Đa Dải Mạng</span>
+              <span>Đã mở kết nối mạng nội bộ</span>
             </span>
           )}
         </div>
 
         {loading ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
-            <div className="skeleton-shimmer" style={{ height: '54px' }} />
-          </div>
+          <div className="skeleton-shimmer" style={{ height: '54px' }} />
         ) : isOnline && status?.lan_urls?.length > 0 ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.68rem' }}>
             <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
-              Sao chép đường dẫn dưới đây rồi mở trên trình duyệt của <strong>máy tính khác, máy tính bảng hoặc điện thoại</strong> trong mạng nội bộ để dùng chung ngay mà không cần cài đặt thêm:
+              Sao chép đường dẫn dưới đây rồi dán vào trình duyệt trên <strong>máy tính khác, máy tính bảng hoặc điện thoại</strong> trong cùng văn phòng để sử dụng chung Kho Giọng ngay mà không cần cài thêm:
             </p>
 
             {(status.lan_interfaces?.length
@@ -330,27 +410,21 @@ export default function Settings() {
                   </a>
                   <button
                     type="button"
-                    onClick={() => handleCopy(item.url)}
+                    onClick={() => handleCopy(item.url, item.url)}
                     className="btn-secondary"
                     style={{
                       height: '34px',
-                      background: copiedUrl === item.url ? 'rgba(16, 185, 129, 0.22)' : '#0284c7',
-                      borderColor: copiedUrl === item.url ? 'rgba(16, 185, 129, 0.5)' : '#0ea5e9',
+                      background: copiedText === item.url ? 'rgba(16, 185, 129, 0.22)' : '#0284c7',
+                      borderColor: copiedText === item.url ? 'rgba(16, 185, 129, 0.5)' : '#0ea5e9',
                       color: '#ffffff',
                     }}
                   >
-                    {copiedUrl === item.url ? <Check key="ok" size={13} /> : <Copy key="cp" size={13} />}
-                    <span>{copiedUrl === item.url ? 'Đã sao chép!' : 'Sao chép Link'}</span>
+                    {copiedText === item.url ? <Check key="ok" size={13} /> : <Copy key="cp" size={13} />}
+                    <span>{copiedText === item.url ? 'Đã sao chép!' : 'Sao chép Link'}</span>
                   </button>
                 </div>
               </div>
             ))}
-
-            {status.firewall && !status.firewall.multi_subnet && (
-              <div className="sub-drawer" style={{ borderColor: 'rgba(245, 158, 11, 0.35)', color: '#fde68a', fontSize: '0.78rem' }}>
-                {status.firewall.detail}
-              </div>
-            )}
           </div>
         ) : (
           <div
@@ -368,18 +442,175 @@ export default function Settings() {
           >
             <HardDrive size={16} color="#38bdf8" style={{ flexShrink: 0 }} />
             <span>
-              Danh sách địa chỉ IP mạng nội bộ sẽ tự động hiển thị ngay khi máy chủ <strong>start.bat</strong> hoạt động.
+              Đường dẫn chia sẻ mạng nội bộ sẽ tự động hiển thị ngay khi máy chủ <strong>start.bat</strong> hoạt động.
             </span>
           </div>
         )}
       </div>
 
-      {/* KHỐI 3: CẤU HÌNH CHUNG MẶC ĐỊNH CHO PHÒNG THU */}
+      {/* KHỐI 3: TỪ ĐIỂN PHÁT ÂM RIÊNG */}
+      <div className="studio-card">
+        <div className="section-header" style={{ flexWrap: 'wrap' }}>
+          <div className="section-title">
+            <BookOpen size={16} color="#38bdf8" />
+            <span>3. Từ Điển Phát Âm Riêng ({dictEntries.length} từ)</span>
+          </div>
+          {dictSavedDone && (
+            <span className="readonly-badge" style={{ color: '#6ee7b7', borderColor: 'rgba(16, 185, 129, 0.4)', background: 'rgba(16, 185, 129, 0.12)' }}>
+              <Check size={11} />
+              <span>Đã lưu thành công</span>
+            </span>
+          )}
+        </div>
+
+        <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', lineHeight: 1.48, marginBottom: '0.75rem' }}>
+          Dạy phần mềm cách đọc chuẩn cho <strong>tên riêng nước ngoài, danh xưng nhân vật hoặc từ viết tắt</strong> để giọng đọc luôn phát âm thống nhất:
+        </p>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'minmax(110px, 1fr) minmax(130px, 1.2fr) minmax(110px, 1fr) auto',
+            gap: '0.5rem',
+            alignItems: 'end',
+            marginBottom: '0.75rem',
+          }}
+        >
+          <div>
+            <label className="field-label">Từ viết trong kịch bản</label>
+            <input
+              type="text"
+              placeholder="VD: NPC, Sasuke..."
+              value={newTerm}
+              onChange={(e) => setNewTerm(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleAddDictEntry();
+              }}
+              className="control-input"
+              style={{ height: '36px', fontSize: '0.81rem' }}
+            />
+          </div>
+
+          <div>
+            <label className="field-label">Cách đọc Tiếng Việt</label>
+            <input
+              type="text"
+              placeholder="VD: en pi xi, sa su kê..."
+              value={newPron}
+              onChange={(e) => setNewPron(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleAddDictEntry();
+              }}
+              className="control-input"
+              style={{ height: '36px', fontSize: '0.81rem' }}
+            />
+          </div>
+
+          <div>
+            <label className="field-label">Ghi chú (Tùy chọn)</label>
+            <input
+              type="text"
+              placeholder="VD: Tên nhân vật"
+              value={newNote}
+              onChange={(e) => setNewNote(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleAddDictEntry();
+              }}
+              className="control-input"
+              style={{ height: '36px', fontSize: '0.81rem' }}
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={handleAddDictEntry}
+            disabled={dictSaving || !newTerm.trim() || !newPron.trim()}
+            className="btn-secondary"
+            style={{
+              height: '36px',
+              padding: '0 0.85rem',
+              background: 'rgba(14, 165, 233, 0.22)',
+              borderColor: 'rgba(56, 189, 248, 0.48)',
+              color: '#f0f9ff',
+            }}
+          >
+            <Plus size={14} />
+            <span>Thêm từ</span>
+          </button>
+        </div>
+
+        {dictLoading ? (
+          <div className="skeleton-shimmer" style={{ height: '72px' }} />
+        ) : dictEntries.length === 0 ? (
+          <div style={{ fontSize: '0.79rem', color: 'var(--text-muted)', padding: '0.6rem 0' }}>
+            Chưa có từ điển riêng nào. Bạn có thể thêm từ mới ở khung phía trên.
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.42rem', maxHeight: '260px', overflowY: 'auto' }}>
+            {dictEntries.map((entry, idx) => (
+              <div
+                key={`${entry.term}-${idx}`}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '0.5rem',
+                  padding: '0.48rem 0.72rem',
+                  borderRadius: '8px',
+                  background: entry.enabled ? 'rgba(14, 165, 233, 0.08)' : 'rgba(8, 15, 26, 0.55)',
+                  border: `1px solid ${entry.enabled ? 'rgba(56, 189, 248, 0.26)' : 'rgba(148, 163, 184, 0.14)'}`,
+                  opacity: entry.enabled ? 1 : 0.68,
+                }}
+              >
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', cursor: 'pointer', flex: 1, minWidth: '200px' }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(entry.enabled)}
+                    onChange={() => handleToggleDictEntry(idx)}
+                    style={{ width: '15px', height: '15px', accentColor: '#0ea5e9', flexShrink: 0 }}
+                  />
+                  <code style={{ color: '#7dd3fc', fontWeight: 700, fontSize: '0.83rem' }}>
+                    {entry.term}
+                  </code>
+                  <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>&rarr;</span>
+                  <span style={{ color: '#e0f2fe', fontWeight: 600, fontSize: '0.83rem' }}>
+                    "{entry.pronunciation}"
+                  </span>
+                  {entry.note && (
+                    <span style={{ color: 'var(--text-muted)', fontSize: '0.73rem' }}>
+                      ({entry.note})
+                    </span>
+                  )}
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => handleRemoveDictEntry(idx)}
+                  disabled={dictSaving}
+                  className="btn-secondary"
+                  style={{
+                    padding: '0.2rem 0.45rem',
+                    fontSize: '0.7rem',
+                    color: '#fca5a5',
+                    borderColor: 'rgba(248, 113, 113, 0.25)',
+                  }}
+                  title="Xóa từ này"
+                >
+                  <Trash2 size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* KHỐI 4: TÙY CHỌN MẶC ĐỊNH CHO PHÒNG THU */}
       <div className="studio-card">
         <div className="section-header">
           <div className="section-title">
             <Sliders size={16} color="#2dd4bf" />
-            <span>3. Cấu hình Chung mặc định cho Phòng Thu Giọng AI</span>
+            <span>4. Thiết lập Mặc định khi mở Phòng Thu</span>
           </div>
           {prefsSaved && (
             <span className="readonly-badge" style={{ color: '#6ee7b7', borderColor: 'rgba(16, 185, 129, 0.4)', background: 'rgba(16, 185, 129, 0.12)' }}>
@@ -398,30 +629,45 @@ export default function Settings() {
                 value={prefs.defaultPreset}
                 onChange={(e) => setPrefs((p) => ({ ...p, defaultPreset: e.target.value }))}
               >
-                <option value="natural">Tự nhiên — Chống giọng Robot (Khuyên dùng)</option>
-                <option value="similarity">Bám sát mẫu — Giống giọng gốc nhất (44 bước)</option>
-                <option value="studio">Studio Nét cao — Chi tiết & mượt sâu (56 bước)</option>
+                <option value="natural">Tự nhiên — Mượt mà & Tự nhiên nhất (Khuyên dùng)</option>
+                <option value="similarity">Bám sát mẫu — Giống giọng gốc nhất</option>
+                <option value="studio">Phòng thu Pro — Độ nét & chi tiết cao</option>
               </select>
             </div>
 
             <div>
-              <label className="field-label">Phần cứng xử lý ưu tiên mặc định</label>
+              <label className="field-label">Không gian âm thanh mặc định</label>
               <select
                 className="control-select"
-                value={prefs.defaultDevice}
-                onChange={(e) => setPrefs((p) => ({ ...p, defaultDevice: e.target.value }))}
+                value={prefs.defaultVoiceFx || 'clean'}
+                onChange={(e) => setPrefs((p) => ({ ...p, defaultVoiceFx: e.target.value }))}
               >
-                <option value="auto">Tự động (Ưu tiên Card rời GPU NVIDIA nếu có)</option>
-                <option value="gpu">Luôn dùng Card rời GPU NVIDIA (Tốc độ cao)</option>
-                <option value="cpu">Chạy bằng CPU (Tiết kiệm bộ nhớ Card hình)</option>
+                {VOICE_FX_OPTIONS.map((fx) => (
+                  <option key={fx.id} value={fx.id}>
+                    {fx.label}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
 
           <div className="responsive-2col">
             <div>
+              <label className="field-label">Chế độ tăng tốc phần cứng ưu tiên</label>
+              <select
+                className="control-select"
+                value={prefs.defaultDevice}
+                onChange={(e) => setPrefs((p) => ({ ...p, defaultDevice: e.target.value }))}
+              >
+                <option value="auto">Tự động tối ưu theo thiết bị</option>
+                <option value="gpu">Ưu tiên Card đồ họa rời (Tốc độ cao)</option>
+                <option value="cpu">Vi xử lý tiêu chuẩn (Tiết kiệm bộ nhớ)</option>
+              </select>
+            </div>
+
+            <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem', marginBottom: '0.3rem' }}>
-                <span style={{ color: 'var(--text-muted)' }}>Tốc độ đọc mặc định khi mở Phòng Thu</span>
+                <span style={{ color: 'var(--text-muted)' }}>Tốc độ đọc mặc định</span>
                 <span className="mono" style={{ color: '#e0f2fe', fontWeight: 600 }}>
                   {Number(prefs.defaultSpeed).toFixed(2)}x
                 </span>
@@ -435,42 +681,21 @@ export default function Settings() {
                 onChange={(e) => setPrefs((p) => ({ ...p, defaultSpeed: parseFloat(e.target.value) }))}
               />
             </div>
-
-            <div>
-              <label className="field-label">Mã khóa ổn định màu giọng mặc định (Seed)</label>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
-                <label className="toggle-row" style={{ flex: 1, height: '38px', padding: '0 0.7rem' }}>
-                  <span style={{ color: '#e2e8f0', fontSize: '0.79rem' }}>Giữ giọng ổn định xuyên suốt</span>
-                  <input
-                    type="checkbox"
-                    checked={prefs.seedLocked}
-                    onChange={(e) => setPrefs((p) => ({ ...p, seedLocked: e.target.checked }))}
-                    style={{ width: '15px', height: '15px', accentColor: '#0ea5e9' }}
-                  />
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={99999}
-                  disabled={!prefs.seedLocked}
-                  value={prefs.defaultSeed}
-                  onChange={(e) =>
-                    setPrefs((p) => ({
-                      ...p,
-                      defaultSeed: Math.max(1, Math.min(99999, parseInt(e.target.value || '42', 10))),
-                    }))
-                  }
-                  className="control-input mono"
-                  style={{ width: '92px', height: '38px', textAlign: 'center' }}
-                  title="Mã số cố định hạt giống giọng đọc"
-                />
-              </div>
-            </div>
           </div>
 
           <div className="responsive-2col" style={{ gap: '0.6rem' }}>
             <label className="toggle-row">
-              <span style={{ color: '#e2e8f0' }}>Tự động phát âm thanh ngay khi tạo xong câu đơn</span>
+              <span style={{ color: '#e2e8f0' }}>Cân bằng âm lượng đồng đều chuẩn YouTube / TikTok</span>
+              <input
+                type="checkbox"
+                checked={prefs.normalizeLufs ?? true}
+                onChange={(e) => setPrefs((p) => ({ ...p, normalizeLufs: e.target.checked }))}
+                style={{ width: '15px', height: '15px', accentColor: '#0ea5e9', flexShrink: 0 }}
+              />
+            </label>
+
+            <label className="toggle-row">
+              <span style={{ color: '#e2e8f0' }}>Tự động phát ngay khi tạo xong câu đơn</span>
               <input
                 type="checkbox"
                 checked={prefs.autoPlaySingle}
@@ -490,7 +715,7 @@ export default function Settings() {
             </label>
 
             <label className="toggle-row">
-              <span style={{ color: '#e2e8f0' }}>Tự động khớp độ ấm màu âm với mẫu gốc (Chống giọng kim loại)</span>
+              <span style={{ color: '#e2e8f0' }}>Tự động cân bằng độ ấm theo màu giọng mẫu gốc</span>
               <input
                 type="checkbox"
                 checked={prefs.timbreMatch}
@@ -500,7 +725,7 @@ export default function Settings() {
             </label>
 
             <label className="toggle-row">
-              <span style={{ color: '#e2e8f0' }}>Tự động lọc nhiễu nền thông minh & bảo toàn âm trầm 55Hz</span>
+              <span style={{ color: '#e2e8f0' }}>Tự động lọc tạp âm nền phòng thu thông minh</span>
               <input
                 type="checkbox"
                 checked={prefs.denoise}
@@ -508,9 +733,36 @@ export default function Settings() {
                 style={{ width: '15px', height: '15px', accentColor: '#0ea5e9', flexShrink: 0 }}
               />
             </label>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <label className="toggle-row" style={{ flex: 1 }}>
+                <span style={{ color: '#e2e8f0' }}>Giữ màu giọng đồng nhất xuyên suốt</span>
+                <input
+                  type="checkbox"
+                  checked={prefs.seedLocked}
+                  onChange={(e) => setPrefs((p) => ({ ...p, seedLocked: e.target.checked }))}
+                  style={{ width: '15px', height: '15px', accentColor: '#0ea5e9' }}
+                />
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={99999}
+                disabled={!prefs.seedLocked}
+                value={prefs.defaultSeed}
+                onChange={(e) =>
+                  setPrefs((p) => ({
+                    ...p,
+                    defaultSeed: Math.max(1, Math.min(99999, parseInt(e.target.value || '42', 10))),
+                  }))
+                }
+                className="control-input mono"
+                style={{ width: '86px', height: '38px', textAlign: 'center' }}
+                title="Mã số cố định màu giọng đọc"
+              />
+            </div>
           </div>
 
-          {/* Hàng nút lưu cấu hình căn phải gọn đẹp */}
           <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', flexWrap: 'wrap', gap: '0.6rem', paddingTop: '0.2rem' }}>
             <button
               type="button"
@@ -519,7 +771,7 @@ export default function Settings() {
               style={{ height: '38px', padding: '0 0.95rem' }}
             >
               <RotateCcw size={14} />
-              <span>Khôi phục chuẩn gốc</span>
+              <span>Khôi phục mặc định</span>
             </button>
 
             <button
@@ -529,7 +781,7 @@ export default function Settings() {
               style={{ width: 'auto', height: '38px', padding: '0 1.35rem', fontSize: '0.84rem' }}
             >
               {prefsSaved ? <Check size={15} /> : <Save size={15} />}
-              <span>{prefsSaved ? 'Đã lưu Cấu hình Chung!' : 'Lưu Cấu Hình Chung'}</span>
+              <span>{prefsSaved ? 'Đã lưu Thiết lập!' : 'Lưu Thiết Lập Mặc Định'}</span>
             </button>
           </div>
         </div>

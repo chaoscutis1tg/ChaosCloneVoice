@@ -1,20 +1,29 @@
 /**
  * ============================================================================
- * MODULE: components/StudioHeader.jsx (Thanh Trạng thái Hệ thống & Kết nối LAN)
+ * MODULE: components/StudioHeader.jsx (Thanh Trạng Thái ChaoStudio & Kết Nối LAN)
  * ĐÂY LÀ MODULE GÌ:
- *   Hiển thị gọn gàng trạng thái trực tuyến của động cơ AI, thiết bị tính toán (GPU/CPU),
- *   nút sao chép nhanh link mạng LAN và thông báo Driver CUDA có thể đóng gọn.
+ *   Hiển thị trạng thái sẵn sàng của động cơ ChaoStudio AI (ẩn hoàn toàn tên model
+ *   kỹ thuật bên dưới), nút mở Ngăn Lịch sử 20 bản thu, làm sạch bộ nhớ đệm và
+ *   sao chép 1 chạm địa chỉ mạng LAN nội bộ.
  * ============================================================================
  */
 
 import { useState } from 'react';
-import { Wifi, Copy, Check, AlertTriangle, X, Trash2, Loader2 } from 'lucide-react';
+import { Wifi, Copy, Check, AlertTriangle, X, Trash2, Loader2, History } from 'lucide-react';
 import { copyTextSafe } from '../services/api';
 
-export default function StudioHeader({ serverStatus, onClearAllCache, isClearingCache, cacheClearedDone }) {
+export default function StudioHeader({
+  serverStatus,
+  onClearAllCache,
+  isClearingCache,
+  cacheClearedDone,
+  onOpenHistory,
+  historyCount = 0,
+}) {
   const [copied, setCopied] = useState(false);
-  const [dismissedGpuNotice, setDismissedGpuNotice] = useState(false);
+  const [dismissedHwNotice, setDismissedHwNotice] = useState(false);
   const primaryLanUrl = serverStatus?.lan_urls?.[0] || '';
+  const hwNotice = serverStatus?.hardware_notice || '';
 
   const handleCopyLan = async () => {
     if (!primaryLanUrl) return;
@@ -30,6 +39,9 @@ export default function StudioHeader({ serverStatus, onClearAllCache, isClearing
     : serverStatus.connected
       ? '#f59e0b'
       : '#f87171';
+
+  const modeBadge =
+    serverStatus.acceleration_mode === 'gpu' ? 'Tăng tốc Đồ họa' : 'Chế độ Chuẩn';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', marginBottom: '1rem' }}>
@@ -51,10 +63,10 @@ export default function StudioHeader({ serverStatus, onClearAllCache, isClearing
               color: '#f0f9ff',
             }}
           >
-            Phòng Thu & Phân Tích Giọng Thoại AI
+            ChaoStudio — Phòng Thu & Sản Xuất Giọng Thoại AI
           </h1>
           <p style={{ fontSize: '0.81rem', color: 'var(--text-muted)', marginTop: '0.15rem', lineHeight: 1.45 }}>
-            Sao chép giọng nói Tiếng Việt giàu cảm xúc • Chạy ngầm bền vững • Tương thích đa thiết bị & đa dải mạng
+            Nhân bản giọng nói Tiếng Việt tự nhiên • Hội thoại đa nhân vật & Phụ đề .SRT • Xử lý cục bộ an toàn bảo mật
           </p>
         </div>
 
@@ -64,7 +76,7 @@ export default function StudioHeader({ serverStatus, onClearAllCache, isClearing
               display: 'inline-flex',
               alignItems: 'center',
               gap: '0.45rem',
-              padding: '0.35rem 0.75rem',
+              padding: '0.35rem 0.78rem',
               borderRadius: '999px',
               fontSize: '0.75rem',
               fontWeight: 500,
@@ -83,12 +95,29 @@ export default function StudioHeader({ serverStatus, onClearAllCache, isClearing
             />
             <span>
               {serverStatus.ready
-                ? `OmniVoice Sẵn sàng (${(serverStatus.active_device || 'cpu').toUpperCase()})`
+                ? `ChaoStudio AI Sẵn sàng (${modeBadge})`
                 : serverStatus.connected
-                  ? 'Đang nạp mô hình AI...'
+                  ? 'Đang khởi động ChaoStudio AI...'
                   : 'Đang kết nối máy chủ...'}
             </span>
           </div>
+
+          {onOpenHistory && (
+            <button
+              type="button"
+              onClick={onOpenHistory}
+              className="btn-secondary"
+              style={{
+                borderRadius: '999px',
+                padding: '0.35rem 0.78rem',
+                fontSize: '0.76rem',
+              }}
+              title="Xem, nghe lại và khôi phục 20 phiên tạo giọng gần nhất"
+            >
+              <History size={13} color="#2dd4bf" />
+              <span>Lịch sử{historyCount > 0 ? ` (${historyCount})` : ''}</span>
+            </button>
+          )}
 
           {onClearAllCache && (
             <button
@@ -103,7 +132,7 @@ export default function StudioHeader({ serverStatus, onClearAllCache, isClearing
                 borderColor: cacheClearedDone ? 'rgba(16, 185, 129, 0.45)' : undefined,
                 color: cacheClearedDone ? '#6ee7b7' : undefined,
               }}
-              title="Xóa toàn bộ Cache đặc trưng giọng & bộ nhớ đệm âm thanh để tránh lẫn âm cũ"
+              title="Làm mới bộ nhớ đệm giọng nói để đảm bảo âm thanh sạch tuyệt đối"
             >
               {isClearingCache ? (
                 <Loader2 key="spin" size={13} className="loader" color="#38bdf8" />
@@ -114,8 +143,8 @@ export default function StudioHeader({ serverStatus, onClearAllCache, isClearing
               )}
               <span>
                 {cacheClearedDone
-                  ? 'Đã làm sạch Cache!'
-                  : `Xóa Cache Âm${serverStatus.cached_prompts ? ` (${serverStatus.cached_prompts})` : ''}`}
+                  ? 'Đã làm sạch bộ đệm!'
+                  : `Làm mới bộ đệm${serverStatus.cached_prompts ? ` (${serverStatus.cached_prompts})` : ''}`}
               </span>
             </button>
           )}
@@ -136,7 +165,7 @@ export default function StudioHeader({ serverStatus, onClearAllCache, isClearing
         </div>
       </div>
 
-      {serverStatus.gpu_warning && !dismissedGpuNotice && (
+      {hwNotice && !dismissedHwNotice && (
         <div
           style={{
             display: 'flex',
@@ -153,11 +182,11 @@ export default function StudioHeader({ serverStatus, onClearAllCache, isClearing
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <AlertTriangle size={15} style={{ flexShrink: 0 }} />
-            <span>{serverStatus.gpu_warning}</span>
+            <span>{hwNotice}</span>
           </div>
           <button
             type="button"
-            onClick={() => setDismissedGpuNotice(true)}
+            onClick={() => setDismissedHwNotice(true)}
             title="Ẩn thông báo này"
             style={{
               background: 'transparent',

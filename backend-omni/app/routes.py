@@ -1,27 +1,23 @@
 """
 ================================================================================
-MODULE: routes.py (Định nghĩa REST API cho Giao diện Studio, Lời Mẫu & Chạy Ngầm)
+MODULE: routes.py (REST API Thương mại ChaoStudio, Bản quyền HWID & Pháp lý)
 ĐÂY LÀ MODULE GÌ:
-    Tập hợp toàn bộ các API Endpoint giao tiếp với Frontend dưới tiền tố `/api`:
-    - `GET  /api/status`                     : Trạng thái AI, GPU/CPU, IP LAN & tác vụ chạy ngầm.
-    - `POST /api/cache/clear`                : Làm mới toàn diện bộ nhớ đệm giọng nói & RAM/GPU.
-    - `GET  /api/profiles`                   : Lấy danh sách hồ sơ nhân vật và biểu cảm.
-    - `POST /api/profiles`                   : Tạo mới hoặc thêm biểu cảm (+ lời mẫu gốc) cho nhân vật.
-    - `GET  /api/profiles/transcript`        : Xem hoặc tự nhận diện lời thoại gốc (`ref_text`) của mẫu.
-    - `PUT  /api/profiles/transcript`        : Lưu lời thoại gốc chuẩn xác do người dùng chỉnh sửa.
-    - `GET  /api/reference-audio`            : Xem mẫu giọng gốc kèm thông số âm học.
-    - `POST /api/jobs`                       : Khởi chạy tác vụ tạo giọng ngầm bền vững (Đơn / Hàng loạt).
-    - `GET  /api/jobs/latest`                : Tự khôi phục tiến trình đang chạy / vừa xong khi mở lại trang.
-    - `GET  /api/jobs/{job_id}`              : Theo dõi tiến độ thời gian thực của tác vụ.
-    - `GET  /api/jobs/{job_id}/items/{idx}/audio` : Phát/tải file WAV kết quả kèm Header thông số âm học.
-    - `GET  /api/jobs/{job_id}/zip`          : Tải trọn bộ file ZIP cho chế độ Hàng loạt.
+    Cung cấp toàn bộ API giao tiếp cho ChaoStudio với lớp bảo vệ Bản quyền & Pháp lý:
+    - `GET    /api/status`                     : Trạng thái ChaoStudio AI, Bản quyền, Pháp lý & LAN.
+    - `GET    /api/license/status`             : Chi tiết Mã Thiết Bị (HWID) & thời hạn Bản quyền.
+    - `POST   /api/license/activate`           : Kích hoạt Mã Bản Quyền (`CHAO1...`) trên máy khách.
+    - `POST   /api/license/issue`              : Cấp Mã Bản Quyền cho khách (Chỉ máy Chủ sở hữu).
+    - `POST   /api/legal/accept`               : Xác nhận đồng ý Điều khoản Pháp lý Việt Nam.
+    - `POST   /api/profiles`                   : Lưu giọng mẫu mới (bắt buộc cam kết quyền sử dụng).
+    - `POST   /api/jobs` & các API âm thanh    : Tạo giọng, ghép Master, xuất `.WAV`/`.MP3`/`.SRT`.
 ================================================================================
 """
 
 import io
 import os
 import tempfile
-from typing import Optional
+import uuid
+from typing import List, Optional
 
 import soundfile as sf
 import torch
@@ -29,20 +25,129 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Upload
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from .audio_analyzer import analyze_audio_signal, encode_metrics_header
-from .audio_dsp import clean_and_trim_reference, load_mono_waveform
-from .config import DEFAULT_APP_PORT, DEFAULT_SAMPLE_RATE, SAMPLES_DIR
+from .audio_analyzer import (
+    analyze_audio_signal,
+    encode_metrics_header,
+    evaluate_voice_sample_quality,
+)
+from .audio_dsp import clean_and_trim_reference, encode_audio_bytes, load_mono_waveform
+from .config import (
+    APP_VERSION,
+    BRAND_NAME,
+    DEFAULT_APP_PORT,
+    DEFAULT_SAMPLE_RATE,
+    MAX_UPLOAD_BYTES,
+    SAMPLES_DIR,
+)
 from .engine import voice_engine
 from .job_manager import job_manager
+from .licensing import (
+    accept_legal_terms,
+    activate_license_key,
+    deactivate_license_key,
+    get_legal_consent_status,
+    get_license_status,
+    get_machine_hwid,
+    is_seller_machine,
+    issue_license_key,
+    require_commercial_access,
+)
 from .network import get_cached_network_and_firewall, get_lan_ipv4_list
+from .packager import build_commercial_package_zip
+from .text_processor import (
+    load_pronunciation_dict,
+    save_pronunciation_dict,
+    split_long_story_into_chunks,
+)
 
-router = APIRouter(prefix="/api", tags=["Voice Studio API"])
+router = APIRouter(prefix="/api", tags=["ChaoStudio Commercial API"])
 
 
 class TranscriptUpdatePayload(BaseModel):
     sample_name: str
     emotion: str = "normal"
     transcript: str = ""
+
+
+class ProfileMetaUpdatePayload(BaseModel):
+    old_name: str
+    new_name: Optional[str] = None
+    category: Optional[str] = None
+
+
+class PronunciationEntryModel(BaseModel):
+    term: str
+    pronunciation: str
+    enabled: bool = True
+    note: str = ""
+
+
+class PronunciationDictPayload(BaseModel):
+    entries: List[PronunciationEntryModel]
+
+
+class LicenseActivatePayload(BaseModel):
+    license_key: str
+    accept_legal: bool = True
+
+
+class LicenseIssuePayload(BaseModel):
+    target_hwid: str
+    customer_name: str = "Khách hàng ChaoStudio"
+    plan: str = "lifetime"
+    duration_days: Optional[int] = None
+
+
+class LegalAcceptPayload(BaseModel):
+    accepted_by: str = "Người sử dụng hợp pháp"
+
+
+class StorySplitPayload(BaseModel):
+    text: str
+    max_chars: int = 240
+
+
+class CommercialExportPayload(BaseModel):
+    demo_profiles: List[str] = []
+
+
+def _is_loopback_request(request: Request) -> bool:
+    client_host = (request.client.host if request.client else "") or ""
+    return client_host in ("127.0.0.1", "::1", "localhost")
+
+
+def _require_local_seller(request: Request) -> None:
+    if not (is_seller_machine() and _is_loopback_request(request)):
+        raise HTTPException(
+            status_code=403,
+            detail="Trang quản trị cấp mã bản quyền chỉ dành riêng cho máy Chủ sở hữu (localhost).",
+        )
+
+
+def _serve_audio_file_or_mp3(
+    wav_path: str,
+    metrics: dict,
+    stem_name: str,
+    fmt: str = "wav",
+    download: bool = False,
+    trace_id: Optional[str] = None,
+):
+    req_fmt = (fmt or "wav").strip().lower()
+    headers = {"Cache-Control": "no-cache"}
+    if metrics:
+        headers["X-Audio-Analysis"] = encode_metrics_header(metrics)
+
+    if req_fmt == "mp3":
+        mono = load_mono_waveform(wav_path, target_sr=DEFAULT_SAMPLE_RATE)
+        mp3_bytes, media_type, ext = encode_audio_bytes(
+            mono, sr=DEFAULT_SAMPLE_RATE, fmt="mp3", trace_id=trace_id
+        )
+        headers["Content-Disposition"] = f'attachment; filename="{stem_name}.{ext}"'
+        return Response(content=mp3_bytes, media_type=media_type, headers=headers)
+
+    if download:
+        headers["Content-Disposition"] = f'attachment; filename="{stem_name}.wav"'
+    return FileResponse(wav_path, media_type="audio/wav", headers=headers)
 
 
 @router.get("/status")
@@ -63,34 +168,134 @@ async def get_system_status(request: Request):
     lan_urls = [f"http://{ip}:{port}" for ip in lan_ips]
     fw_status = net_bundle["firewall"]
 
-    active_dev = getattr(voice_engine.model, "current_device", None) or (
+    raw_dev = getattr(voice_engine.model, "current_device", None) or (
         "cuda:0" if torch.cuda.is_available() else "cpu"
     )
+    accel_mode = "gpu" if str(raw_dev).startswith("cuda") else "cpu"
     total_profiles = len(voice_engine.load_profiles())
 
+    is_local = _is_loopback_request(request)
+    lic_status = get_license_status(is_local_request=is_local)
+    legal_status = get_legal_consent_status()
+    is_unlocked = bool(lic_status.get("valid") and legal_status.get("accepted"))
+    is_publisher_edition = bool(lic_status.get("is_seller_machine"))
+
     return {
+        "brand": BRAND_NAME,
+        "version": APP_VERSION,
+        "edition": "publisher" if is_publisher_edition else "customer",
+        "edition_label": "Bản Quản Trị & Phát Hành" if is_publisher_edition else "Bản Người Dùng",
         "ready": voice_engine.model is not None and not voice_engine.loading,
         "loading": voice_engine.loading,
-        "error": voice_engine.load_error,
-        "active_device": active_dev,
-        "cuda_available": torch.cuda.is_available(),
-        "gpu_name": voice_engine.gpu_info.get("gpu_name", ""),
-        "gpu_warning": voice_engine.gpu_info.get("gpu_warning", ""),
-        "lan_ips": lan_ips,
-        "lan_urls": lan_urls,
-        "lan_interfaces": [
-            {"adapter": item["adapter"], "ip": item["ip"], "url": f"http://{item['ip']}:{port}"}
-            for item in lan_interfaces
-        ],
+        "error": f"Động cơ âm thanh {BRAND_NAME} chưa sẵn sàng. Vui lòng khởi động lại ứng dụng." if voice_engine.load_error else None,
+        "acceleration_mode": accel_mode,
+        "hardware_accelerated": torch.cuda.is_available(),
+        "hardware_name": voice_engine.gpu_info.get("gpu_name", ""),
+        "hardware_notice": voice_engine.gpu_info.get("gpu_warning", ""),
+        "lan_ips": lan_ips if is_unlocked else [],
+        "lan_urls": lan_urls if is_unlocked else [],
+        "lan_interfaces": (
+            [
+                {"adapter": item["adapter"], "ip": item["ip"], "url": f"http://{item['ip']}:{port}"}
+                for item in lan_interfaces
+            ]
+            if is_unlocked
+            else []
+        ),
         "firewall": fw_status,
-        "total_profiles": total_profiles,
-        "cached_prompts": voice_engine.count_cached_prompts(),
-        "active_job": job_manager.get_active_job_summary(),
+        "total_profiles": total_profiles if is_unlocked else 0,
+        "cached_prompts": voice_engine.count_cached_prompts() if is_unlocked else 0,
+        "active_job": job_manager.get_active_job_summary() if is_unlocked else None,
+        "license": lic_status,
+        "legal": legal_status,
     }
+
+
+@router.get("/license/status")
+async def read_license_status(request: Request):
+    return {
+        "license": get_license_status(is_local_request=_is_loopback_request(request)),
+        "legal": get_legal_consent_status(),
+    }
+
+
+@router.post("/license/activate")
+def activate_commercial_license(payload: LicenseActivatePayload, request: Request):
+    if not payload.accept_legal:
+        raise HTTPException(
+            status_code=400,
+            detail="Vui lòng tích đồng ý với Điều khoản Sử dụng & Pháp luật Việt Nam trước khi kích hoạt.",
+        )
+    info = activate_license_key(
+        payload.license_key,
+        accept_terms=True,
+        is_local_request=_is_loopback_request(request),
+    )
+    return {
+        "success": True,
+        "license": info,
+        "legal": get_legal_consent_status(),
+    }
+
+
+@router.post("/license/deactivate")
+def deactivate_commercial_license(request: Request):
+    info = deactivate_license_key(is_local_request=_is_loopback_request(request))
+    return {"success": True, "license": info}
+
+
+@router.get("/seller/info")
+def seller_management_info(request: Request):
+    _require_local_seller(request)
+    return {
+        "hwid": get_machine_hwid(),
+        "voices": list(voice_engine.load_profiles().keys()),
+    }
+
+
+@router.post("/license/issue")
+def seller_issue_commercial_license(payload: LicenseIssuePayload, request: Request):
+    _require_local_seller(request)
+    issued = issue_license_key(
+        target_hwid=payload.target_hwid,
+        customer_name=payload.customer_name,
+        plan=payload.plan,
+        duration_days=payload.duration_days,
+    )
+    return {"success": True, "issued": issued}
+
+
+@router.post("/license/export-package")
+def seller_export_commercial_package(payload: CommercialExportPayload, request: Request):
+    _require_local_seller(request)
+    zip_path, zip_filename = build_commercial_package_zip(
+        selected_demo_profiles=payload.demo_profiles
+    )
+    return FileResponse(
+        zip_path,
+        media_type="application/zip",
+        filename=zip_filename,
+        headers={"Content-Disposition": f'attachment; filename="{zip_filename}"'},
+    )
+
+
+@router.post("/text/split-story")
+def split_long_story_endpoint(payload: StorySplitPayload):
+    require_commercial_access()
+    clamped_max = max(120, min(500, int(payload.max_chars or 240)))
+    chunks = split_long_story_into_chunks(payload.text, max_chars=clamped_max)
+    return {"chunks": chunks, "count": len(chunks)}
+
+
+@router.post("/legal/accept")
+def accept_commercial_legal_terms(payload: LegalAcceptPayload):
+    legal = accept_legal_terms(accepted_by=payload.accepted_by)
+    return {"success": True, "legal": legal}
 
 
 @router.post("/cache/clear")
 async def clear_voice_cache():
+    require_commercial_access()
     removed_prompts = voice_engine.clear_cache()
     removed_jobs = job_manager.clear_finished_jobs()
     return {
@@ -100,8 +305,26 @@ async def clear_voice_cache():
     }
 
 
+@router.get("/pronunciation-dict")
+async def get_custom_pronunciation_dict():
+    require_commercial_access()
+    return {"entries": load_pronunciation_dict()}
+
+
+@router.put("/pronunciation-dict")
+def update_custom_pronunciation_dict(payload: PronunciationDictPayload):
+    require_commercial_access()
+    raw_list = [
+        (item.model_dump() if hasattr(item, "model_dump") else item.dict())
+        for item in payload.entries
+    ]
+    saved = save_pronunciation_dict(raw_list)
+    return {"success": True, "entries": saved}
+
+
 @router.get("/profiles")
 async def get_profiles():
+    require_commercial_access()
     return {"profiles": voice_engine.load_profiles()}
 
 
@@ -109,12 +332,28 @@ async def get_profiles():
 def create_or_update_profile(
     name: str = Form(...),
     emotion: str = Form("normal"),
+    category: Optional[str] = Form(None),
     ref_transcript: Optional[str] = Form(None),
+    voice_consent: bool = Form(False),
     file: UploadFile = File(...),
 ):
+    require_commercial_access()
+    if not voice_consent:
+        raise HTTPException(
+            status_code=400,
+            detail="Vui lòng tích xác nhận bạn có quyền sử dụng hợp pháp giọng mẫu này theo quy định pháp luật.",
+        )
+
+    raw_bytes = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(raw_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="File âm thanh tải lên vượt quá dung lượng tối đa cho phép (30 MB).",
+        )
+
     suffix = os.path.splitext(file.filename or ".wav")[1] or ".wav"
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        tmp.write(file.file.read())
+        tmp.write(raw_bytes)
         tmp_path = tmp.name
 
     try:
@@ -123,6 +362,8 @@ def create_or_update_profile(
             emotion=emotion,
             temp_upload_path=tmp_path,
             ref_transcript=ref_transcript,
+            category=category,
+            consent_confirmed=True,
         )
         return {"success": True, "profile": profile}
     finally:
@@ -133,16 +374,63 @@ def create_or_update_profile(
                 pass
 
 
+@router.post("/profiles/evaluate")
+def evaluate_uploaded_voice_sample(file: UploadFile = File(...)):
+    require_commercial_access()
+    raw_bytes = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(raw_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="File âm thanh vượt quá dung lượng tối đa cho phép (30 MB).",
+        )
+    suffix = os.path.splitext(file.filename or ".wav")[1] or ".wav"
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        tmp.write(raw_bytes)
+        tmp_path = tmp.name
+
+    try:
+        mono_24k = load_mono_waveform(tmp_path, target_sr=DEFAULT_SAMPLE_RATE)
+        report = evaluate_voice_sample_quality(mono_24k, sr=DEFAULT_SAMPLE_RATE)
+        return {"report": report}
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
+@router.patch("/profiles/meta")
+def update_profile_meta(payload: ProfileMetaUpdatePayload):
+    require_commercial_access()
+    return voice_engine.update_profile_metadata(
+        old_name=payload.old_name,
+        new_name=payload.new_name,
+        category=payload.category,
+    )
+
+
+@router.delete("/profiles")
+def delete_profile_endpoint(
+    sample_name: str = Query(...),
+    emotion: Optional[str] = Query(None),
+):
+    require_commercial_access()
+    return voice_engine.delete_profile_or_emotion(sample_name=sample_name, emotion=emotion)
+
+
 @router.get("/profiles/transcript")
 def get_or_detect_profile_transcript(
     sample_name: str = Query(...),
     emotion: str = Query("normal"),
 ):
+    require_commercial_access()
     return voice_engine.inspect_or_transcribe_profile(sample_name, emotion)
 
 
 @router.put("/profiles/transcript")
 def save_profile_transcript(payload: TranscriptUpdatePayload):
+    require_commercial_access()
     return voice_engine.save_custom_profile_transcript(
         sample_name=payload.sample_name,
         emotion=payload.emotion,
@@ -152,6 +440,7 @@ def save_profile_transcript(payload: TranscriptUpdatePayload):
 
 @router.get("/samples")
 async def list_raw_samples():
+    require_commercial_access()
     files = [f[:-4] for f in os.listdir(SAMPLES_DIR) if f.lower().endswith(".wav")]
     return {"samples": files}
 
@@ -160,8 +449,9 @@ async def list_raw_samples():
 def get_reference_audio_preview(
     sample_name: str = Query(..., description="Tên nhân vật trong kho mẫu"),
     emotion: str = Query("normal", description="Cảm xúc của nhân vật"),
-    cleaned: bool = Query(True, description="Xem mẫu đã qua bộ lọc chuẩn hóa AI hay mẫu thô"),
+    cleaned: bool = Query(True, description="Xem mẫu đã qua bộ lọc chuẩn hóa hay mẫu thô"),
 ):
+    require_commercial_access()
     wav_path, actual_emotion = voice_engine.resolve_profile_wav_path(sample_name, emotion)
     mono = load_mono_waveform(wav_path, target_sr=DEFAULT_SAMPLE_RATE)
 
@@ -184,10 +474,17 @@ def get_reference_audio_preview(
     )
 
 
+@router.get("/jobs")
+async def list_recent_jobs():
+    require_commercial_access()
+    return {"jobs": job_manager.list_jobs_history()}
+
+
 @router.post("/jobs")
 def create_background_job(
     text: str = Form(...),
     is_batch: bool = Form(False),
+    script_mode: Optional[str] = Form(None),
     file: Optional[UploadFile] = File(None),
     sample_name: Optional[str] = Form(None),
     emotion: Optional[str] = Form("normal"),
@@ -197,22 +494,32 @@ def create_background_job(
     render_device: Optional[str] = Form("auto"),
     guidance_scale: Optional[float] = Form(2.15),
     num_steps: Optional[int] = Form(0),
-    class_temperature: Optional[float] = Form(0.08),
+    class_temperature: Optional[float] = Form(0.04),
     timbre_match: Optional[bool] = Form(True),
     normalize_numbers: Optional[bool] = Form(True),
+    normalize_lufs: Optional[bool] = Form(True),
+    voice_fx: Optional[str] = Form("clean"),
+    dialogue_gap_sec: Optional[float] = Form(0.38),
     seed: Optional[int] = Form(42),
     preset_id: Optional[str] = Form("natural"),
     custom_ref_text: Optional[str] = Form(None),
 ):
+    require_commercial_access()
     uploaded_bytes = None
     uploaded_ext = ".wav"
     if file is not None and not sample_name:
-        uploaded_bytes = file.file.read()
+        uploaded_bytes = file.file.read(MAX_UPLOAD_BYTES + 1)
+        if len(uploaded_bytes) > MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="File âm thanh mẫu vượt quá dung lượng tối đa cho phép (30 MB).",
+            )
         uploaded_ext = os.path.splitext(file.filename or ".wav")[1] or ".wav"
 
     job = job_manager.create_job(
         raw_text=text,
         is_batch=bool(is_batch),
+        script_mode=script_mode,
         sample_name=sample_name,
         emotion=emotion or "normal",
         speed=speed if speed is not None else 1.0,
@@ -221,9 +528,12 @@ def create_background_job(
         render_device=render_device or "auto",
         guidance_scale=guidance_scale if guidance_scale is not None else 2.15,
         num_steps=num_steps if (num_steps and num_steps > 0) else None,
-        class_temperature=class_temperature if class_temperature is not None else 0.08,
+        class_temperature=class_temperature if class_temperature is not None else 0.04,
         timbre_match=True if timbre_match is None else bool(timbre_match),
         normalize_numbers=True if normalize_numbers is None else bool(normalize_numbers),
+        normalize_lufs=True if normalize_lufs is None else bool(normalize_lufs),
+        voice_fx=voice_fx or "clean",
+        dialogue_gap_sec=dialogue_gap_sec if dialogue_gap_sec is not None else 0.38,
         seed=seed if seed is not None else 42,
         preset_id=preset_id or "natural",
         custom_ref_text=custom_ref_text,
@@ -235,31 +545,92 @@ def create_background_job(
 
 @router.get("/jobs/latest")
 async def get_latest_background_job():
+    require_commercial_access()
     return {"job": job_manager.get_latest_job()}
 
 
 @router.get("/jobs/{job_id}")
 async def get_background_job_detail(job_id: str):
+    require_commercial_access()
     return {"job": job_manager.get_job(job_id)}
 
 
+@router.delete("/jobs/{job_id}")
+def delete_background_job(job_id: str):
+    require_commercial_access()
+    return job_manager.delete_job(job_id)
+
+
+@router.post("/jobs/{job_id}/cancel")
+def cancel_background_job(job_id: str):
+    require_commercial_access()
+    return {"job": job_manager.cancel_job(job_id)}
+
+
 @router.get("/jobs/{job_id}/items/{item_index}/audio")
-async def get_job_item_audio(job_id: str, item_index: int):
-    wav_path, metrics = job_manager.get_item_audio_file(job_id, item_index)
-    headers = {"Cache-Control": "no-cache"}
-    if metrics:
-        headers["X-Audio-Analysis"] = encode_metrics_header(metrics)
-    return FileResponse(wav_path, media_type="audio/wav", headers=headers)
+def get_job_item_audio(
+    job_id: str,
+    item_index: int,
+    format: str = Query("wav"),
+    download: bool = Query(False),
+):
+    require_commercial_access()
+    wav_path, metrics, stem_name = job_manager.get_item_audio_file(job_id, item_index)
+    return _serve_audio_file_or_mp3(
+        wav_path,
+        metrics,
+        stem_name,
+        fmt=format,
+        download=download,
+        trace_id=f"{job_id}-item{item_index + 1:02d}",
+    )
+
+
+@router.get("/jobs/{job_id}/master-audio")
+def get_job_master_audio(
+    job_id: str,
+    format: str = Query("wav"),
+    download: bool = Query(False),
+):
+    require_commercial_access()
+    master_path, metrics, stem_name = job_manager.get_master_audio_file(job_id)
+    return _serve_audio_file_or_mp3(
+        master_path,
+        metrics,
+        stem_name,
+        fmt=format,
+        download=download,
+        trace_id=f"{job_id}-master",
+    )
+
+
+@router.get("/jobs/{job_id}/srt")
+def download_job_subtitles_srt(job_id: str):
+    require_commercial_access()
+    srt_bytes, filename = job_manager.get_srt_content(job_id)
+    return Response(
+        content=srt_bytes,
+        media_type="application/x-subrip; charset=utf-8",
+        headers={
+            "Cache-Control": "no-cache",
+            "Content-Disposition": f'attachment; filename="{filename}"',
+        },
+    )
 
 
 @router.post("/jobs/{job_id}/items/{item_index}/retry")
 def retry_job_single_item(job_id: str, item_index: int):
+    require_commercial_access()
     return {"job": job_manager.retry_single_item(job_id, item_index)}
 
 
 @router.get("/jobs/{job_id}/zip")
-def download_job_batch_zip(job_id: str):
-    zip_bytes, filename = job_manager.build_batch_zip_bytes(job_id)
+def download_job_batch_zip(
+    job_id: str,
+    format: str = Query("wav"),
+):
+    require_commercial_access()
+    zip_bytes, filename = job_manager.build_batch_zip_bytes(job_id, audio_format=format)
     return Response(
         content=zip_bytes,
         media_type="application/zip",
@@ -279,12 +650,16 @@ def clone_voice_endpoint(
     render_device: Optional[str] = Form("auto"),
     guidance_scale: Optional[float] = Form(2.15),
     num_steps: Optional[int] = Form(0),
-    class_temperature: Optional[float] = Form(0.08),
+    class_temperature: Optional[float] = Form(0.04),
     timbre_match: Optional[bool] = Form(True),
     normalize_numbers: Optional[bool] = Form(True),
+    normalize_lufs: Optional[bool] = Form(True),
+    voice_fx: Optional[str] = Form("clean"),
+    output_format: Optional[str] = Form("wav"),
     seed: Optional[int] = Form(42),
     custom_ref_text: Optional[str] = Form(None),
 ):
+    require_commercial_access()
     is_temp_input = False
     has_dedicated = False
     saved_ref_text = (custom_ref_text or "").strip() or None
@@ -294,9 +669,12 @@ def clone_voice_endpoint(
         if not saved_ref_text:
             saved_ref_text = voice_engine.get_saved_profile_transcript(sample_name, actual_emotion)
     elif file is not None:
+        raw_up = file.file.read(MAX_UPLOAD_BYTES + 1)
+        if len(raw_up) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="File âm thanh mẫu vượt quá 30 MB.")
         suffix = os.path.splitext(file.filename or ".wav")[1] or ".wav"
         with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp_in:
-            tmp_in.write(file.file.read())
+            tmp_in.write(raw_up)
             ref_path = tmp_in.name
             is_temp_input = True
         has_dedicated = (emotion or "normal") == "normal"
@@ -316,9 +694,11 @@ def clone_voice_endpoint(
             render_device=render_device or "auto",
             guidance_scale=guidance_scale if guidance_scale is not None else 2.15,
             num_steps=num_steps if (num_steps and num_steps > 0) else None,
-            class_temperature=class_temperature if class_temperature is not None else 0.08,
+            class_temperature=class_temperature if class_temperature is not None else 0.04,
             timbre_match=True if timbre_match is None else bool(timbre_match),
             normalize_numbers=True if normalize_numbers is None else bool(normalize_numbers),
+            normalize_lufs=True if normalize_lufs is None else bool(normalize_lufs),
+            voice_fx=voice_fx or "clean",
             seed=seed if (seed is not None and seed > 0) else None,
             custom_ref_text=saved_ref_text,
         )
@@ -327,18 +707,23 @@ def clone_voice_endpoint(
         metrics["source_type"] = "cloned"
         metrics["label"] = sample_name or "Giọng tải lên"
 
-        wav_buffer = io.BytesIO()
-        sf.write(wav_buffer, final_wav, sr, format="WAV", subtype="PCM_16")
+        trace_id = f"clone-{uuid.uuid4().hex[:10]}"
+        audio_bytes, media_type, _ = encode_audio_bytes(
+            final_wav, sr=sr, fmt=output_format or "wav", trace_id=trace_id
+        )
         return Response(
-            content=wav_buffer.getvalue(),
-            media_type="audio/wav",
+            content=audio_bytes,
+            media_type=media_type,
             headers={"X-Audio-Analysis": encode_metrics_header(metrics)},
         )
     except HTTPException:
         raise
     except Exception as exc:
-        print(f"[ChaosAPI] Loi tao giong noi: {exc}")
-        raise HTTPException(status_code=500, detail=f"Lỗi tổng hợp giọng nói: {exc}")
+        print(f"[ChaoStudio] Loi xu ly giong: {exc}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Hệ thống {BRAND_NAME} không thể xử lý câu thoại này. Vui lòng kiểm tra lại văn bản hoặc giọng mẫu.",
+        )
     finally:
         if is_temp_input and os.path.exists(ref_path):
             try:

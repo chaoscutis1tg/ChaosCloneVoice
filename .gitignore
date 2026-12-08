@@ -35,8 +35,13 @@ Thumbs.db
 *.onnx
 *.safetensors
 
-# Bỏ qua các file tạm thời
+# Bỏ qua các file tạm thời & khóa bí mật thương mại (TUYỆT ĐỐI KHÔNG GỬI KHÁCH)
 *.tmp
 *.temp
+.seller_private_key.json
 samples/.prompt_cache/
 samples/.jobs/
+samples/.logs/
+samples/.exports/
+samples/.license.json
+samples/.legal_consent.json

@@ -1,20 +1,18 @@
 """
 ================================================================================
-MODULE: main.py (Khởi tạo Ứng dụng FastAPI & Máy chủ Giao diện Production SPA)
+MODULE: main.py (Khởi tạo Ứng dụng FastAPI & Máy chủ Thương mại ChaoStudio)
 ĐÂY LÀ MODULE GÌ:
-    Điểm lắp ghép cao nhất của hệ thống Backend:
-    1. Cấu hình chuẩn hóa UTF-8, khóa an toàn CUDA/CPU và mạng LAN CORS/PNA.
-    2. Gắn toàn bộ REST API Router (`/api/*`).
-    3. Tự động phục vụ bản build giao diện Production (`frontend/dist`) ngay trên
-       cùng một máy chủ và cùng một cổng duy nhất — giúp người dùng chỉ cần chạy
-       1 cửa sổ duy nhất từ `start.bat`, mở LAN cực nhanh không cần chạy Node dev server.
-
-HƯỚNG PHÁT TRIỂN TIẾP:
-    - Đăng ký thêm WebSocket endpoint (`/ws/progress`) nếu muốn đẩy phần trăm tiến độ
-      từng bước giải mã (diffusion steps) theo thời gian thực lên giao diện.
+    Điểm lắp ghép cao nhất của hệ thống Backend thương mại ChaoStudio:
+    1. Tắt hoàn toàn các cổng lộ cấu trúc kỹ thuật (`/docs`, `/redoc`, `/openapi.json`).
+    2. Bắt lỗi toàn cục an toàn: Ghi nhật ký kỹ thuật xoay vòng vào `samples/.logs/`
+       và chỉ trả thông báo Tiếng Việt thân thiện mang thương hiệu ChaoStudio về UI.
+    3. Gắn Security Headers và phục vụ giao diện Production (`frontend/dist`)
+       trên cùng 1 cổng duy nhất.
 ================================================================================
 """
 
+import logging
+from logging.handlers import RotatingFileHandler
 import os
 import sys
 import warnings
@@ -26,11 +24,11 @@ if hasattr(sys.stderr, "reconfigure"):
 
 warnings.filterwarnings("ignore")
 
-from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .config import DEFAULT_APP_PORT, FRONTEND_DIST_DIR
+from .config import APP_VERSION, BRAND_NAME, DEFAULT_APP_PORT, FRONTEND_DIST_DIR, LOGS_DIR
 from .engine import voice_engine
 from .network import (
     apply_cuda_cpu_fallback_guard,
@@ -41,23 +39,54 @@ from .routes import router as api_router
 
 apply_cuda_cpu_fallback_guard()
 
+# Thiết lập hệ thống ghi nhật ký xoay vòng nội bộ (không để tràn ổ cứng khi chạy lâu dài)
+_log_path = os.path.join(LOGS_DIR, "chaostudio.log")
+prod_logger = logging.getLogger("chaostudio")
+prod_logger.setLevel(logging.INFO)
+if not prod_logger.handlers:
+    _handler = RotatingFileHandler(_log_path, maxBytes=2 * 1024 * 1024, backupCount=3, encoding="utf-8")
+    _handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
+    prod_logger.addHandler(_handler)
+
 
 def create_app() -> FastAPI:
+    # Khóa hoàn toàn Swagger/OpenAPI công khai để bảo mật kiến trúc sản phẩm thương mại
     application = FastAPI(
-        title="Chaos Studio - AI Voice Cloning & Acoustic Analyzer",
-        version="2.5.0",
+        title=f"{BRAND_NAME} Commercial Edition",
+        version=APP_VERSION,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
     )
 
     configure_lan_cors(application)
     application.include_router(api_router)
 
+    @application.middleware("http")
+    async def _security_headers_middleware(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault("Referrer-Policy", "same-origin")
+        return response
+
+    @application.exception_handler(Exception)
+    async def _global_exception_guard(request: Request, exc: Exception):
+        if isinstance(exc, HTTPException):
+            return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+        prod_logger.exception("Unhandled error on %s %s: %s", request.method, request.url.path, exc)
+        return JSONResponse(
+            status_code=500,
+            content={
+                "detail": f"Hệ thống {BRAND_NAME} gặp gián đoạn xử lý tạm thời. Vui lòng thử lại sau giây lát."
+            },
+        )
+
     @application.on_event("startup")
     def _on_startup() -> None:
-        # Đảm bảo tường lửa đa dải mạng được mở 1 lần duy nhất lúc khởi động và nạp AI ở luồng nền
         ensure_multisubnet_firewall_rule(DEFAULT_APP_PORT)
         voice_engine.start_background_load()
 
-    # Phục vụ giao diện tĩnh bản Production nếu thư mục `frontend/dist` đã được build
     assets_dir = os.path.join(FRONTEND_DIST_DIR, "assets")
     index_html = os.path.join(FRONTEND_DIST_DIR, "index.html")
 
@@ -68,15 +97,11 @@ def create_app() -> FastAPI:
         @application.get("/{full_path:path}", include_in_schema=False)
         async def serve_spa(full_path: str):
             if full_path == "api" or full_path.startswith("api/"):
-                from fastapi import HTTPException
-
-                raise HTTPException(status_code=404, detail="API endpoint not found")
-            # Phục vụ các file tĩnh ở gốc dist (favicon.svg, icons.svg...) nếu tồn tại
+                raise HTTPException(status_code=404, detail="Không tìm thấy đường dẫn yêu cầu.")
             if full_path:
                 candidate = os.path.abspath(os.path.join(FRONTEND_DIST_DIR, full_path))
                 if candidate.startswith(os.path.abspath(FRONTEND_DIST_DIR)) and os.path.isfile(candidate):
                     return FileResponse(candidate)
-            # Mọi đường dẫn điều hướng React Router trả về index.html (luôn lấy bản mới nhất không lưu cache cũ)
             return FileResponse(
                 index_html,
                 headers={
@@ -90,4 +115,3 @@ def create_app() -> FastAPI:
 
 
 app = create_app()
-

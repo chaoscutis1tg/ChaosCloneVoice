@@ -1,0 +1,28 @@
+{
+  "entries": [
+    {
+      "term": "NPC",
+      "pronunciation": "en pi xi",
+      "enabled": true,
+      "note": "Nhân vật phụ trong game"
+    },
+    {
+      "term": "VIP",
+      "pronunciation": "víp",
+      "enabled": true,
+      "note": "Khách hàng / cấp độ ưu tiên"
+    },
+    {
+      "term": "AI",
+      "pronunciation": "ây ai",
+      "enabled": false,
+      "note": "Bật nếu muốn đọc AI theo âm tiếng Anh"
+    },
+    {
+      "term": "PK",
+      "pronunciation": "pê ca",
+      "enabled": false,
+      "note": "Thuật ngữ giao đấu game"
+    }
+  ]
+}

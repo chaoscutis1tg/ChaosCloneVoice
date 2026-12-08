@@ -49,11 +49,15 @@ export default function AcousticMetricsGrid({ metrics }) {
         </div>
 
         <div className="metric-tile">
-          <span className="metric-label">Biên độ Hiệu dụng (RMS)</span>
+          <span className="metric-label">Độ lớn Phát sóng (LUFS / RMS)</span>
           <span className="metric-value" style={{ color: '#6ee7b7' }}>
-            {metrics.rms_dbfs} dBFS
+            {typeof metrics.lufs_integrated === 'number'
+              ? `${metrics.lufs_integrated} LUFS`
+              : `${metrics.rms_dbfs} dBFS`}
           </span>
-          <span className="metric-sub">Năng lượng TB: {metrics.rms_amplitude}</span>
+          <span className="metric-sub">
+            RMS: {metrics.rms_dbfs} dBFS • TB: {metrics.rms_amplitude}
+          </span>
         </div>
 
         <div className="metric-tile">

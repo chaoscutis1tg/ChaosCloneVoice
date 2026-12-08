@@ -1,19 +1,15 @@
 """
 ================================================================================
-MODULE: job_manager.py (Quản lý Tiến trình Tạo Giọng Chạy Ngầm Bền Vững)
+MODULE: job_manager.py (Điều phối Chạy Ngầm, Hội Thoại Đa Vai, Master Audio & SRT)
 ĐÂY LÀ MODULE GÌ:
-    Đảm bảo khi người dùng bấm "Tạo Giọng Thoại AI" (cả Câu đơn lẫn Hàng loạt),
-    quá trình tổng hợp sẽ chạy độc lập trên luồng nền (Background Worker Thread) của Server
-    và lưu kết quả bền vững xuống ổ cứng (`samples/.jobs/`):
-    - Dù người dùng chuyển sang tab khác, tải lại trang (F5), mất Wi-Fi tạm thời hay
-      đóng hẳn trình duyệt đi ra ngoài, tiến trình vẫn tiếp tục chạy cho tới khi xong 100%.
-    - Khi người dùng mở lại giao diện, hệ thống tự động đồng bộ lại tiến độ đang chạy
-      hoặc trả về đầy đủ file âm thanh + thông số sóng/phổ đã hoàn tất.
-
-HƯỚNG PHÁT TRIỂN TIẾP:
-    - Bổ sung danh sách "Lịch sử các phiên tạo thoại" (Job History Drawer) từ `self.jobs`
-      để người dùng xem lại 15 lần tạo giọng gần nhất.
-    - Nâng cấp lên hàng đợi phân tán (Redis/Celery) nếu mở rộng cụm nhiều máy chủ GPU.
+    Đảm bảo mọi tác vụ tổng hợp giọng nói (Gộp 1 file, Tách dòng hàng loạt và
+    Kịch bản Hội thoại Đa Nhân Vật) chạy độc lập trên luồng nền bền vững (`samples/.jobs/`):
+    - Tự động chuyển đổi giọng nhân vật & sắc thái riêng trên từng dòng thoại.
+    - Tự động ghép nối toàn bộ các câu hoàn tất thành 1 file `master_full.wav` với
+      nhịp nghỉ đối thoại tự nhiên và sinh file phụ đề chuẩn phim `subtitles.srt`
+      khớp chính xác từng mili-giây.
+    - Hỗ trợ xuất cả `.WAV` (16-bit PCM) lẫn `.MP3`, đóng gói `.ZIP` kèm Master + `.SRT`,
+      và lưu trữ Ngăn Lịch sử 20 phiên tạo giọng gần nhất để mở lại bất cứ lúc nào.
 ================================================================================
 """
 
@@ -25,20 +21,63 @@ import re
 import shutil
 import threading
 import time
+import unicodedata
 import uuid
 import zipfile
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
+import numpy as np
 import soundfile as sf
 from fastapi import HTTPException
 
 from .audio_analyzer import analyze_audio_signal
-from .config import JOBS_DIR, MAX_STORED_JOBS
-from .engine import voice_engine
+from .audio_dsp import (
+    encode_audio_bytes,
+    load_mono_waveform,
+    time_stretch_speech_wsola,
+    trim_clause_edges,
+    write_tagged_wav_file,
+)
+from .config import (
+    BRAND_NAME,
+    DEFAULT_SAMPLE_RATE,
+    EMOTION_PROFILES,
+    JOBS_DIR,
+    MAX_SCRIPT_CHARS,
+    MAX_SCRIPT_LINES,
+    MAX_STORED_JOBS,
+)
+from .engine import JobCancelledException, voice_engine
+from .text_processor import (
+    is_srt_formatted_text,
+    parse_dialogue_line,
+    parse_srt_subtitles,
+    split_long_story_into_chunks,
+    strip_acting_tags_for_subtitle,
+)
+
+
+def _ascii_slug(text: str, max_len: int = 36, fallback: str = "voice") -> str:
+    cleaned = re.sub(r"\[[^\[\]]*\]", " ", text or "")
+    cleaned = cleaned.replace("đ", "d").replace("Đ", "D")
+    ascii_str = unicodedata.normalize("NFKD", cleaned).encode("ascii", "ignore").decode("ascii")
+    slug = re.sub(r"[^a-zA-Z0-9]+", "_", ascii_str).strip("_").lower()[:max_len]
+    return slug or fallback
+
+
+def _format_srt_timestamp(seconds: float) -> str:
+    total_ms = max(0, int(round(float(seconds) * 1000.0)))
+    hh = total_ms // 3_600_000
+    rem = total_ms % 3_600_000
+    mm = rem // 60_000
+    rem %= 60_000
+    ss = rem // 1000
+    ms = rem % 1000
+    return f"{hh:02d}:{mm:02d}:{ss:02d},{ms:03d}"
 
 
 class BackgroundJobManager:
-    """Điều phối hàng đợi chạy ngầm và lưu trữ bền vững kết quả tạo giọng nói."""
+    """Điều phối hàng đợi chạy ngầm, ghép Master/SRT và lưu trữ lịch sử 20 phiên gần nhất."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -46,6 +85,7 @@ class BackgroundJobManager:
         self._index_file = os.path.join(JOBS_DIR, "jobs_index.json")
         self.jobs: Dict[str, Dict] = {}
         self.job_order: List[str] = []
+        self._cancel_requested: set[str] = set()
 
         self._load_persisted_jobs()
 
@@ -72,7 +112,6 @@ class BackgroundJobManager:
                 job = raw_jobs.get(jid)
                 if not job:
                     continue
-                # Nếu máy chủ từng bị tắt đột ngột khi đang chạy dở, đánh dấu lại trạng thái rõ ràng
                 if job.get("status") in ("queued", "running"):
                     if job.get("completed_items", 0) > 0:
                         job["status"] = "completed"
@@ -99,7 +138,7 @@ class BackgroundJobManager:
             print(f"[JobManager] Loi luu trang thai job: {exc}")
 
     def _prune_old_jobs_unlocked(self) -> None:
-        """Giữ tối đa MAX_STORED_JOBS phiên gần nhất để tiết kiệm dung lượng đĩa."""
+        """Giữ tối đa MAX_STORED_JOBS (20) phiên gần nhất để tiết kiệm dung lượng đĩa."""
         while len(self.job_order) > MAX_STORED_JOBS:
             oldest_id = self.job_order[0]
             oldest_job = self.jobs.get(oldest_id, {})
@@ -112,7 +151,7 @@ class BackgroundJobManager:
                 shutil.rmtree(job_dir, ignore_errors=True)
 
     # ------------------------------------------------------------------
-    # Khởi tạo Job mới & Xử lý Luồng ngầm
+    # Khởi tạo Job mới & Xử lý Luồng ngầm (Single / Batch / Dialogue)
     # ------------------------------------------------------------------
 
     def create_job(
@@ -127,7 +166,7 @@ class BackgroundJobManager:
         render_device: str,
         guidance_scale: float = 2.15,
         num_steps: Optional[int] = None,
-        class_temperature: float = 0.08,
+        class_temperature: float = 0.04,
         timbre_match: bool = True,
         normalize_numbers: bool = True,
         seed: int = 42,
@@ -135,21 +174,140 @@ class BackgroundJobManager:
         custom_ref_text: Optional[str] = None,
         uploaded_bytes: Optional[bytes] = None,
         uploaded_ext: str = ".wav",
+        script_mode: Optional[str] = None,
+        normalize_lufs: bool = True,
+        voice_fx: str = "clean",
+        dialogue_gap_sec: float = 0.38,
     ) -> Dict:
+        if not raw_text or not raw_text.strip():
+            raise HTTPException(status_code=400, detail="Vui lòng nhập nội dung kịch bản lồng tiếng.")
+        if len(raw_text) > MAX_SCRIPT_CHARS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Kịch bản vượt quá giới hạn an toàn ({MAX_SCRIPT_CHARS:,} ký tự/phiên). Vui lòng chia nhỏ để đảm bảo độ ổn định tối đa.",
+            )
+
         def _has_speakable_content(s: str) -> bool:
-            # Bỏ qua các dòng chỉ chứa gạch ngang phân cách ('---', '***') hoặc toàn dấu câu trống
             if re.search(r"\[[^\[\]]+\]", s):
                 return True
             return bool(re.search(r"[0-9A-Za-zÀ-ỹ]", s))
 
-        if is_batch:
-            lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip() and _has_speakable_content(ln)]
+        req_mode = (script_mode or "").strip().lower()
+        if req_mode not in ("single", "batch", "dialogue", "srt"):
+            req_mode = "batch" if is_batch else "single"
+        if is_batch and req_mode == "single":
+            req_mode = "batch"
+
+        # Tự động nhận diện nếu người dùng dán hoặc tải lên nội dung có mốc phụ đề `.SRT`
+        if is_srt_formatted_text(raw_text):
+            req_mode = "srt"
+
+        profiles = voice_engine.load_profiles()
+        fallback_profile_name = sample_name or (next(iter(profiles.keys())) if profiles else None)
+        base_emotion = (emotion or "normal").strip().lower()
+
+        parsed_items_meta: List[Dict] = []
+        if req_mode == "srt":
+            srt_cues = parse_srt_subtitles(raw_text)
+            if not srt_cues:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Không tìm thấy mốc thời gian phụ đề .SRT hợp lệ (Ví dụ chuẩn: 00:00:01,000 --> 00:00:04,000).",
+                )
+            for cue in srt_cues:
+                p = parse_dialogue_line(
+                    cue["text"],
+                    available_profiles=profiles,
+                    default_speaker=sample_name or fallback_profile_name,
+                    default_emotion=base_emotion,
+                )
+                if p["text"] and _has_speakable_content(p["text"]):
+                    parsed_items_meta.append(
+                        {
+                            **p,
+                            "raw_line": cue["text"],
+                            "target_start_sec": cue["target_start_sec"],
+                            "target_end_sec": cue["target_end_sec"],
+                            "slot_duration_sec": cue["slot_duration_sec"],
+                        }
+                    )
+        elif req_mode in ("batch", "dialogue"):
+            raw_lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip() and _has_speakable_content(ln)]
+            for ln in raw_lines:
+                p = parse_dialogue_line(
+                    ln,
+                    available_profiles=profiles,
+                    default_speaker=sample_name or fallback_profile_name,
+                    default_emotion=base_emotion,
+                )
+                if p["text"] and _has_speakable_content(p["text"]):
+                    # Nếu 1 dòng thoại quá dài (> 360 ký tự), tự chia thành các đoạn vừa hơi an toàn
+                    if len(p["text"]) > 360:
+                        sub_chunks = split_long_story_into_chunks(p["text"], max_chars=240)
+                        for sc in sub_chunks:
+                            parsed_items_meta.append({**p, "text": sc, "raw_line": sc})
+                    else:
+                        parsed_items_meta.append({**p, "raw_line": ln})
+            if any(p.get("has_speaker_tag") for p in parsed_items_meta) and req_mode == "batch":
+                req_mode = "dialogue"
         else:
             cleaned = raw_text.strip()
-            lines = [cleaned] if (cleaned and _has_speakable_content(cleaned)) else []
+            if cleaned and _has_speakable_content(cleaned):
+                # Tự tách đoạn thông minh khi khách dán cả chương truyện dài (> 360 ký tự) ở chế độ Gộp 1 file
+                if len(cleaned) > 360:
+                    story_chunks = split_long_story_into_chunks(cleaned, max_chars=240)
+                    if len(story_chunks) > 1:
+                        req_mode = "batch"
+                        for sc in story_chunks:
+                            p = parse_dialogue_line(
+                                sc,
+                                available_profiles=profiles,
+                                default_speaker=sample_name or fallback_profile_name,
+                                default_emotion=base_emotion,
+                            )
+                            parsed_items_meta.append({**p, "raw_line": sc})
+                        if any(p.get("has_speaker_tag") for p in parsed_items_meta):
+                            req_mode = "dialogue"
+                if not parsed_items_meta:
+                    if "\n" not in cleaned:
+                        p = parse_dialogue_line(
+                            cleaned,
+                            available_profiles=profiles,
+                            default_speaker=sample_name,
+                            default_emotion=base_emotion,
+                        )
+                        if p.get("has_speaker_tag") and p.get("speaker") and p["text"]:
+                            parsed_items_meta.append({**p, "raw_line": cleaned})
+                        else:
+                            parsed_items_meta.append(
+                                {
+                                    "speaker": sample_name,
+                                    "speaker_label": sample_name or "",
+                                    "emotion": base_emotion,
+                                    "text": cleaned,
+                                    "raw_line": cleaned,
+                                    "has_speaker_tag": False,
+                                }
+                            )
+                    else:
+                        parsed_items_meta.append(
+                            {
+                                "speaker": sample_name,
+                                "speaker_label": sample_name or "",
+                                "emotion": base_emotion,
+                                "text": cleaned,
+                                "raw_line": cleaned,
+                                "has_speaker_tag": False,
+                            }
+                        )
 
-        if not lines:
+        if not parsed_items_meta:
             raise HTTPException(status_code=400, detail="Vui lòng nhập nội dung kịch bản lồng tiếng.")
+        if len(parsed_items_meta) > MAX_SCRIPT_LINES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Số lượng câu thoại vượt mức tối đa mỗi phiên ({MAX_SCRIPT_LINES} dòng). Vui lòng tách thành 2 phiên để đạt chất lượng tốt nhất.",
+            )
 
         job_id = time.strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:6]
         job_dir = os.path.join(JOBS_DIR, job_id)
@@ -158,52 +316,93 @@ class BackgroundJobManager:
         is_temp_ref = False
         has_dedicated_emotion = False
         resolved_ref_text = (custom_ref_text or "").strip() or None
-        if sample_name:
-            ref_path, actual_emotion = voice_engine.resolve_profile_wav_path(sample_name, emotion or "normal")
-            has_dedicated_emotion = voice_engine.has_dedicated_emotion_sample(sample_name, emotion or "normal")
+        effective_default_speaker = sample_name
+
+        if not effective_default_speaker and not uploaded_bytes and req_mode in ("dialogue", "srt") and fallback_profile_name:
+            effective_default_speaker = fallback_profile_name
+
+        if effective_default_speaker:
+            ref_path, actual_emotion = voice_engine.resolve_profile_wav_path(
+                effective_default_speaker, base_emotion
+            )
+            has_dedicated_emotion = voice_engine.has_dedicated_emotion_sample(
+                effective_default_speaker, base_emotion
+            )
             if not resolved_ref_text:
-                resolved_ref_text = voice_engine.get_saved_profile_transcript(sample_name, actual_emotion)
-            voice_label = sample_name
+                resolved_ref_text = voice_engine.get_saved_profile_transcript(
+                    effective_default_speaker, actual_emotion
+                )
+            base_voice_label = effective_default_speaker
         elif uploaded_bytes:
             ext = uploaded_ext if uploaded_ext.startswith(".") else f".{uploaded_ext}"
             ref_path = os.path.join(job_dir, f"ref_upload{ext}")
             with open(ref_path, "wb") as f:
                 f.write(uploaded_bytes)
             is_temp_ref = True
-            has_dedicated_emotion = (emotion or "normal") == "normal"
-            voice_label = "Giọng tải lên"
+            has_dedicated_emotion = base_emotion == "normal"
+            base_voice_label = "Giọng tải lên"
         else:
             shutil.rmtree(job_dir, ignore_errors=True)
             raise HTTPException(status_code=400, detail="Vui lòng chọn nhân vật hoặc tải file giọng mẫu.")
 
         now = time.time()
-        items = [
-            {
-                "index": idx,
-                "line": line_text,
-                "status": "pending",
-                "audio_url": None,
-                "metrics": None,
-                "error": None,
-            }
-            for idx, line_text in enumerate(lines)
-        ]
+        items: List[Dict] = []
+        distinct_speakers: List[str] = []
+        for idx, meta in enumerate(parsed_items_meta):
+            sp_label = meta.get("speaker_label") or base_voice_label
+            if sp_label and sp_label not in distinct_speakers:
+                distinct_speakers.append(sp_label)
+            items.append(
+                {
+                    "index": idx,
+                    "line": meta["text"],
+                    "raw_line": meta["raw_line"],
+                    "speaker": meta.get("speaker") or (effective_default_speaker or ""),
+                    "speaker_label": sp_label,
+                    "emotion": meta.get("emotion") or base_emotion,
+                    "has_speaker_tag": bool(meta.get("has_speaker_tag")),
+                    "status": "pending",
+                    "audio_url": None,
+                    "metrics": None,
+                    "start_sec": meta.get("target_start_sec"),
+                    "end_sec": meta.get("target_end_sec"),
+                    "target_start_sec": meta.get("target_start_sec"),
+                    "target_end_sec": meta.get("target_end_sec"),
+                    "slot_duration_sec": meta.get("slot_duration_sec"),
+                    "error": None,
+                }
+            )
+
+        if len(distinct_speakers) > 1:
+            preview_names = ", ".join(distinct_speakers[:2])
+            extra = f" +{len(distinct_speakers) - 2}" if len(distinct_speakers) > 2 else ""
+            voice_label = f"Hội thoại ({preview_names}{extra})"
+        else:
+            voice_label = distinct_speakers[0] if distinct_speakers else base_voice_label
+
+        clamped_gap = float(np.clip(float(dialogue_gap_sec if dialogue_gap_sec is not None else 0.38), 0.08, 2.5))
 
         job_record = {
             "job_id": job_id,
-            "mode": "batch" if is_batch else "single",
+            "mode": req_mode,
             "status": "queued",
             "created_at": now,
             "updated_at": now,
             "voice_label": voice_label,
+            "speakers": distinct_speakers,
             "ref_path": ref_path,
             "is_temp_ref": is_temp_ref,
             "has_dedicated_emotion": has_dedicated_emotion,
+            "master_audio_url": None,
+            "srt_url": None,
+            "master_metrics": None,
+            "master_version": 0,
             "params": {
                 "raw_text": raw_text,
-                "is_batch": is_batch,
-                "sample_name": sample_name or "",
-                "emotion": emotion or "normal",
+                "is_batch": req_mode in ("batch", "dialogue", "srt"),
+                "script_mode": req_mode,
+                "sample_name": effective_default_speaker or "",
+                "emotion": base_emotion,
                 "speed": float(speed),
                 "temperature": float(temperature),
                 "denoise": bool(denoise),
@@ -213,6 +412,9 @@ class BackgroundJobManager:
                 "class_temperature": float(class_temperature),
                 "timbre_match": bool(timbre_match),
                 "normalize_numbers": bool(normalize_numbers),
+                "normalize_lufs": bool(normalize_lufs),
+                "voice_fx": (voice_fx or "clean").strip().lower(),
+                "dialogue_gap_sec": clamped_gap,
                 "seed": int(seed) if seed is not None else 42,
                 "preset_id": preset_id or "natural",
                 "custom_ref_text": resolved_ref_text or "",
@@ -244,18 +446,53 @@ class BackgroundJobManager:
             finally:
                 self._queue.task_done()
 
+    def cancel_job(self, job_id: str) -> Dict:
+        """Dừng/hủy tức thì tiến trình đang chạy và giữ nguyên các câu thoại đã tạo xong."""
+        with self._lock:
+            job = self.jobs.get(job_id)
+            if not job:
+                raise HTTPException(status_code=404, detail="Không tìm thấy tiến trình cần dừng.")
+            if job.get("status") not in ("queued", "running"):
+                return json.loads(json.dumps(self._public_view(job)))
+
+            self._cancel_requested.add(job_id)
+            job["cancel_requested"] = True
+            for it in job.get("items", []):
+                if it.get("status") == "pending":
+                    it["status"] = "cancelled"
+                    it["error"] = "Đã dừng theo yêu cầu"
+
+            if job.get("status") == "queued":
+                job["status"] = "cancelled"
+                job["current_index"] = 0
+                job["error"] = "Đã dừng tiến trình theo yêu cầu."
+                job["updated_at"] = time.time()
+                self._save_persisted_jobs_unlocked()
+            return json.loads(json.dumps(self._public_view(job)))
+
     def _execute_job(self, job_id: str) -> None:
         with self._lock:
             job = self.jobs.get(job_id)
             if not job:
                 return
+            if job_id in self._cancel_requested or job.get("status") == "cancelled":
+                self._cancel_requested.discard(job_id)
+                job["status"] = "cancelled"
+                job["current_index"] = 0
+                self._save_persisted_jobs_unlocked()
+                return
             job["status"] = "running"
+            job["cancel_requested"] = False
             job["updated_at"] = time.time()
             self._save_persisted_jobs_unlocked()
 
-        # Nếu mô hình AI đang trong quá trình khởi động lần đầu, tự động đợi đến khi sẵn sàng
+        def _is_cancelled() -> bool:
+            return job_id in self._cancel_requested
+
         wait_loops = 0
         while voice_engine.loading and wait_loops < 120:
+            if _is_cancelled():
+                break
             time.sleep(1.0)
             wait_loops += 1
 
@@ -263,15 +500,27 @@ class BackgroundJobManager:
         os.makedirs(job_dir, exist_ok=True)
 
         params = job["params"]
-        ref_path = job["ref_path"]
-        is_temp_ref = bool(job.get("is_temp_ref", False))
+        default_ref_path = job["ref_path"]
+        default_is_temp = bool(job.get("is_temp_ref", False))
+        default_sample_name = params.get("sample_name") or ""
+        default_emotion = params.get("emotion", "normal")
         success_count = 0
+        was_cancelled = False
         last_err: Optional[str] = None
 
         for idx, item in enumerate(job["items"]):
             if item.get("status") == "completed":
                 success_count += 1
                 continue
+
+            if _is_cancelled() or item.get("status") == "cancelled":
+                was_cancelled = True
+                with self._lock:
+                    for rem in job["items"][idx:]:
+                        if rem.get("status") in ("pending", "running"):
+                            rem["status"] = "cancelled"
+                            rem["error"] = "Đã dừng theo yêu cầu"
+                break
 
             with self._lock:
                 job["current_index"] = idx + 1
@@ -283,31 +532,89 @@ class BackgroundJobManager:
                 retry_n = int(item.get("retry_count", 0))
                 effective_seed = (base_seed + retry_n * 97) if base_seed > 0 else None
 
+                item_speaker = (item.get("speaker") or "").strip()
+                item_emotion = (item.get("emotion") or default_emotion).strip().lower()
+
+                if item_speaker and (not default_is_temp or item.get("has_speaker_tag")):
+                    item_ref_path, actual_emo = voice_engine.resolve_profile_wav_path(item_speaker, item_emotion)
+                    item_has_dedicated = voice_engine.has_dedicated_emotion_sample(item_speaker, item_emotion)
+                    item_is_temp = False
+                    if (
+                        item_speaker == default_sample_name
+                        and actual_emo == default_emotion
+                        and params.get("custom_ref_text")
+                    ):
+                        item_ref_text = params.get("custom_ref_text") or None
+                    else:
+                        item_ref_text = voice_engine.get_saved_profile_transcript(item_speaker, actual_emo)
+                else:
+                    item_ref_path = default_ref_path
+                    item_is_temp = default_is_temp
+                    item_has_dedicated = bool(job.get("has_dedicated_emotion", False))
+                    item_ref_text = params.get("custom_ref_text") or None
+
+                # Nếu câu thoại gắn mốc thời gian phụ đề `.SRT`, tự ước lượng tốc độ đọc để khớp khung giờ
+                base_speed = float(params["speed"])
+                effective_item_speed = base_speed
+                is_srt_item = item.get("target_start_sec") is not None and item.get("slot_duration_sec")
+                if is_srt_item:
+                    plain_words = strip_acting_tags_for_subtitle(item["line"]).split()
+                    est_dur = max(0.35, len(plain_words) / (3.35 * max(0.5, base_speed)))
+                    slot_s = float(item["slot_duration_sec"])
+                    if est_dur > slot_s * 0.96:
+                        effective_item_speed = float(
+                            np.clip(base_speed * (est_dur / max(0.25, slot_s * 0.92)), base_speed, 1.55)
+                        )
+
                 wav_1d, sr = voice_engine.synthesize(
                     raw_text=item["line"],
-                    ref_path=ref_path,
-                    is_temp_ref=is_temp_ref,
-                    emotion=params.get("emotion", "normal"),
-                    has_dedicated_emotion=bool(job.get("has_dedicated_emotion", False)),
-                    speed=params["speed"],
+                    ref_path=item_ref_path,
+                    is_temp_ref=item_is_temp,
+                    emotion=item_emotion,
+                    has_dedicated_emotion=item_has_dedicated,
+                    speed=effective_item_speed,
                     temperature=params["temperature"],
                     denoise=params["denoise"],
                     render_device=params["render_device"],
                     guidance_scale=params.get("guidance_scale", 2.15),
                     num_steps=params.get("num_steps") or None,
-                    class_temperature=params.get("class_temperature", 0.08),
+                    class_temperature=params.get("class_temperature", 0.04),
                     timbre_match=params.get("timbre_match", True),
                     normalize_numbers=params.get("normalize_numbers", True),
                     seed=effective_seed,
-                    custom_ref_text=params.get("custom_ref_text") or None,
+                    custom_ref_text=item_ref_text,
+                    normalize_lufs=bool(params.get("normalize_lufs", True)),
+                    voice_fx=params.get("voice_fx", "clean"),
+                    cancel_check=_is_cancelled,
                 )
 
+                # Căn khớp chính xác khung thời gian video cho chế độ `.SRT` bằng WSOLA bảo toàn cao độ
+                if is_srt_item:
+                    wav_tight = trim_clause_edges(wav_1d, sr=sr)
+                    slot_s = float(item["slot_duration_sec"])
+                    next_start = None
+                    if idx + 1 < len(job["items"]):
+                        next_start = job["items"][idx + 1].get("target_start_sec")
+                    max_window = (
+                        max(0.25, float(next_start) - float(item["target_start_sec"]) - 0.03)
+                        if next_start is not None
+                        else slot_s * 1.12
+                    )
+                    allowed_dur = min(max_window, max(0.30, slot_s * 1.04))
+                    cur_dur = len(wav_tight) / float(sr)
+                    if cur_dur > allowed_dur * 1.02:
+                        stretch_ratio = min(1.42, cur_dur / allowed_dur)
+                        wav_tight = time_stretch_speech_wsola(wav_tight, sr=sr, rate=stretch_ratio)
+                    wav_1d = wav_tight
+
+                emo_label = EMOTION_PROFILES.get(item_emotion, {}).get("label", item_emotion)
+                sp_disp = item.get("speaker_label") or job["voice_label"]
                 metrics = analyze_audio_signal(wav_1d, sr=sr)
                 metrics["source_type"] = "cloned"
-                metrics["label"] = job["voice_label"]
+                metrics["label"] = f"{sp_disp} ({emo_label})"
 
                 out_wav_path = os.path.join(job_dir, f"item_{idx:03d}.wav")
-                sf.write(out_wav_path, wav_1d, sr, format="WAV", subtype="PCM_16")
+                write_tagged_wav_file(out_wav_path, wav_1d, sr=sr, trace_id=f"{job_id}-item{idx + 1:02d}")
                 ver_tag = f"?v={retry_n}" if retry_n > 0 else ""
 
                 with self._lock:
@@ -320,6 +627,16 @@ class BackgroundJobManager:
                     job["updated_at"] = time.time()
                     self._save_persisted_jobs_unlocked()
 
+            except JobCancelledException:
+                was_cancelled = True
+                with self._lock:
+                    for rem in job["items"][idx:]:
+                        if rem.get("status") in ("pending", "running"):
+                            rem["status"] = "cancelled"
+                            rem["error"] = "Đã dừng theo yêu cầu"
+                    job["updated_at"] = time.time()
+                    self._save_persisted_jobs_unlocked()
+                break
             except HTTPException as http_exc:
                 err_msg = str(http_exc.detail)
                 last_err = err_msg
@@ -337,8 +654,23 @@ class BackgroundJobManager:
                     job["updated_at"] = time.time()
                     self._save_persisted_jobs_unlocked()
 
+        if success_count > 0:
+            try:
+                self._build_master_and_srt(job_id)
+            except Exception as exc:
+                print(f"[JobManager] Canh bao ghep Master/SRT cho {job_id}: {exc}")
+
         with self._lock:
-            if success_count > 0:
+            self._cancel_requested.discard(job_id)
+            job["cancel_requested"] = False
+            if was_cancelled:
+                job["status"] = "cancelled"
+                job["error"] = (
+                    f"Đã dừng theo yêu cầu (Đã giữ lại {success_count}/{len(job['items'])} câu hoàn tất)."
+                    if success_count > 0
+                    else "Đã dừng tiến trình theo yêu cầu."
+                )
+            elif success_count > 0:
                 job["status"] = "completed"
                 job["error"] = None if success_count == len(job["items"]) else last_err
             else:
@@ -348,8 +680,124 @@ class BackgroundJobManager:
             job["updated_at"] = time.time()
             self._save_persisted_jobs_unlocked()
 
+    def _build_master_and_srt(self, job_id: str) -> None:
+        """
+        Ghép toàn bộ các câu thoại đã hoàn tất thành 1 file `master_full.wav` chuẩn phòng thu
+        và xuất phụ đề `subtitles.srt` khớp chính xác từng mili-giây theo dòng thời gian thực.
+        """
+        with self._lock:
+            job = self.jobs.get(job_id)
+            if not job:
+                return
+            items_snapshot = list(job["items"])
+            gap_cfg = float(job.get("params", {}).get("dialogue_gap_sec", 0.38))
+            job_mode = job.get("mode", "single")
+            voice_label = job.get("voice_label", "Master")
+
+        job_dir = os.path.join(JOBS_DIR, job_id)
+        sr = DEFAULT_SAMPLE_RATE
+        completed_entries: List[Tuple[int, Dict, np.ndarray]] = []
+
+        for item in items_snapshot:
+            idx = item["index"]
+            wpath = os.path.join(job_dir, f"item_{idx:03d}.wav")
+            if item.get("status") == "completed" and os.path.isfile(wpath):
+                wav = load_mono_waveform(wpath, target_sr=sr)
+                if len(wav) > 0:
+                    completed_entries.append((idx, item, wav))
+
+        if not completed_entries:
+            return
+
+        distinct_speakers = {
+            (it.get("speaker_label") or "").strip()
+            for _, it, _ in completed_entries
+            if (it.get("speaker_label") or "").strip()
+        }
+        show_speaker_in_srt = len(distinct_speakers) > 1 or job_mode == "dialogue"
+
+        stitched_pieces: List[np.ndarray] = []
+        srt_blocks: List[str] = []
+        timing_updates: Dict[int, Tuple[float, float]] = {}
+        cursor_samples = 0
+        is_srt_timeline = job_mode == "srt" or any(
+            it.get("target_start_sec") is not None for _, it, _ in completed_entries
+        )
+
+        for pos, (idx, item, wav) in enumerate(completed_entries):
+            if is_srt_timeline and item.get("target_start_sec") is not None:
+                # Đặt câu thoại vào đúng mốc thời gian khung hình gốc của video (.SRT Time-Sync)
+                desired_start = max(0, int(round(float(item["target_start_sec"]) * sr)))
+                if desired_start > cursor_samples:
+                    lead_gap = desired_start - cursor_samples
+                    stitched_pieces.append(np.zeros(lead_gap, dtype=np.float32))
+                    cursor_samples += lead_gap
+
+            start_sec = cursor_samples / float(sr)
+            end_sec = (cursor_samples + len(wav)) / float(sr)
+            timing_updates[idx] = (round(start_sec, 2), round(end_sec, 2))
+
+            stitched_pieces.append(wav)
+            cursor_samples += len(wav)
+
+            sub_body = strip_acting_tags_for_subtitle(item.get("line", "")) or item.get("line", "").strip()
+            sp_name = (item.get("speaker_label") or "").strip()
+            if show_speaker_in_srt and sp_name:
+                sub_line = f"{sp_name}: {sub_body}"
+            else:
+                sub_line = sub_body
+
+            srt_end_display = (
+                max(end_sec, float(item["target_end_sec"]))
+                if (is_srt_timeline and item.get("target_end_sec") is not None)
+                else end_sec
+            )
+            if pos + 1 < len(completed_entries) and completed_entries[pos + 1][1].get("target_start_sec") is not None:
+                srt_end_display = min(srt_end_display, max(end_sec, float(completed_entries[pos + 1][1]["target_start_sec"]) - 0.02))
+
+            srt_blocks.append(
+                f"{pos + 1}\n{_format_srt_timestamp(start_sec)} --> {_format_srt_timestamp(srt_end_display)}\n{sub_line}\n"
+            )
+
+            if not is_srt_timeline and pos < len(completed_entries) - 1:
+                next_item = completed_entries[pos + 1][1]
+                same_speaker = (item.get("speaker_label") or "") == (next_item.get("speaker_label") or "")
+                raw_gap = gap_cfg * 0.72 if same_speaker else gap_cfg
+                extra_gap_sec = max(0.04, raw_gap - 0.10)
+                gap_samples = int(round(extra_gap_sec * sr))
+                stitched_pieces.append(np.zeros(gap_samples, dtype=np.float32))
+                cursor_samples += gap_samples
+
+        master_wav = np.concatenate(stitched_pieces) if len(stitched_pieces) > 1 else stitched_pieces[0]
+        master_path = os.path.join(job_dir, "master_full.wav")
+        write_tagged_wav_file(master_path, master_wav, sr=sr, trace_id=f"{job_id}-master")
+
+        srt_path = os.path.join(job_dir, "subtitles.srt")
+        with open(srt_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(srt_blocks))
+
+        master_metrics = analyze_audio_signal(master_wav, sr=sr)
+        master_metrics["source_type"] = "cloned"
+        master_metrics["label"] = f"Master • {voice_label}"
+
+        with self._lock:
+            live_job = self.jobs.get(job_id)
+            if not live_job:
+                return
+            for it in live_job["items"]:
+                if it["index"] in timing_updates:
+                    s_t, e_t = timing_updates[it["index"]]
+                    it["start_sec"] = s_t
+                    it["end_sec"] = e_t
+            ver = int(live_job.get("master_version", 0)) + 1
+            live_job["master_version"] = ver
+            live_job["master_audio_url"] = f"/api/jobs/{job_id}/master-audio?v={ver}"
+            live_job["srt_url"] = f"/api/jobs/{job_id}/srt?v={ver}"
+            live_job["master_metrics"] = master_metrics
+            self._save_persisted_jobs_unlocked()
+
     # ------------------------------------------------------------------
-    # Truy vấn Trạng thái & Xuất File Âm thanh / ZIP
+    # Truy vấn Trạng thái, Ngăn Lịch sử 20 Phiên & Xuất WAV / MP3 / SRT / ZIP
     # ------------------------------------------------------------------
 
     @staticmethod
@@ -362,19 +810,95 @@ class BackgroundJobManager:
             job = self.jobs.get(job_id)
             if not job:
                 raise HTTPException(status_code=404, detail="Không tìm thấy tiến trình yêu cầu.")
+            need_backfill = (
+                job.get("status") == "completed"
+                and job.get("completed_items", 0) > 0
+                and not job.get("master_audio_url")
+            )
+        if need_backfill:
+            try:
+                self._build_master_and_srt(job_id)
+            except Exception:
+                pass
+        with self._lock:
+            job = self.jobs.get(job_id)
+            if not job:
+                raise HTTPException(status_code=404, detail="Không tìm thấy tiến trình yêu cầu.")
             return json.loads(json.dumps(self._public_view(job)))
 
     def get_latest_job(self) -> Optional[Dict]:
         """Ưu tiên trả về tiến trình đang chạy; nếu không có thì trả về tiến trình mới nhất."""
+        target_id = None
         with self._lock:
             if not self.job_order:
                 return None
             for jid in reversed(self.job_order):
                 jb = self.jobs.get(jid)
                 if jb and jb.get("status") in ("queued", "running"):
-                    return json.loads(json.dumps(self._public_view(jb)))
-            latest = self.jobs.get(self.job_order[-1])
-            return json.loads(json.dumps(self._public_view(latest))) if latest else None
+                    target_id = jid
+                    break
+            if not target_id:
+                target_id = self.job_order[-1]
+        return self.get_job(target_id) if target_id else None
+
+    def list_jobs_history(self) -> List[Dict]:
+        """Trả về danh sách tóm tắt tối đa 20 phiên tạo giọng gần nhất (mới nhất lên đầu)."""
+        with self._lock:
+            summaries: List[Dict] = []
+            for jid in reversed(self.job_order):
+                jb = self.jobs.get(jid)
+                if not jb:
+                    continue
+                params = jb.get("params", {})
+                raw_preview = re.sub(r"\s+", " ", (params.get("raw_text") or "").strip())
+                if len(raw_preview) > 115:
+                    raw_preview = raw_preview[:115] + "…"
+
+                dur_sec = 0.0
+                if jb.get("master_metrics") and jb["master_metrics"].get("duration_sec"):
+                    dur_sec = float(jb["master_metrics"]["duration_sec"])
+                else:
+                    for it in jb.get("items", []):
+                        m = it.get("metrics") or {}
+                        dur_sec += float(m.get("duration_sec") or 0.0)
+
+                summaries.append(
+                    {
+                        "job_id": jb["job_id"],
+                        "mode": jb.get("mode", "single"),
+                        "status": jb.get("status", "completed"),
+                        "created_at": jb.get("created_at", 0),
+                        "updated_at": jb.get("updated_at", 0),
+                        "voice_label": jb.get("voice_label", ""),
+                        "speakers": jb.get("speakers") or [],
+                        "total_items": jb.get("total_items", 1),
+                        "completed_items": jb.get("completed_items", 0),
+                        "duration_sec": round(dur_sec, 1),
+                        "emotion": params.get("emotion", "normal"),
+                        "voice_fx": params.get("voice_fx", "clean"),
+                        "preview_text": raw_preview,
+                        "master_audio_url": jb.get("master_audio_url"),
+                        "srt_url": jb.get("srt_url"),
+                    }
+                )
+            return summaries
+
+    def delete_job(self, job_id: str) -> Dict:
+        """Xóa một phiên bản thu cụ thể khỏi Ngăn Lịch sử."""
+        with self._lock:
+            jb = self.jobs.get(job_id)
+            if not jb:
+                raise HTTPException(status_code=404, detail="Không tìm thấy phiên bản thu cần xóa.")
+            if jb.get("status") in ("queued", "running"):
+                raise HTTPException(status_code=400, detail="Không thể xóa phiên đang chạy tạo giọng.")
+
+            self.jobs.pop(job_id, None)
+            self.job_order = [x for x in self.job_order if x != job_id]
+            job_dir = os.path.join(JOBS_DIR, job_id)
+            if os.path.isdir(job_dir):
+                shutil.rmtree(job_dir, ignore_errors=True)
+            self._save_persisted_jobs_unlocked()
+        return {"success": True, "deleted_job_id": job_id}
 
     def get_active_job_summary(self) -> Optional[Dict]:
         """Tóm tắt gọn cho `/api/status` để thanh Header hiển thị trạng thái chạy ngầm mọi lúc."""
@@ -393,24 +917,50 @@ class BackgroundJobManager:
                     }
             return None
 
-    def get_item_audio_file(self, job_id: str, item_index: int) -> tuple[str, Dict]:
+    def get_item_audio_file(self, job_id: str, item_index: int) -> Tuple[str, Dict, str]:
         with self._lock:
             job = self.jobs.get(job_id)
             if not job:
                 raise HTTPException(status_code=404, detail="Không tìm thấy tiến trình.")
             if item_index < 0 or item_index >= len(job["items"]):
                 raise HTTPException(status_code=404, detail="Chỉ mục câu thoại không hợp lệ.")
-            metrics = job["items"][item_index].get("metrics") or {}
+            item = job["items"][item_index]
+            metrics = item.get("metrics") or {}
+            sp_slug = _ascii_slug(item.get("speaker_label") or job.get("voice_label") or "voice", max_len=20)
+            ln_slug = _ascii_slug(item.get("line") or "", max_len=28, fallback=f"cau_{item_index + 1}")
+            stem_name = f"{BRAND_NAME}_{item_index + 1:02d}_{sp_slug}_{ln_slug}"
 
         wav_path = os.path.join(JOBS_DIR, job_id, f"item_{item_index:03d}.wav")
         if not os.path.isfile(wav_path):
             raise HTTPException(status_code=404, detail="File âm thanh chưa sẵn sàng hoặc đã bị xóa.")
-        return wav_path, metrics
+        return wav_path, metrics, stem_name
+
+    def get_master_audio_file(self, job_id: str) -> Tuple[str, Dict, str]:
+        job = self.get_job(job_id)
+        master_path = os.path.join(JOBS_DIR, job_id, "master_full.wav")
+        if not os.path.isfile(master_path):
+            self._build_master_and_srt(job_id)
+            job = self.get_job(job_id)
+        if not os.path.isfile(master_path):
+            raise HTTPException(status_code=404, detail="Chưa có file Master hoàn chỉnh cho phiên này.")
+        v_slug = _ascii_slug(job.get("voice_label") or "Master", max_len=28, fallback="master")
+        stem_name = f"{BRAND_NAME}_Master_{v_slug}_{job_id[-6:]}"
+        return master_path, (job.get("master_metrics") or {}), stem_name
+
+    def get_srt_content(self, job_id: str) -> Tuple[bytes, str]:
+        job = self.get_job(job_id)
+        srt_path = os.path.join(JOBS_DIR, job_id, "subtitles.srt")
+        if not os.path.isfile(srt_path):
+            self._build_master_and_srt(job_id)
+        if not os.path.isfile(srt_path):
+            raise HTTPException(status_code=404, detail="Chưa có phụ đề .SRT cho phiên này.")
+        with open(srt_path, "rb") as f:
+            raw_bytes = f.read()
+        v_slug = _ascii_slug(job.get("voice_label") or "Subtitles", max_len=28, fallback="subtitles")
+        return raw_bytes, f"{BRAND_NAME}_PhuDe_{v_slug}_{job_id[-6:]}.srt"
 
     def retry_single_item(self, job_id: str, item_index: int) -> Dict:
-        """
-        Tạo lại riêng 1 câu lẻ trong danh sách Hàng loạt (giữ nguyên toàn bộ các câu đã xong khác).
-        """
+        """Tạo lại riêng 1 câu lẻ và tự động ghép lại file Master + cập nhật mốc thời gian SRT."""
         with self._lock:
             job = self.jobs.get(job_id)
             if not job:
@@ -419,10 +969,11 @@ class BackgroundJobManager:
                 raise HTTPException(status_code=400, detail="Tiến trình đang chạy, vui lòng đợi xong câu hiện tại.")
             if item_index < 0 or item_index >= len(job["items"]):
                 raise HTTPException(status_code=404, detail="Chỉ mục câu thoại không hợp lệ.")
-            if not os.path.exists(job.get("ref_path", "")):
-                raise HTTPException(status_code=400, detail="File mẫu gốc của phiên tạm đã hết hạn, hãy bấm Tạo mới.")
 
             target = job["items"][item_index]
+            if not target.get("speaker") and not os.path.exists(job.get("ref_path", "")):
+                raise HTTPException(status_code=400, detail="File mẫu gốc của phiên tạm đã hết hạn, hãy bấm Tạo mới.")
+
             target["status"] = "pending"
             target["error"] = None
             target["retry_count"] = int(target.get("retry_count", 0)) + 1
@@ -438,40 +989,60 @@ class BackgroundJobManager:
         self._queue.put(job_id)
         return pub
 
-    def build_batch_zip_bytes(self, job_id: str) -> tuple[bytes, str]:
+    def build_batch_zip_bytes(self, job_id: str, audio_format: str = "wav") -> Tuple[bytes, str]:
+        """Đóng gói ZIP chứa từng câu lẻ (.WAV hoặc .MP3) KÈM file Master tổng và phụ đề chuẩn .SRT."""
         job = self.get_job(job_id)
         job_dir = os.path.join(JOBS_DIR, job_id)
+        req_fmt = "mp3" if (audio_format or "wav").strip().lower() == "mp3" else "wav"
+
+        master_path = os.path.join(job_dir, "master_full.wav")
+        srt_path = os.path.join(job_dir, "subtitles.srt")
+        if not os.path.isfile(master_path) or not os.path.isfile(srt_path):
+            try:
+                self._build_master_and_srt(job_id)
+            except Exception:
+                pass
+
         buf = io.BytesIO()
         added = 0
 
         with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-            import unicodedata
+            if os.path.isfile(master_path):
+                if req_fmt == "mp3":
+                    m_wav = load_mono_waveform(master_path, target_sr=DEFAULT_SAMPLE_RATE)
+                    m_bytes, _, ext = encode_audio_bytes(
+                        m_wav, sr=DEFAULT_SAMPLE_RATE, fmt="mp3", trace_id=f"{job_id}-master"
+                    )
+                    zf.writestr(f"00_Master_Ghep_Toan_Bo.{ext}", m_bytes)
+                else:
+                    zf.write(master_path, arcname="00_Master_Ghep_Toan_Bo.wav")
+
+            if os.path.isfile(srt_path):
+                zf.write(srt_path, arcname="00_Phu_De_Chuan.srt")
 
             for item in job["items"]:
                 idx = item["index"]
                 wav_path = os.path.join(job_dir, f"item_{idx:03d}.wav")
                 if item["status"] == "completed" and os.path.isfile(wav_path):
-                    # Bỏ các thẻ diễn xuất [sụt sịt], [nghỉ 0.5s] và chuyển Tiếng Việt có dấu sang không dấu đẹp mắt
-                    clean_line = re.sub(r"\[[^\[\]]*\]", " ", item["line"])
-                    clean_line = clean_line.replace("đ", "d").replace("Đ", "D")
-                    ascii_line = (
-                        unicodedata.normalize("NFKD", clean_line)
-                        .encode("ascii", "ignore")
-                        .decode("ascii")
-                    )
-                    safe_slug = re.sub(r"[^a-zA-Z0-9]+", "_", ascii_line).strip("_").lower()[:36]
-                    if not safe_slug:
-                        safe_slug = f"cau_{idx + 1}"
-                    arcname = f"{idx + 1:02d}_{safe_slug}.wav"
-                    zf.write(wav_path, arcname=arcname)
+                    sp_slug = _ascii_slug(item.get("speaker_label") or "", max_len=18, fallback="")
+                    ln_slug = _ascii_slug(item.get("line") or "", max_len=32, fallback=f"cau_{idx + 1}")
+                    prefix = f"{idx + 1:02d}_{sp_slug}_{ln_slug}" if sp_slug else f"{idx + 1:02d}_{ln_slug}"
+                    if req_fmt == "mp3":
+                        i_wav = load_mono_waveform(wav_path, target_sr=DEFAULT_SAMPLE_RATE)
+                        i_bytes, _, ext = encode_audio_bytes(
+                            i_wav, sr=DEFAULT_SAMPLE_RATE, fmt="mp3", trace_id=f"{job_id}-item{idx + 1:02d}"
+                        )
+                        zf.writestr(f"{prefix}.{ext}", i_bytes)
+                    else:
+                        zf.write(wav_path, arcname=f"{prefix}.wav")
                     added += 1
 
         if added == 0:
             raise HTTPException(status_code=400, detail="Chưa có file âm thanh hoàn tất để nén ZIP.")
 
-        voice_slug = re.sub(r"[^a-zA-Z0-9]+", "_", job.get("voice_label") or "Voice").strip("_") or "Voice"
-        return buf.getvalue(), f"ChaosStudio_{voice_slug}_{job_id[-6:]}.zip"
-
+        voice_slug = _ascii_slug(job.get("voice_label") or "Voice", max_len=24, fallback="Voice")
+        fmt_tag = "MP3" if req_fmt == "mp3" else "WAV"
+        return buf.getvalue(), f"{BRAND_NAME}_{voice_slug}_{fmt_tag}_{job_id[-6:]}.zip"
 
     def clear_finished_jobs(self) -> int:
         """Xóa toàn bộ các phiên kết quả âm thanh cũ đã hoàn tất/lỗi (giữ nguyên phiên đang chạy nếu có)."""
@@ -495,4 +1066,3 @@ class BackgroundJobManager:
 
 # Singleton quản lý tiến trình chạy ngầm toàn hệ thống
 job_manager = BackgroundJobManager()
-

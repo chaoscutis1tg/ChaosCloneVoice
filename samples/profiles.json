@@ -2,146 +2,175 @@
   "Thanh Lương": {
     "emotions": {
       "normal": "Thanh_Lương_normal.wav"
-    }
+    },
+    "category": ""
   },
   "Độ Mixi": {
     "emotions": {
       "normal": "Độ_Mixi_normal.wav"
-    }
+    },
+    "category": ""
   },
   "Ông già nghiêm túc": {
     "emotions": {
       "normal": "Ông_già_nghiêm_túc_normal.wav"
-    }
+    },
+    "category": ""
   },
   "NPC trọng tài": {
     "emotions": {
       "normal": "NPC_trọng_tài_normal.wav"
-    }
+    },
+    "category": "npc"
   },
   "Hồ Chí Minh": {
     "emotions": {
       "normal": "Hồ_Chí_Minh_normal.wav"
-    }
+    },
+    "category": ""
   },
   "Ngọc Hoa": {
     "emotions": {
       "normal": "Ngọc_Hoa_normal.wav"
-    }
+    },
+    "category": "historical"
   },
   "Thủy tinh": {
     "emotions": {
       "normal": "Thủy_tinh_normal.wav"
-    }
+    },
+    "category": "historical"
   },
   "Dẫn chuyện": {
     "emotions": {
       "normal": "Dẫn_chuyện_normal.wav"
-    }
+    },
+    "category": "narrator"
   },
   "Minh Hùng": {
     "emotions": {
       "normal": "Minh_Hùng_normal.wav"
-    }
+    },
+    "category": ""
   },
   "Vua Hùng": {
     "emotions": {
       "normal": "Vua_Hùng_normal.wav"
-    }
+    },
+    "category": "historical"
   },
   "Mẫu hậu": {
     "emotions": {
       "normal": "Mẫu_hậu_normal.wav"
-    }
+    },
+    "category": "historical"
   },
   "Anh Núi": {
     "emotions": {
       "normal": "Anh_Núi_normal.wav"
-    }
+    },
+    "category": ""
   },
   "Thục Phán": {
     "emotions": {
       "normal": "Thục_Phán_normal.wav"
-    }
+    },
+    "category": "historical"
   },
   "Nồi Hầu": {
     "emotions": {
       "normal": "Nồi_Hầu_normal.wav"
-    }
+    },
+    "category": ""
   },
   "Dẫn chuyện 2": {
     "emotions": {
       "normal": "Dẫn_chuyện_2_normal.wav"
-    }
+    },
+    "category": "narrator"
   },
   "Sứ giả": {
     "emotions": {
       "normal": "Sứ_giả_normal.wav"
-    }
+    },
+    "category": "historical"
   },
   "Triệu Đà": {
     "emotions": {
       "normal": "Triệu_Đà_normal.wav"
-    }
+    },
+    "category": "historical"
   },
   "Mỵ Châu": {
     "emotions": {
       "normal": "Mỵ_Châu_normal.wav"
-    }
+    },
+    "category": "historical"
   },
   "Trọng Thủy": {
     "emotions": {
       "normal": "Trọng_Thủy_normal.wav"
-    }
+    },
+    "category": "historical"
   },
   "Triệu Hồ": {
     "emotions": {
       "normal": "Triệu_Hồ_normal.wav"
-    }
+    },
+    "category": ""
   },
   "Lạc Long Quân": {
     "emotions": {
       "normal": "Lạc_Long_Quân_normal.wav"
-    }
+    },
+    "category": "historical"
   },
   "Lạc Long Quân 2": {
     "emotions": {
       "normal": "Lạc_Long_Quân_2_normal.wav"
-    }
+    },
+    "category": "historical"
   },
   "Âu Cơ": {
     "emotions": {
       "normal": "Âu_Cơ_normal.wav"
-    }
+    },
+    "category": "historical"
   },
   "Hắc Long": {
     "emotions": {
       "normal": "Hắc_Long_normal.wav"
-    }
+    },
+    "category": "historical"
   },
   "Kim Quý": {
     "emotions": {
       "normal": "Kim_Quý_normal.wav"
-    }
+    },
+    "category": ""
   },
   "Âu Cơ 2": {
     "emotions": {
       "normal": "Âu_Cơ_2_normal.wav"
-    }
+    },
+    "category": "historical"
   },
   "Vua Ân": {
     "emotions": {
       "normal": "Vua_Ân_normal.wav"
-    }
+    },
+    "category": "historical"
   },
   "Giọng nữ khỏe": {
     "emotions": {
       "surprised": "Giọng_nữ_khỏe_surprised.wav"
-    }
+    },
+    "category": ""
   },
   "Ce Thắm": {
     "emotions": {
       "normal": "Ce_Thắm_normal.wav"
-    }
+    },
+    "category": ""
   }
 }

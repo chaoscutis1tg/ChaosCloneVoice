@@ -19,7 +19,8 @@ import json
 import os
 import re
 import threading
-from typing import Dict, List, Optional, Tuple
+import time
+from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 import soundfile as sf
@@ -35,12 +36,14 @@ from .audio_dsp import (
     trim_clause_edges,
 )
 from .config import (
+    BRAND_NAME,
     DEFAULT_SAMPLE_RATE,
     EMOTION_PROFILES,
     PROFILES_FILE,
     PROMPT_CACHE_DIR,
     PROMPT_CACHE_VERSION,
     SAMPLES_DIR,
+    VOICE_CATEGORIES,
 )
 from .network import detect_gpu_info
 from .text_processor import (
@@ -59,6 +62,10 @@ def _resolve_hf_repo_offline_first(repo_id: str) -> str:
         return snapshot_download(repo_id, local_files_only=True)
     except Exception:
         return repo_id
+
+
+class JobCancelledException(Exception):
+    """Ngoại lệ nội bộ báo hiệu người dùng chủ động bấm Dừng tiến trình đang chạy."""
 
 
 class VoiceCloneEngine:
@@ -97,7 +104,8 @@ class VoiceCloneEngine:
 
             device = "cuda:0" if torch.cuda.is_available() else "cpu"
             dtype = torch.float16 if torch.cuda.is_available() else torch.float32
-            print(f"[ChaosEngine] Dang khoi tao mo hinh OmniVoice tren thiet bi: {device}...")
+            accel_label = "Card do hoa tang toc" if device.startswith("cuda") else "Che do Tieu chuan"
+            print(f"[{BRAND_NAME}] Dang khoi tao Dong co Giong noi AI ({accel_label})...")
 
             omni_path = _resolve_hf_repo_offline_first("k2-fsa/OmniVoice")
             asr_path = _resolve_hf_repo_offline_first("openai/whisper-large-v3-turbo")
@@ -109,18 +117,52 @@ class VoiceCloneEngine:
                 load_asr=True,
                 asr_model_name=asr_path,
             )
+            if getattr(self.model, "audio_tokenizer", None) is not None:
+                self.model.audio_tokenizer.to(device=device, dtype=torch.float32)
             self.model.current_device = device
             self.load_error = None
-            print(f"[ChaosEngine] San sang phuc vu tren {device}!")
+            print(f"[{BRAND_NAME}] Dong co Giong noi AI da san sang phuc vu!")
         except Exception as exc:
             self.load_error = str(exc)
-            print(f"[ChaosEngine] Loi khoi tao OmniVoice: {exc}")
+            print(f"[{BRAND_NAME}] Loi khoi tao he thong: {exc}")
         finally:
             self.loading = False
 
     # ------------------------------------------------------------------
-    # Quản lý Hồ sơ Nhân vật & Lời Mẫu Gốc (Ref Transcript CRUD)
+    # Quản lý Hồ sơ Nhân vật, Phân Nhóm, Đổi Tên, Xóa & Lời Mẫu Gốc
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _infer_default_category(char_name: str) -> str:
+        """Gợi ý nhóm mặc định thông minh cho các hồ sơ cũ chưa gắn nhãn category."""
+        low = (char_name or "").strip().lower()
+        if not low:
+            return ""
+        if any(k in low for k in ("dẫn chuyện", "dan chuyen", "thuyết minh", "mc ")):
+            return "narrator"
+        if "npc" in low:
+            return "npc"
+        if any(
+            k in low
+            for k in (
+                "vua",
+                "long quân",
+                "âu cơ",
+                "mỵ châu",
+                "trọng thủy",
+                "mẫu hậu",
+                "sứ giả",
+                "triệu đà",
+                "thục phán",
+                "thủy tinh",
+                "sơn tinh",
+                "ngọc hoa",
+                "hắc long",
+                "tướng",
+            )
+        ):
+            return "historical"
+        return ""
 
     def load_profiles(self) -> Dict:
         with self.profile_lock:
@@ -129,6 +171,9 @@ class VoiceCloneEngine:
                     with open(PROFILES_FILE, "r", encoding="utf-8") as f:
                         data = json.load(f)
                         if isinstance(data, dict) and data:
+                            for cname, pdata in data.items():
+                                if isinstance(pdata, dict) and "category" not in pdata:
+                                    pdata["category"] = self._infer_default_category(cname)
                             return data
                 except Exception as exc:
                     print(f"[ChaosEngine] Canh bao doc profiles.json: {exc}")
@@ -149,7 +194,14 @@ class VoiceCloneEngine:
                             emo = known_emo
                             break
                     if char_name:
-                        recovered.setdefault(char_name, {"emotions": {}, "transcripts": {}})
+                        recovered.setdefault(
+                            char_name,
+                            {
+                                "emotions": {},
+                                "transcripts": {},
+                                "category": self._infer_default_category(char_name),
+                            },
+                        )
                         recovered[char_name]["emotions"][emo] = fname
             return recovered
 
@@ -166,8 +218,10 @@ class VoiceCloneEngine:
         emotion: str,
         temp_upload_path: str,
         ref_transcript: Optional[str] = None,
+        category: Optional[str] = None,
+        consent_confirmed: bool = False,
     ) -> Dict:
-        """Chuẩn hóa file ghi âm tải lên về WAV 24kHz Mono PCM_16 và lưu vào kho nhân vật."""
+        """Chuẩn hóa file ghi âm tải lên (hoặc thu từ Micro) về WAV 24kHz Mono PCM_16 và lưu vào kho."""
         clean_name = name.strip()
         if not clean_name:
             raise HTTPException(status_code=400, detail="Tên nhân vật không được để trống.")
@@ -185,21 +239,144 @@ class VoiceCloneEngine:
         out_path = os.path.join(SAMPLES_DIR, safe_filename)
         sf.write(out_path, mono_24k, DEFAULT_SAMPLE_RATE, subtype="PCM_16")
 
-        profiles = self.load_profiles()
-        if clean_name not in profiles:
-            profiles[clean_name] = {"emotions": {}, "transcripts": {}}
-        if "transcripts" not in profiles[clean_name]:
-            profiles[clean_name]["transcripts"] = {}
+        with self.profile_lock:
+            profiles = self.load_profiles()
+            if clean_name not in profiles:
+                profiles[clean_name] = {
+                    "emotions": {},
+                    "transcripts": {},
+                    "category": self._infer_default_category(clean_name),
+                }
+            if "transcripts" not in profiles[clean_name]:
+                profiles[clean_name]["transcripts"] = {}
 
-        profiles[clean_name]["emotions"][emotion] = safe_filename
-        if ref_transcript and ref_transcript.strip():
-            profiles[clean_name]["transcripts"][emotion] = ref_transcript.strip()
-        else:
-            # Xóa transcript cũ (nếu ghi đè file âm thanh mới) để Whisper tự nhận diện lại
-            profiles[clean_name]["transcripts"].pop(emotion, None)
+            if category is not None:
+                cat_clean = category.strip().lower()
+                if cat_clean in ("", "all"):
+                    profiles[clean_name]["category"] = ""
+                elif cat_clean in VOICE_CATEGORIES:
+                    profiles[clean_name]["category"] = cat_clean
 
-        self.save_profiles(profiles)
-        return profiles[clean_name]
+            profiles[clean_name]["emotions"][emotion] = safe_filename
+            if consent_confirmed:
+                profiles[clean_name]["consent_verified_at"] = int(time.time())
+            if ref_transcript and ref_transcript.strip():
+                profiles[clean_name]["transcripts"][emotion] = ref_transcript.strip()
+            else:
+                # Xóa transcript cũ (nếu ghi đè file âm thanh mới) để Whisper tự nhận diện lại
+                profiles[clean_name]["transcripts"].pop(emotion, None)
+
+            self.save_profiles(profiles)
+            return profiles[clean_name]
+
+    def update_profile_metadata(
+        self,
+        old_name: str,
+        new_name: Optional[str] = None,
+        category: Optional[str] = None,
+    ) -> Dict:
+        """Đổi tên nhân vật (giữ nguyên vị trí trong danh sách) và/hoặc cập nhật phân nhóm thẻ."""
+        with self.profile_lock:
+            profiles = self.load_profiles()
+            if old_name not in profiles:
+                raise HTTPException(status_code=404, detail=f"Không tìm thấy nhân vật '{old_name}'.")
+
+            target_name = (new_name if new_name is not None else old_name).strip()
+            if not target_name:
+                raise HTTPException(status_code=400, detail="Tên nhân vật mới không được để trống.")
+            if target_name != old_name and target_name in profiles:
+                raise HTTPException(status_code=400, detail=f"Nhân vật '{target_name}' đã tồn tại trong kho giọng.")
+
+            entry = dict(profiles[old_name])
+            if category is not None:
+                cat_clean = category.strip().lower()
+                entry["category"] = "" if cat_clean in ("", "all") else (cat_clean if cat_clean in VOICE_CATEGORIES else "")
+
+            # Giữ nguyên thứ tự hiển thị của nhân vật trong kho giọng
+            rebuilt: Dict = {}
+            for k, v in profiles.items():
+                if k == old_name:
+                    rebuilt[target_name] = entry
+                else:
+                    rebuilt[k] = v
+
+            self.save_profiles(rebuilt)
+            return {
+                "success": True,
+                "old_name": old_name,
+                "name": target_name,
+                "profile": entry,
+            }
+
+    def delete_profile_or_emotion(
+        self,
+        sample_name: str,
+        emotion: Optional[str] = None,
+    ) -> Dict:
+        """
+        Xóa một sắc thái lẻ (nếu truyền `emotion` và nhân vật có >1 sắc thái)
+        hoặc xóa toàn bộ nhân vật cùng file WAV không còn dùng chung trên đĩa.
+        """
+        with self.profile_lock:
+            profiles = self.load_profiles()
+            if sample_name not in profiles:
+                raise HTTPException(status_code=404, detail=f"Không tìm thấy nhân vật '{sample_name}'.")
+
+            emotions_map = dict(profiles[sample_name].get("emotions", {}))
+            emo_clean = (emotion or "").strip().lower()
+
+            def _is_wav_referenced_elsewhere(wav_fname: str, ignore_char: str, ignore_emo: Optional[str] = None) -> bool:
+                for cname, pdata in profiles.items():
+                    for ek, wf in (pdata.get("emotions") or {}).items():
+                        if cname == ignore_char and (ignore_emo is None or ek == ignore_emo):
+                            continue
+                        if wf == wav_fname:
+                            return True
+                return False
+
+            if emo_clean and emo_clean in emotions_map and len(emotions_map) > 1:
+                wav_to_remove = emotions_map.pop(emo_clean, None)
+                profiles[sample_name]["emotions"] = emotions_map
+                profiles[sample_name].get("transcripts", {}).pop(emo_clean, None)
+                self.save_profiles(profiles)
+
+                if wav_to_remove and not _is_wav_referenced_elsewhere(wav_to_remove, sample_name, emo_clean):
+                    wpath = os.path.join(SAMPLES_DIR, wav_to_remove)
+                    if os.path.exists(wpath):
+                        try:
+                            os.remove(wpath)
+                        except OSError:
+                            pass
+                self.clear_cache()
+                return {
+                    "success": True,
+                    "deleted_scope": "emotion",
+                    "sample_name": sample_name,
+                    "emotion": emo_clean,
+                }
+
+            if len(profiles) <= 1:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Cần giữ lại ít nhất 1 nhân vật trong Kho Giọng để phòng thu hoạt động.",
+                )
+
+            removed_entry = profiles.pop(sample_name)
+            self.save_profiles(profiles)
+            for wf in (removed_entry.get("emotions") or {}).values():
+                if wf and not _is_wav_referenced_elsewhere(wf, sample_name, None):
+                    wpath = os.path.join(SAMPLES_DIR, wf)
+                    if os.path.exists(wpath):
+                        try:
+                            os.remove(wpath)
+                        except OSError:
+                            pass
+            self.clear_cache()
+            return {
+                "success": True,
+                "deleted_scope": "profile",
+                "sample_name": sample_name,
+            }
 
     def resolve_profile_wav_path(self, sample_name: str, emotion: str = "normal") -> Tuple[str, str]:
         """Trả về `(đường_dẫn_wav, sắc_thái_thực_tế_được_chọn)` của nhân vật."""
@@ -268,7 +445,10 @@ class VoiceCloneEngine:
             }
 
         if self.loading or self.model is None:
-            raise HTTPException(status_code=503, detail="Mô hình Whisper ASR đang khởi tạo, vui lòng thử lại sau giây lát.")
+            raise HTTPException(
+                status_code=503,
+                detail=f"Động cơ nhận diện giọng mẫu {BRAND_NAME} AI đang khởi động, vui lòng thử lại sau giây lát.",
+            )
 
         sr = int(self.model.sampling_rate)
         raw_mono = load_mono_waveform(wav_path, target_sr=sr)
@@ -357,8 +537,8 @@ class VoiceCloneEngine:
             target_device = "cpu"
         elif render_device == "gpu":
             if not torch.cuda.is_available():
-                hint = self.gpu_info.get("gpu_warning") or "Máy không có CUDA khả dụng."
-                raise HTTPException(status_code=400, detail=f"Không thể dùng GPU: {hint}")
+                hint = self.gpu_info.get("gpu_warning") or "Thiết bị chưa hỗ trợ tăng tốc Card đồ họa rời."
+                raise HTTPException(status_code=400, detail=f"Không thể bật tăng tốc Card đồ họa: {hint}")
             target_device = "cuda:0"
         else:
             target_device = "cuda:0" if torch.cuda.is_available() else "cpu"
@@ -475,11 +655,14 @@ class VoiceCloneEngine:
         render_device: str = "auto",
         guidance_scale: float = 2.15,
         num_steps: Optional[int] = None,
-        class_temperature: float = 0.08,
+        class_temperature: float = 0.0,
         timbre_match: bool = True,
         normalize_numbers: bool = True,
         seed: Optional[int] = 42,
         custom_ref_text: Optional[str] = None,
+        normalize_lufs: bool = True,
+        voice_fx: str = "clean",
+        cancel_check: Optional[Callable[[], bool]] = None,
     ) -> Tuple[np.ndarray, int]:
         """
         Thực thi chu trình tổng hợp tiếng nói AI theo từng vế cảm xúc & ngắt nghỉ chính xác:
@@ -491,12 +674,12 @@ class VoiceCloneEngine:
         if self.loading:
             raise HTTPException(
                 status_code=503,
-                detail="Mô hình AI đang khởi tạo, vui lòng đợi vài giây rồi thử lại.",
+                detail=f"Động cơ âm thanh {BRAND_NAME} AI đang khởi động, vui lòng đợi vài giây rồi thử lại.",
             )
         if self.model is None:
             raise HTTPException(
                 status_code=500,
-                detail=f"Mô hình OmniVoice chưa sẵn sàng: {self.load_error or 'Lỗi không xác định'}",
+                detail=f"Động cơ âm thanh {BRAND_NAME} AI chưa sẵn sàng. Vui lòng kiểm tra cửa sổ máy chủ.",
             )
 
         emo_key = (emotion or "normal").strip().lower()
@@ -517,9 +700,11 @@ class VoiceCloneEngine:
         emo_instruct = emo_cfg.get("instruct") if apply_macro_style else None
 
         clamped_temp = float(np.clip(temperature, 0.05, 1.0))
-        pos_temp = round(float(np.clip(clamped_temp * 2.3, 0.20, 2.30)), 3)
+        breath_liveliness = float(np.clip(class_temperature, 0.0, 0.25))
+        # Điều tiết độ tự nhiên ngữ điệu & nhịp thở qua `position_temperature` chuẩn (1.8 .. 6.2),
+        # đồng thời giữ `class_temperature=0.0` cho bộ mã hóa RVQ 8 lớp để triệt tiêu hoàn toàn nhiễu hạt rè tai nghe
+        pos_temp = round(float(np.clip(1.85 + clamped_temp * 4.2 + breath_liveliness * 2.2, 1.50, 6.40)), 3)
         clamped_cfg = round(float(np.clip(guidance_scale, 1.0, 3.6)), 2)
-        clamped_class_temp = round(float(np.clip(class_temperature, 0.0, 0.25)), 3)
 
         base_seed = int(seed) if (seed is not None and int(seed) > 0) else None
         dsp_seed = base_seed if base_seed is not None else int(np.random.randint(1, 100000))
@@ -529,7 +714,12 @@ class VoiceCloneEngine:
         sr = int(self.model.sampling_rate)
         rendered_speech_map: Dict[int, np.ndarray] = {}
 
+        if cancel_check is not None and cancel_check():
+            raise JobCancelledException("Tiến trình đã dừng theo yêu cầu.")
+
         with self.inference_lock:
+            if cancel_check is not None and cancel_check():
+                raise JobCancelledException("Tiến trình đã dừng theo yêu cầu.")
             active_dev = self._switch_device_if_needed(render_device)
             if num_steps is not None and int(num_steps) > 0:
                 actual_steps = int(np.clip(int(num_steps), 12, 64))
@@ -549,10 +739,10 @@ class VoiceCloneEngine:
                 t_shift=0.1,
                 layer_penalty_factor=5.0,
                 position_temperature=pos_temp,
-                class_temperature=clamped_class_temp,
+                class_temperature=0.0,
                 denoise=denoise,
                 preprocess_prompt=False,
-                postprocess_output=True,
+                postprocess_output=False,
                 audio_chunk_duration=11.0,
                 audio_chunk_threshold=15.0,
                 pad_duration=0.015,
@@ -563,6 +753,8 @@ class VoiceCloneEngine:
             for idx, ev in enumerate(events):
                 if ev["type"] != "speech":
                     continue
+                if cancel_check is not None and cancel_check():
+                    raise JobCancelledException("Tiến trình đã dừng theo yêu cầu.")
                 if base_seed is not None:
                     clause_seed = base_seed + speech_count * 31
                     torch.manual_seed(clause_seed)
@@ -570,8 +762,7 @@ class VoiceCloneEngine:
                         torch.cuda.manual_seed_all(clause_seed)
 
                 print(
-                    f"[ChaosEngine] Clause #{speech_count + 1} ({active_dev}, emo={emo_key}, "
-                    f"spd={effective_speed:.2f}, seed={base_seed or 'rand'}): {ev['text']}"
+                    f"[{BRAND_NAME}] Dang tong hop phan doan #{speech_count + 1} (che do={emo_key}, toc do={effective_speed:.2f}x)"
                 )
                 audios = self.model.generate(
                     text=ev["text"],
@@ -636,6 +827,8 @@ class VoiceCloneEngine:
             timbre_match=(timbre_match and emo_key != "whisper"),
             preserve_lead_pause=lead_pause,
             preserve_trail_pause=trail_pause,
+            normalize_lufs=normalize_lufs,
+            voice_fx=voice_fx,
         )
         return final_wav, sr
 

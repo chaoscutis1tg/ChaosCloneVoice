@@ -7,8 +7,7 @@ MODULE: config.py (Quản lý Cấu hình & Hằng số Hệ thống)
 
 HƯỚNG PHÁT TRIỂN TIẾP:
     - Đọc cấu hình động từ biến môi trường (.env) nếu triển khai lên máy chủ Cloud.
-    - Bổ sung hằng số cấu hình cho các module tương lai (VD: thư mục lưu ảnh/video xuất ra,
-      giới hạn độ dài kịch bản tối đa cho từng cấp người dùng).
+    - Bổ sung hằng số tinh chỉnh DSP chuyên sâu cho phòng thu lồng tiếng đa nhân vật.
 ================================================================================
 """
 
@@ -18,18 +17,33 @@ import os
 BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 PROJECT_ROOT = os.path.abspath(os.path.join(BACKEND_DIR, ".."))
 
-# Đường dẫn kho mẫu giọng (.wav), file cấu hình nhân vật và bộ nhớ đệm đặc trưng giọng
+# Thương hiệu sản phẩm thương mại thống nhất
+BRAND_NAME = "ChaoStudio"
+APP_VERSION = "3.0 Commercial"
+
+# Đường dẫn kho mẫu giọng (.wav), file cấu hình nhân vật, bản quyền & pháp lý
 SAMPLES_DIR = os.path.join(PROJECT_ROOT, "samples")
 PROMPT_CACHE_DIR = os.path.join(SAMPLES_DIR, ".prompt_cache")
 JOBS_DIR = os.path.join(SAMPLES_DIR, ".jobs")
-MAX_STORED_JOBS = 15
+LOGS_DIR = os.path.join(SAMPLES_DIR, ".logs")
+EXPORTS_DIR = os.path.join(SAMPLES_DIR, ".exports")
+MAX_STORED_JOBS = 20
 PROFILES_FILE = os.path.join(SAMPLES_DIR, "profiles.json")
+PRONUNCIATION_DICT_FILE = os.path.join(SAMPLES_DIR, "pronunciation_dict.json")
+LICENSE_FILE = os.path.join(SAMPLES_DIR, ".license.json")
+LEGAL_CONSENT_FILE = os.path.join(SAMPLES_DIR, ".legal_consent.json")
+SELLER_PRIVATE_KEY_FILE = os.path.join(PROJECT_ROOT, ".seller_private_key.json")
+
+# Giới hạn an toàn Production chống quá tải RAM / VRAM khi chạy thương mại dài ngày
+MAX_SCRIPT_CHARS = 45000
+MAX_SCRIPT_LINES = 300
+MAX_UPLOAD_BYTES = 30 * 1024 * 1024  # 30 MB
 
 # Đường dẫn thư mục giao diện tĩnh sau khi chạy `npm run build` (phục vụ bản Production)
 FRONTEND_DIST_DIR = os.path.join(PROJECT_ROOT, "frontend", "dist")
 
 # Phiên bản định dạng cache (đổi chuỗi này nếu cập nhật thuật toán lọc mẫu giọng)
-PROMPT_CACHE_VERSION = "v4_natural_55hz_vi"
+PROMPT_CACHE_VERSION = "v5_headphone_clean_fp32"
 
 # Cổng mặc định của ứng dụng ở chế độ Production (gộp Web + API trên cùng 1 cổng)
 DEFAULT_APP_PORT = int(os.environ.get("CHAOS_PORT", "5173"))
@@ -41,6 +55,11 @@ OUT_HIGHPASS_HZ = 55.0
 REF_MAX_DURATION_SEC = 10.5
 REF_MIN_DURATION_SEC = 3.0
 OUTPUT_PEAK_LIMIT = 0.92  # Tương đương khoảng -0.72 dBFS, ngăn chặn hoàn toàn clipping PCM_16
+TARGET_LUFS = -16.0  # Chuẩn âm lượng phát thanh đồng đều YouTube / TikTok / Podcast (-16 LUFS)
+
+# Phân nhóm danh mục Kho Giọng và preset Hiệu ứng Không gian Giọng (Voice Space FX)
+VOICE_CATEGORIES = ["all", "male", "female", "narrator", "historical", "npc"]
+VOICE_FX_PRESETS = {"clean", "broadcast", "mythic", "telephone"}
 
 # Danh sách 13 thẻ phi ngôn ngữ hợp lệ duy nhất được mô hình OmniVoice huấn luyện
 VALID_NONVERBAL_TAGS = {
@@ -173,4 +192,6 @@ WHISPER_HALLUCINATION_PATTERNS = [
 os.makedirs(SAMPLES_DIR, exist_ok=True)
 os.makedirs(PROMPT_CACHE_DIR, exist_ok=True)
 os.makedirs(JOBS_DIR, exist_ok=True)
+os.makedirs(LOGS_DIR, exist_ok=True)
+os.makedirs(EXPORTS_DIR, exist_ok=True)
 

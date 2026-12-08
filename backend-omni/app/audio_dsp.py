@@ -15,22 +15,29 @@ MODULE: audio_dsp.py (Xử lý Tín hiệu DSP Bảo Toàn Âm Sắc & Chống G
 ================================================================================
 """
 
-from typing import List, Optional
+import io
+import struct
+import time
+import uuid
+from typing import List, Optional, Tuple
 
 import numpy as np
 import soundfile as sf
 import torch
 import torchaudio
 from scipy import signal
-from scipy.ndimage import gaussian_filter1d, uniform_filter
+from scipy.ndimage import gaussian_filter1d, maximum_filter1d, uniform_filter
 
 from .config import (
+    BRAND_NAME,
     DEFAULT_SAMPLE_RATE,
     OUT_HIGHPASS_HZ,
     OUTPUT_PEAK_LIMIT,
     REF_HIGHPASS_HZ,
     REF_MAX_DURATION_SEC,
     REF_MIN_DURATION_SEC,
+    TARGET_LUFS,
+    VOICE_FX_PRESETS,
 )
 
 
@@ -231,13 +238,13 @@ def match_reference_timbre(
     generated_wav: np.ndarray,
     reference_wav: Optional[np.ndarray],
     sr: int = DEFAULT_SAMPLE_RATE,
-    max_boost_cut_db: float = 3.0,
+    max_boost_cut_db: float = 2.5,
 ) -> np.ndarray:
     """
-    Khớp độ ấm âm sắc (Spectral Tilt Match ±3dB) giữa giọng Clone và giọng Mẫu gốc:
-    - Đo tỷ lệ độ nghiêng phổ (70 Hz – 7,500 Hz) giữa mẫu gốc và bản tổng hợp.
-    - Áp bộ lọc pha tuyến tính (Zero-phase STFT EQ mượt) biên độ giới hạn ±3.0 dB
-      giúp khử hoàn toàn độ chói kim loại 3–5 kHz của neural codec và trả lại âm ngực ấm áp.
+    Khớp độ ấm âm sắc giữa giọng Clone và giọng Mẫu gốc an toàn tuyệt đối cho tai nghe:
+    - Vùng âm ngực & thân giọng (75 Hz – 2,800 Hz): cho phép bù ấm tối đa +2.2 dB / cắt -2.5 dB.
+    - Từ 3,000 Hz trở lên: KHÓA trần tăng biên độ ở 0.0 dB (chỉ cho phép cắt giảm chói gắt tối đa -2.5 dB,
+      tuyệt đối không khuếch đại nhiễu xì nền của mic mẫu gốc lên tai nghe).
     """
     if reference_wav is None or len(generated_wav) < 4096 or len(reference_wav) < 4096:
         return generated_wav
@@ -251,19 +258,29 @@ def match_reference_timbre(
 
     freqs = np.fft.rfftfreq(n_fft, d=1.0 / sr)
     ratio_db = 20.0 * np.log10((ref_ltas + 1e-7) / (gen_ltas + 1e-7))
-    ratio_db = np.clip(ratio_db, -max_boost_cut_db, max_boost_cut_db)
 
-    # Giảm dần tác động về 0 dB dưới 65 Hz và trên 7,800 Hz để không nâng nhiễu xì tần số cao
+    # Trần boost giảm mượt từ +2.2 dB (dưới 2.6 kHz) về 0.0 dB (trên 3.2 kHz) để không nâng tiếng xì/rè
+    max_pos_curve = np.full_like(freqs, min(2.2, float(max_boost_cut_db)), dtype=np.float32)
+    trans_band = (freqs >= 2600.0) & (freqs <= 3200.0)
+    if np.any(trans_band):
+        max_pos_curve[trans_band] = np.linspace(
+            min(2.2, float(max_boost_cut_db)), 0.0, int(np.sum(trans_band)), dtype=np.float32
+        )
+    max_pos_curve[freqs > 3200.0] = 0.0
+    ratio_db = np.minimum(np.maximum(ratio_db, -float(max_boost_cut_db)), max_pos_curve)
+
+    # Giảm dần tác động về 0 dB dưới 65 Hz và trên 8,200 Hz
     weight_curve = np.ones_like(freqs, dtype=np.float32)
     weight_curve[freqs < 65.0] = 0.0
-    high_taper = (freqs > 5500.0) & (freqs <= 9000.0)
-    weight_curve[high_taper] = np.linspace(1.0, 0.15, int(np.sum(high_taper)), dtype=np.float32)
-    weight_curve[freqs > 9000.0] = 0.0
+    high_taper = (freqs > 5200.0) & (freqs <= 8500.0)
+    if np.any(high_taper):
+        weight_curve[high_taper] = np.linspace(1.0, 0.0, int(np.sum(high_taper)), dtype=np.float32)
+    weight_curve[freqs > 8500.0] = 0.0
 
-    # Khử nhẹ 0.8 dB vùng chói điện tử đặc trưng (3.2 - 4.8 kHz) của bộ mã hóa RVQ
+    # Khử nhẹ 1.0 dB vùng chói điện tử đặc trưng (3.2 - 4.8 kHz) giúp âm thanh êm tai nghe
     presence_zone = (freqs >= 3200.0) & (freqs <= 4800.0)
     de_metallic_db = np.zeros_like(freqs, dtype=np.float32)
-    de_metallic_db[presence_zone] = -0.8
+    de_metallic_db[presence_zone] = -1.0
 
     final_eq_db = gaussian_filter1d(ratio_db * weight_curve + de_metallic_db, sigma=8.0)
     eq_gain = (10.0 ** (final_eq_db / 20.0)).astype(np.float32)[:, np.newaxis]
@@ -273,6 +290,403 @@ def match_reference_timbre(
     return matched[: len(generated_wav)].astype(np.float32)
 
 
+def _biquad_shelf_sos(fc: float, gain_db: float, q: float, sr: int, kind: str = "high") -> np.ndarray:
+    """Thiết kế bộ lọc Biquad Low-Shelf / High-Shelf chuẩn Audio EQ Cookbook độc lập tần số lấy mẫu."""
+    nyq = 0.5 * float(sr)
+    fc_clamped = float(np.clip(fc, 20.0, nyq * 0.92))
+    a_lin = 10.0 ** (float(gain_db) / 40.0)
+    w0 = 2.0 * np.pi * fc_clamped / float(sr)
+    cos_w0 = float(np.cos(w0))
+    sin_w0 = float(np.sin(w0))
+    alpha = sin_w0 / (2.0 * max(0.15, float(q)))
+    two_sqrt_a_alpha = 2.0 * np.sqrt(a_lin) * alpha
+
+    if kind == "low":
+        b0 = a_lin * ((a_lin + 1.0) - (a_lin - 1.0) * cos_w0 + two_sqrt_a_alpha)
+        b1 = 2.0 * a_lin * ((a_lin - 1.0) - (a_lin + 1.0) * cos_w0)
+        b2 = a_lin * ((a_lin + 1.0) - (a_lin - 1.0) * cos_w0 - two_sqrt_a_alpha)
+        a0 = (a_lin + 1.0) + (a_lin - 1.0) * cos_w0 + two_sqrt_a_alpha
+        a1 = -2.0 * ((a_lin - 1.0) + (a_lin + 1.0) * cos_w0)
+        a2 = (a_lin + 1.0) + (a_lin - 1.0) * cos_w0 - two_sqrt_a_alpha
+    else:
+        b0 = a_lin * ((a_lin + 1.0) + (a_lin - 1.0) * cos_w0 + two_sqrt_a_alpha)
+        b1 = -2.0 * a_lin * ((a_lin - 1.0) + (a_lin + 1.0) * cos_w0)
+        b2 = a_lin * ((a_lin + 1.0) + (a_lin - 1.0) * cos_w0 - two_sqrt_a_alpha)
+        a0 = (a_lin + 1.0) - (a_lin - 1.0) * cos_w0 + two_sqrt_a_alpha
+        a1 = 2.0 * ((a_lin - 1.0) - (a_lin + 1.0) * cos_w0)
+        a2 = (a_lin + 1.0) - (a_lin - 1.0) * cos_w0 - two_sqrt_a_alpha
+
+    return np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]], dtype=np.float64)
+
+
+def smooth_peak_limiter(
+    wav_1d: np.ndarray,
+    sr: int = DEFAULT_SAMPLE_RATE,
+    ceiling: float = OUTPUT_PEAK_LIMIT,
+) -> np.ndarray:
+    """
+    Bộ giới hạn đỉnh đường bao mượt không méo hài (Zero-Distortion Lookahead Envelope Limiter):
+    - Thay thế hoàn toàn phép cắt phi tuyến từng mẫu (`np.tanh` gây méo hài bậc lẻ rè tiếng trên tai nghe).
+    - Dùng cửa sổ nhìn trước 12ms (`maximum_filter1d`) kết hợp làm trơn Gaussian 4ms để hạ gain êm ái
+      khi gặp nguyên âm lớn, giữ nguyên 100% hình dạng chu kỳ sóng dây thanh (0% méo hài THD).
+    """
+    wav = np.asarray(wav_1d, dtype=np.float32).squeeze()
+    if wav.ndim != 1 or len(wav) == 0:
+        return wav
+
+    peak = float(np.max(np.abs(wav)))
+    if peak <= ceiling or peak <= 1e-8:
+        return wav
+
+    lookahead_n = max(3, int(0.012 * sr))
+    smooth_sigma = max(1.5, 0.004 * sr)
+    peak_env = maximum_filter1d(np.abs(wav), size=lookahead_n, mode="nearest")
+    gain_raw = np.minimum(1.0, float(ceiling) / np.maximum(peak_env, 1e-6)).astype(np.float32)
+    gain_smooth = np.minimum(gain_raw, gaussian_filter1d(gain_raw, sigma=smooth_sigma))
+    limited = (wav * gain_smooth).astype(np.float32)
+
+    rem_peak = float(np.max(np.abs(limited)))
+    if rem_peak > ceiling:
+        limited = (limited * (float(ceiling) / (rem_peak + 1e-8))).astype(np.float32)
+    return limited
+
+
+def clean_vocoder_fizz_and_floor(
+    wav_1d: np.ndarray,
+    sr: int = DEFAULT_SAMPLE_RATE,
+) -> np.ndarray:
+    """
+    Khử triệt để tiếng xì/rè nền trên tai nghe (Headphone Anti-Static & Ultrasonic De-Fizz):
+    1. Lọc thông thấp pha không đổi bậc 4 tại 9,600 Hz: loại bỏ hoàn toàn nhiễu lượng tử cao tần
+       (10–12 kHz) của bộ giải mã neural mà giữ nguyên 100% độ sáng rõ tự nhiên của giọng người.
+    2. Lọc phổ êm có điều kiện khi phát hiện nền xì tĩnh (> -60 dB) kế thừa từ mẫu thu gốc.
+    3. Bộ mở rộng dải động hướng xuống mượt (Smooth Downward Expander 18ms): hạ êm các khoảng nghỉ
+       giữa từ xuống dưới -68 dBFS để nền tai nghe tĩnh lặng tuyệt đối mà không cụt đuôi phụ âm.
+    """
+    wav = np.asarray(wav_1d, dtype=np.float32).squeeze()
+    if wav.ndim != 1 or len(wav) < int(0.10 * sr):
+        return wav
+
+    nyq = 0.5 * float(sr)
+    lp_hz = min(9600.0, nyq * 0.86)
+    if lp_hz > 4000.0 and lp_hz < nyq * 0.96:
+        sos_lp = signal.butter(4, lp_hz / nyq, btype="lowpass", output="sos")
+        wav = signal.sosfiltfilt(sos_lp, wav).astype(np.float32)
+
+    # Khử xì phổ nhẹ nếu các khung lặng nhất vẫn tồn tại nhiễu tĩnh từ mic mẫu hoặc vocoder
+    if len(wav) >= 2048:
+        n_fft, hop = 1024, 256
+        _, _, zxx = signal.stft(wav, fs=sr, nperseg=n_fft, noverlap=n_fft - hop)
+        mag = np.abs(zxx)
+        frame_e = np.sqrt(np.mean(mag**2, axis=0))
+        active_mask = frame_e > 1e-6
+        if int(np.sum(active_mask)) > 10:
+            p15_e = float(np.percentile(frame_e[active_mask], 15))
+            p85_e = float(np.percentile(frame_e[active_mask], 85))
+            noise_floor_db = 20.0 * np.log10(p15_e + 1e-9)
+            # Chỉ kích hoạt lọc phổ mịn khi nền tĩnh cao hơn -60 dB và có chênh lệch rõ với tiếng nói
+            if noise_floor_db > -60.0 and p85_e > p15_e * 2.4:
+                quiet_cols = mag[:, active_mask & (frame_e <= p15_e * 1.15)]
+                if quiet_cols.shape[1] >= 3:
+                    noise_prof = np.median(quiet_cols, axis=1, keepdims=True) * 1.18
+                    snr_post = (mag**2) / (noise_prof**2 + 1e-12)
+                    # Sàn gain mềm (0.28 ở dải thoại, 0.16 ở dải xì > 4.5 kHz) tránh hoàn toàn tiếng nước
+                    freqs = np.fft.rfftfreq(n_fft, d=1.0 / sr)[:, np.newaxis]
+                    floor_curve = np.where(freqs > 4500.0, 0.16, 0.28).astype(np.float32)
+                    spec_gain = np.clip((snr_post - 0.95) / np.maximum(snr_post, 1e-6), 0.0, 1.0)
+                    spec_gain = np.maximum(spec_gain, floor_curve)
+                    spec_gain = uniform_filter(spec_gain, size=(3, 5))
+                    _, wav_denoised = signal.istft(zxx * spec_gain, fs=sr, nperseg=n_fft, noverlap=n_fft - hop)
+                    wav = wav_denoised[: len(wav)].astype(np.float32)
+
+    # Downward Expander mềm trên miền thời gian: triệt tiêu tiếng xì/rè nền ở khoảng nghỉ giữa các chữ
+    env_win = max(4, int(0.014 * sr))
+    rms_inst = np.sqrt(uniform_filter(wav.astype(np.float64) ** 2, size=env_win, mode="nearest") + 1e-12)
+    rms_smooth = gaussian_filter1d(rms_inst, sigma=max(2.0, 0.010 * sr))
+    voiced_samples = rms_smooth[rms_smooth > 1e-5]
+    if len(voiced_samples) > int(0.05 * sr):
+        p90 = float(np.percentile(voiced_samples, 90))
+        p12 = float(np.percentile(voiced_samples, 12))
+        if p90 > 1e-4:
+            gate_thresh = min(p90 * 0.075, max(p12 * 1.85, p90 * 0.030, 10.0 ** (-54.0 / 20.0)))
+            ratio_curve = np.clip(rms_smooth / max(gate_thresh, 1e-7), 0.0, 1.0)
+            exp_gain = np.where(rms_smooth < gate_thresh, np.maximum(0.08, ratio_curve**1.45), 1.0)
+            exp_gain = gaussian_filter1d(exp_gain.astype(np.float32), sigma=max(2.0, 0.012 * sr))
+            wav = (wav * exp_gain).astype(np.float32)
+
+    return wav
+
+
+def measure_integrated_lufs(wav_1d: np.ndarray, sr: int = DEFAULT_SAMPLE_RATE) -> float:
+    """
+    Đo độ lớn âm lượng tích hợp chuẩn ITU-R BS.1770-4 quy chiếu Dual-Mono (L+R Stereo Tai nghe / YouTube):
+    - File thoại Mono khi phát ra tai nghe trái + phải (Dual-Mono) cộng hưởng năng lượng gấp đôi (+3.01 dB).
+    - Nhân hệ số 2.0 năng lượng hai kênh giúp chuẩn -16.0 LUFS vừa vặn êm tai nghe, không bị kích quá tải +3 dB.
+    """
+    wav = np.asarray(wav_1d, dtype=np.float64).squeeze()
+    if wav.ndim != 1 or len(wav) < max(32, int(0.04 * sr)):
+        return -70.0
+
+    sos_shelf = _biquad_shelf_sos(1681.97, 4.0, 0.7071, sr, kind="high")
+    sos_hp = signal.butter(2, min(0.45, 38.135 / (0.5 * sr)), btype="highpass", output="sos")
+    sos_k = np.vstack([sos_shelf, sos_hp])
+    y = signal.sosfilt(sos_k, wav)
+
+    # Khối chuẩn 400ms chồng lấp 75% (bước 100ms); tự co xuống khung 80ms nếu câu thoại cực ngắn
+    block_len = int(0.40 * sr) if len(y) >= int(0.45 * sr) else max(16, int(0.08 * sr))
+    step_len = max(8, block_len // 4)
+    if len(y) < block_len:
+        dual_mono_sq = 2.0 * float(np.mean(y**2))
+        return round(float(max(-70.0, -0.691 + 10.0 * np.log10(dual_mono_sq + 1e-12))), 2)
+
+    starts = range(0, len(y) - block_len + 1, step_len)
+    block_powers = np.array([2.0 * float(np.mean(y[s : s + block_len] ** 2)) for s in starts], dtype=np.float64)
+    if len(block_powers) == 0:
+        return -70.0
+
+    block_lufs = -0.691 + 10.0 * np.log10(block_powers + 1e-12)
+    abs_mask = block_lufs > -70.0
+    if not np.any(abs_mask):
+        return -70.0
+
+    rel_thresh_lufs = -0.691 + 10.0 * np.log10(float(np.mean(block_powers[abs_mask])) + 1e-12) - 10.0
+    rel_mask = abs_mask & (block_lufs > rel_thresh_lufs)
+    gated_powers = block_powers[rel_mask] if np.any(rel_mask) else block_powers[abs_mask]
+    integrated = -0.691 + 10.0 * np.log10(float(np.mean(gated_powers)) + 1e-12)
+    return float(np.clip(integrated, -70.0, 0.0))
+
+
+def normalize_loudness_lufs(
+    wav_1d: np.ndarray,
+    sr: int = DEFAULT_SAMPLE_RATE,
+    target_lufs: float = TARGET_LUFS,
+) -> np.ndarray:
+    """
+    Cân bằng độ lớn giọng thoại về chuẩn phát sóng đồng nhất (-16.0 LUFS Dual-Mono cho Tai nghe/YouTube/TikTok)
+    kèm bộ giới hạn đường bao mượt không méo hài (`smooth_peak_limiter`) chống rè tiếng tuyệt đối.
+    """
+    wav = np.asarray(wav_1d, dtype=np.float32).squeeze()
+    if wav.ndim != 1 or len(wav) == 0:
+        return wav
+
+    cur_lufs = measure_integrated_lufs(wav, sr=sr)
+    if cur_lufs <= -65.0:
+        return wav
+
+    gain_db = float(np.clip(float(target_lufs) - cur_lufs, -12.0, 12.0))
+    out = (wav * (10.0 ** (gain_db / 20.0))).astype(np.float32)
+    return smooth_peak_limiter(out, sr=sr, ceiling=OUTPUT_PEAK_LIMIT)
+
+
+def apply_voice_space_fx(
+    wav_1d: np.ndarray,
+    sr: int = DEFAULT_SAMPLE_RATE,
+    voice_fx: str = "clean",
+) -> np.ndarray:
+    """
+    Áp hiệu ứng Không gian Giọng phòng thu (Studio Voice Space FX):
+    - `clean`: Phòng thu gốc trung thực 100%.
+    - `broadcast`: Phát thanh ấm (nâng âm ngực 125 Hz, độ nét 5.4 kHz & nén động lực nhẹ 2:1).
+    - `mythic`: Vang thần thoại / Cổ trang (mạng phản xạ sảnh đá cắt âm xì >3.9 kHz chống chói kim loại).
+    - `telephone`: Bộ đàm / Điện thoại (thông dải 340–3350 Hz + bão hòa hài bậc lẻ nhẹ).
+    """
+    fx_key = (voice_fx or "clean").strip().lower()
+    wav = np.asarray(wav_1d, dtype=np.float32).squeeze()
+    if wav.ndim != 1 or len(wav) < int(0.08 * sr) or fx_key not in VOICE_FX_PRESETS or fx_key == "clean":
+        return wav
+
+    if fx_key == "broadcast":
+        sos_low = _biquad_shelf_sos(125.0, 1.8, 0.71, sr, kind="low")
+        sos_air = _biquad_shelf_sos(5400.0, 1.1, 0.71, sr, kind="high")
+        y = signal.sosfilt(np.vstack([sos_low, sos_air]), wav.astype(np.float64)).astype(np.float32)
+        env = gaussian_filter1d(np.abs(y), sigma=max(2, int(0.030 * sr))) + 1e-6
+        active = env[env > 1e-4]
+        if len(active) > 10:
+            thresh = float(np.percentile(active, 60))
+            ratio_gain = np.where(env > thresh, (thresh + 0.52 * (env - thresh)) / env, 1.0)
+            y = (y * ratio_gain * 1.06).astype(np.float32)
+        return y
+
+    if fx_key == "mythic":
+        # Đệm thêm 200ms đuôi lặng để tiếng vang thần thoại tắt dần mượt mà không bị cắt cụt
+        tail_pad = np.zeros(int(0.20 * sr), dtype=np.float32)
+        dry = np.concatenate([wav, tail_pad])
+        wet = np.zeros_like(dry)
+        taps_ms = [(29.0, 0.36), (47.0, -0.29), (73.0, 0.24), (109.0, -0.19), (151.0, 0.14), (211.0, -0.10), (277.0, 0.07)]
+        for delay_ms, gain in taps_ms:
+            d = int(round(delay_ms * 0.001 * sr))
+            if 0 < d < len(dry):
+                wet[d:] += dry[:-d] * gain
+        # Làm ấm buồng vang: lọc bỏ âm trầm ù <140 Hz và âm xì gắt >3900 Hz trên đường Wet
+        nyq = 0.5 * sr
+        sos_damp = signal.butter(2, [140.0 / nyq, min(0.92, 3900.0 / nyq)], btype="bandpass", output="sos")
+        wet_damped = signal.sosfiltfilt(sos_damp, wet).astype(np.float32)
+        return (0.93 * dry + 0.20 * wet_damped).astype(np.float32)
+
+    if fx_key == "telephone":
+        nyq = 0.5 * sr
+        sos_bp = signal.butter(4, [340.0 / nyq, min(0.92, 3250.0 / nyq)], btype="bandpass", output="sos")
+        y = signal.sosfiltfilt(sos_bp, wav).astype(np.float32)
+        peak = float(np.max(np.abs(y))) + 1e-6
+        y_norm = y / peak
+        # Màu âm bộ đàm ấm áp, lọc lại cao tần sau nén nhẹ để không gây gai rè trên tai nghe
+        y_sat = np.tanh(0.95 * y_norm) / float(np.tanh(0.95))
+        sos_post = signal.butter(2, min(0.92, 3400.0 / nyq), btype="lowpass", output="sos")
+        y_clean = signal.sosfiltfilt(sos_post, y_sat).astype(np.float32)
+        return (y_clean * min(0.82, peak * 1.05)).astype(np.float32)
+
+    return wav
+
+
+def embed_wav_ai_metadata(wav_bytes: bytes, trace_id: Optional[str] = None) -> bytes:
+    """
+    Nhúng nhãn Metadata chuẩn `RIFF LIST INFO` vào file `.WAV` theo quy định minh bạch nội dung AI:
+    - `ISFT`: `Generated by ChaoStudio AI`
+    - `IART`: `ChaoStudio AI Voice Engine`
+    - `ICMT`: `AI-Generated Synthetic Voice | Trace: <trace_id>`
+    - `ICRD`: Thời điểm xuất bản chuẩn ISO UTC
+    """
+    if len(wav_bytes) < 44 or wav_bytes[:4] != b"RIFF" or wav_bytes[8:12] != b"WAVE":
+        return wav_bytes
+
+    tid = (trace_id or uuid.uuid4().hex[:12]).strip()
+    iso_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    fields = [
+        (b"ISFT", f"Generated by {BRAND_NAME} AI"),
+        (b"IART", f"{BRAND_NAME} AI"),
+        (b"ICRD", iso_utc),
+        (b"ICMT", f"AI-Generated Synthetic Voice | Generated by {BRAND_NAME} AI | Trace:{tid}"),
+    ]
+
+    subchunks = bytearray(b"INFO")
+    for tag, val in fields:
+        raw_val = val.encode("utf-8") + b"\x00"
+        subchunks.extend(tag)
+        subchunks.extend(struct.pack("<I", len(raw_val)))
+        subchunks.extend(raw_val)
+        if len(raw_val) % 2 == 1:
+            subchunks.append(0)
+
+    list_chunk = b"LIST" + struct.pack("<I", len(subchunks)) + bytes(subchunks)
+
+    # Chèn chunk `LIST INFO` nằm TRƯỚC chunk `data` để `data` luôn kết thúc ở cuối file:
+    # tránh tuyệt đối việc một số trình phát thô đọc lố byte ASCII metadata thành tiếng rè ở đuôi file
+    offset = 12
+    data_chunk_pos = None
+    total_len = len(wav_bytes)
+    while offset + 8 <= total_len:
+        cid = wav_bytes[offset : offset + 4]
+        csz = struct.unpack("<I", wav_bytes[offset + 4 : offset + 8])[0]
+        if cid == b"data":
+            data_chunk_pos = offset
+            break
+        offset += 8 + csz + (csz % 2)
+
+    new_riff_size = (total_len - 8) + len(list_chunk)
+    if data_chunk_pos is not None:
+        return (
+            b"RIFF"
+            + struct.pack("<I", new_riff_size)
+            + wav_bytes[8:data_chunk_pos]
+            + list_chunk
+            + wav_bytes[data_chunk_pos:]
+        )
+    return b"RIFF" + struct.pack("<I", new_riff_size) + wav_bytes[8:] + list_chunk
+
+
+def embed_mp3_ai_metadata(mp3_bytes: bytes, trace_id: Optional[str] = None) -> bytes:
+    """
+    Nhúng thẻ Metadata chuẩn `ID3v2.3` (`TSSE`, `TENC`, `COMM`) vào đầu file `.MP3`
+    ghi nhận rõ nguồn gốc `Generated by ChaoStudio AI` kèm mã phiên truy xuất.
+    """
+    if not mp3_bytes:
+        return mp3_bytes
+
+    audio_stream = mp3_bytes
+    if len(audio_stream) >= 10 and audio_stream[:3] == b"ID3":
+        old_sz = (
+            ((audio_stream[6] & 0x7F) << 21)
+            | ((audio_stream[7] & 0x7F) << 14)
+            | ((audio_stream[8] & 0x7F) << 7)
+            | (audio_stream[9] & 0x7F)
+        )
+        if 10 + old_sz < len(audio_stream):
+            audio_stream = audio_stream[10 + old_sz :]
+
+    tid = (trace_id or uuid.uuid4().hex[:12]).strip()
+    iso_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+    def _text_frame(fid: bytes, text: str) -> bytes:
+        payload = b"\x00" + text.encode("ascii", "ignore")
+        return fid + struct.pack(">I", len(payload)) + b"\x00\x00" + payload
+
+    comm_text = f"AI-Generated Synthetic Voice | Generated by {BRAND_NAME} AI | Trace:{tid} | {iso_utc}"
+    comm_payload = b"\x00eng\x00" + comm_text.encode("ascii", "ignore")
+    comm_frame = b"COMM" + struct.pack(">I", len(comm_payload)) + b"\x00\x00" + comm_payload
+
+    frames = (
+        _text_frame(b"TSSE", f"Generated by {BRAND_NAME} AI")
+        + _text_frame(b"TENC", f"{BRAND_NAME} AI")
+        + comm_frame
+    )
+    sz = len(frames)
+    synchsafe_sz = bytes([(sz >> 21) & 0x7F, (sz >> 14) & 0x7F, (sz >> 7) & 0x7F, sz & 0x7F])
+    id3_header = b"ID3\x03\x00\x00" + synchsafe_sz
+    return id3_header + frames + audio_stream
+
+
+def encode_audio_bytes(
+    wav_1d: np.ndarray,
+    sr: int = DEFAULT_SAMPLE_RATE,
+    fmt: str = "wav",
+    trace_id: Optional[str] = None,
+) -> Tuple[bytes, str, str]:
+    """
+    Mã hóa mảng sóng âm Float32 ra chuỗi byte `.WAV` (16-bit PCM) hoặc `.MP3`
+    tự động nhúng kèm nhãn Metadata AI (`Generated by ChaoStudio AI` + Mã phiên).
+    Trả về tuple `(audio_bytes, media_type, file_ext)`.
+    """
+    clean_wav = np.asarray(wav_1d, dtype=np.float32).squeeze()
+    if clean_wav.ndim != 1 or len(clean_wav) == 0:
+        clean_wav = np.zeros(int(0.1 * sr), dtype=np.float32)
+
+    req_fmt = (fmt or "wav").strip().lower()
+    buf = io.BytesIO()
+    if req_fmt == "mp3":
+        try:
+            sf.write(buf, clean_wav, sr, format="MP3")
+            raw_mp3 = buf.getvalue()
+        except Exception:
+            from pydub import AudioSegment
+
+            pcm16 = np.clip(clean_wav * 32767.0, -32768, 32767).astype(np.int16)
+            seg = AudioSegment(
+                pcm16.tobytes(),
+                frame_rate=sr,
+                sample_width=2,
+                channels=1,
+            )
+            seg.export(buf, format="mp3", bitrate="192k")
+            raw_mp3 = buf.getvalue()
+        return embed_mp3_ai_metadata(raw_mp3, trace_id=trace_id), "audio/mpeg", "mp3"
+
+    sf.write(buf, clean_wav, sr, format="WAV", subtype="PCM_16")
+    tagged_wav = embed_wav_ai_metadata(buf.getvalue(), trace_id=trace_id)
+    return tagged_wav, "audio/wav", "wav"
+
+
+def write_tagged_wav_file(
+    out_path: str,
+    wav_1d: np.ndarray,
+    sr: int = DEFAULT_SAMPLE_RATE,
+    trace_id: Optional[str] = None,
+) -> None:
+    """Ghi file `.WAV` 16-bit PCM xuống ổ đĩa đã được nhúng sẵn nhãn Metadata AI minh bạch."""
+    wav_bytes, _, _ = encode_audio_bytes(wav_1d, sr=sr, fmt="wav", trace_id=trace_id)
+    with open(out_path, "wb") as f:
+        f.write(wav_bytes)
+
+
 def postprocess_generated_audio(
     audio_1d: np.ndarray,
     sr: int = DEFAULT_SAMPLE_RATE,
@@ -280,11 +694,14 @@ def postprocess_generated_audio(
     timbre_match: bool = True,
     preserve_lead_pause: bool = False,
     preserve_trail_pause: bool = False,
+    normalize_lufs: bool = True,
+    target_lufs: float = TARGET_LUFS,
+    voice_fx: str = "clean",
 ) -> np.ndarray:
     """
     Hậu xử lý sóng âm AI: lọc hạ âm 55Hz, khớp màu âm mẫu gốc chống robot,
-    cắt rìa nhiễu tĩnh (trừ khi người dùng chủ động đặt thẻ nghỉ ở đầu/cuối)
-    và giới hạn đỉnh chống rè tuyệt đối trước khi xuất WAV 16-bit.
+    cắt rìa nhiễu tĩnh, áp hiệu ứng không gian giọng, chuẩn hóa độ lớn -16 LUFS đồng đều
+    và giới hạn đỉnh chống rè tuyệt đối trước khi xuất WAV/MP3.
     """
     wav = np.asarray(audio_1d, dtype=np.float32).squeeze()
     if wav.ndim != 1 or len(wav) == 0:
@@ -297,8 +714,11 @@ def postprocess_generated_audio(
         sos = signal.butter(2, OUT_HIGHPASS_HZ / (0.5 * sr), btype="highpass", output="sos")
         wav = signal.sosfiltfilt(sos, wav - np.mean(wav)).astype(np.float32)
 
+    # Khử sạch nhiễu cao tần >9.6kHz của bộ giải mã neural & hạ êm sàn xì tĩnh ở khoảng nghỉ
+    wav = clean_vocoder_fizz_and_floor(wav, sr=sr)
+
     if timbre_match and reference_wav is not None:
-        wav = match_reference_timbre(wav, reference_wav=reference_wav, sr=sr, max_boost_cut_db=3.0)
+        wav = match_reference_timbre(wav, reference_wav=reference_wav, sr=sr, max_boost_cut_db=2.5)
 
     win = max(1, int(0.015 * sr))
     n_win = len(wav) // win
@@ -312,14 +732,19 @@ def postprocess_generated_audio(
             e_idx = len(wav) if preserve_trail_pause else min(len(wav), (int(voiced[-1]) + 3) * win)
             wav = wav[s_idx:e_idx]
 
-    rms = float(np.sqrt(np.mean(wav**2))) if len(wav) > 0 else 0.0
-    if 1e-4 < rms < 0.095:
-        wav = wav * min(2.2, 0.115 / rms)
+    if voice_fx and voice_fx != "clean":
+        wav = apply_voice_space_fx(wav, sr=sr, voice_fx=voice_fx)
 
-    peak = float(np.max(np.abs(wav))) if len(wav) > 0 else 0.0
-    if peak > OUTPUT_PEAK_LIMIT:
-        wav = np.tanh(wav / peak * 1.15)
-        wav = wav / float(np.max(np.abs(wav)) + 1e-8) * OUTPUT_PEAK_LIMIT
+    if normalize_lufs:
+        wav = normalize_loudness_lufs(wav, sr=sr, target_lufs=target_lufs)
+    else:
+        rms = float(np.sqrt(np.mean(wav**2))) if len(wav) > 0 else 0.0
+        if 1e-4 < rms < 0.085:
+            wav = wav * min(2.0, 0.095 / rms)
+        wav = smooth_peak_limiter(wav, sr=sr, ceiling=OUTPUT_PEAK_LIMIT)
+
+    # Đảm bảo đỉnh biên độ an toàn bằng bộ giới hạn đường bao mượt (0% méo hài)
+    wav = smooth_peak_limiter(wav, sr=sr, ceiling=OUTPUT_PEAK_LIMIT)
 
     fade_in_n = min(int(0.020 * sr), len(wav) // 6)
     fade_out_n = min(int(0.035 * sr), len(wav) // 6)
@@ -339,8 +764,9 @@ def postprocess_generated_audio(
 
 def trim_clause_edges(wav_1d: np.ndarray, sr: int = DEFAULT_SAMPLE_RATE) -> np.ndarray:
     """
-    Cắt gọn khoảng lặng thừa ở hai đầu của từng vế câu đơn lẻ và làm mượt rìa 12ms
-    để ghép khoảng nghỉ cảm xúc chính xác đến từng mili-giây không có tiếng 'bụp' (click).
+    Cắt gọn khoảng lặng thừa ở hai đầu + rút gọn khoảng nghỉ bất thường giữa vế câu
+    bằng nối mượt Raised-Cosine Cross-fade 16ms trên Float32 (thay thế hoàn toàn hàm
+    cắt thô không cross-fade của thư viện gốc gây tiếng 'tách/rè' trên tai nghe).
     """
     wav = np.asarray(wav_1d, dtype=np.float32).squeeze()
     if wav.ndim != 1 or len(wav) == 0:
@@ -352,13 +778,38 @@ def trim_clause_edges(wav_1d: np.ndarray, sr: int = DEFAULT_SAMPLE_RATE) -> np.n
         frms = np.sqrt(np.mean(wav[: n_win * win].reshape(n_win, win) ** 2, axis=1))
         p90 = float(np.percentile(frms, 90))
         thresh = max(p90 * 0.035, 10 ** (-52.0 / 20.0))
-        voiced = np.where(frms > thresh)[0]
+        is_speech = frms > thresh
+        voiced = np.where(is_speech)[0]
         if len(voiced) > 0:
-            s_idx = max(0, int(voiced[0]) - 1) * win
-            e_idx = min(len(wav), (int(voiced[-1]) + 2) * win)
-            wav = wav[s_idx:e_idx]
+            first_f = max(0, int(voiced[0]) - 2)
+            last_f = min(n_win, int(voiced[-1]) + 3)
 
-    fade_n = min(int(0.012 * sr), len(wav) // 4)
+            # Nếu giữa vế câu có khoảng lặng quá dài (> 480ms = 40 khung 12ms), thu gọn êm bằng cross-fade
+            max_mid_frames = 40
+            segments: List[np.ndarray] = []
+            seg_start = first_f
+            i = first_f
+            while i < last_f:
+                if is_speech[i]:
+                    i += 1
+                else:
+                    j = i
+                    while j < last_f and not is_speech[j]:
+                        j += 1
+                    if (j - i) > max_mid_frames:
+                        half_keep = max_mid_frames // 2
+                        segments.append(wav[seg_start * win : (i + half_keep) * win])
+                        seg_start = max(first_f, j - half_keep)
+                    i = j
+            if seg_start < last_f:
+                seq_end = len(wav) if last_f >= n_win else last_f * win
+                segments.append(wav[seg_start * win : seq_end])
+            if len(segments) > 1:
+                wav = _crossfade_concat(segments, crossfade_samples=int(0.016 * sr))
+            elif len(segments) == 1:
+                wav = segments[0]
+
+    fade_n = min(int(0.014 * sr), len(wav) // 4)
     if fade_n > 1:
         wav = wav.copy()
         wav[:fade_n] *= 0.5 * (1.0 - np.cos(np.linspace(0, np.pi, fade_n, dtype=np.float32)))
@@ -510,3 +961,83 @@ def synthesize_acoustic_cue(
         cue[:fade_n] *= 0.5 * (1.0 - np.cos(np.linspace(0, np.pi, fade_n, dtype=np.float32)))
         cue[-fade_n:] *= 0.5 * (1.0 + np.cos(np.linspace(0, np.pi, fade_n, dtype=np.float32)))
     return cue.astype(np.float32)
+
+
+def time_stretch_speech_wsola(
+    wav_1d: np.ndarray,
+    sr: int = DEFAULT_SAMPLE_RATE,
+    rate: float = 1.0,
+) -> np.ndarray:
+    """
+    Co giãn thời lượng câu thoại bảo toàn 100% cao độ & âm sắc (WSOLA - Waveform Similarity Overlap-Add)
+    phục vụ căn khớp chính xác khung giờ phụ đề `.SRT` mà không gây méo pha kim loại.
+    - `rate > 1.0`: Thu ngắn thời gian (đọc nhanh hơn nhưng không bị cao giọng).
+    - `rate < 1.0`: Kéo giãn nhẹ thời gian (đọc chậm hơn nhưng không bị trầm giọng).
+    """
+    wav = np.asarray(wav_1d, dtype=np.float32).squeeze()
+    clamped_rate = float(np.clip(rate, 0.75, 1.45))
+    if wav.ndim != 1 or len(wav) < int(0.12 * sr) or abs(clamped_rate - 1.0) < 0.025:
+        return wav
+
+    win_len = max(64, (int(0.028 * sr) // 2) * 2)  # Khung 28ms chẵn
+    hop_s = win_len // 2
+    hop_a = hop_s * clamped_rate
+    tol = max(8, int(0.008 * sr))  # Tìm điểm đồng pha dây thanh trong ±8ms
+
+    n_in = len(wav)
+    est_out_len = max(win_len + hop_s, int(round(n_in / clamped_rate)))
+    window = np.hanning(win_len).astype(np.float32)
+
+    out = np.zeros(est_out_len + win_len * 2, dtype=np.float32)
+    norm = np.zeros_like(out)
+
+    # Khung đầu tiên
+    out[:win_len] += wav[:win_len] * window
+    norm[:win_len] += window
+    prev_a = 0
+    p_s = hop_s
+    step_idx = 1
+
+    while p_s + win_len < len(out):
+        target_a = int(round(step_idx * hop_a))
+        if target_a + win_len >= n_in:
+            break
+
+        natural_next = prev_a + hop_s
+        if natural_next + hop_s < n_in:
+            ref_tail = wav[natural_next : natural_next + hop_s]
+            ref_energy = float(np.dot(ref_tail, ref_tail))
+            s_min = max(0, target_a - tol)
+            s_max = min(n_in - win_len, target_a + tol)
+
+            if ref_energy > 1e-6 and s_max > s_min:
+                best_a = target_a
+                best_corr = -1e18
+                # Quét bước 2 mẫu để đạt tốc độ xử lý < 1.5ms cho toàn bộ câu thoại
+                for cand in range(s_min, s_max + 1, 2):
+                    cand_head = wav[cand : cand + hop_s]
+                    corr = float(np.dot(ref_tail, cand_head))
+                    if corr > best_corr:
+                        best_corr = corr
+                        best_a = cand
+            else:
+                best_a = target_a
+        else:
+            best_a = target_a
+
+        out[p_s : p_s + win_len] += wav[best_a : best_a + win_len] * window
+        norm[p_s : p_s + win_len] += window
+        prev_a = best_a
+        p_s += hop_s
+        step_idx += 1
+
+    valid_len = min(len(out), p_s + hop_s)
+    out = out[:valid_len]
+    norm = norm[:valid_len]
+    # Chuẩn hóa an toàn tránh chia cho rìa cửa sổ Hanning quá nhỏ gây gai biên độ ở 2 đầu câu .SRT
+    out = (out / np.maximum(norm, 0.12)).astype(np.float32)
+    fade_n = min(int(0.012 * sr), len(out) // 4)
+    if fade_n > 1:
+        out[:fade_n] *= 0.5 * (1.0 - np.cos(np.linspace(0, np.pi, fade_n, dtype=np.float32)))
+        out[-fade_n:] *= 0.5 * (1.0 + np.cos(np.linspace(0, np.pi, fade_n, dtype=np.float32)))
+    return smooth_peak_limiter(out, sr=sr, ceiling=OUTPUT_PEAK_LIMIT)

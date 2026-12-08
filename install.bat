@@ -6,10 +6,10 @@ if /i not "%~1"=="__CHAOS_KEEP_OPEN__" if /i not "%~1"=="__CHAOS_SUBCALL__" (
 
 chcp 65001 >nul
 cd /d "%~dp0"
-title Chaos Studio v2.5 - Cai dat va Dong goi Production
+title ChaoStudio - Cai dat va Dong goi Ban Thuong Mai
 
 echo ===================================================================
-echo     CHAOS STUDIO v2.5 - TRINH CAI DAT TU DONG (PRODUCTION)
+echo     CHAOSTUDIO - TRINH CAI DAT TU DONG (COMMERCIAL EDITION)
 echo ===================================================================
 echo.
 
@@ -63,10 +63,15 @@ if exist "%LOCALAPPDATA%\Programs\Python\Python310\python.exe" (
 echo [+] Su dung Python: %PY_CMD%
 
 REM ===================================================================
-REM  [2/4] KIEM TRA NODE.JS VA DONG GOI GIAO DIEN PRODUCTION
+REM  [2/4] KIEM TRA GIAO DIEN PRODUCTION
 REM ===================================================================
 echo.
-echo [2/4] Kiem tra Node.js va dong goi Giao dien Production...
+echo [2/4] Kiem tra goi Giao dien Web ChaoStudio...
+if not exist "%~dp0frontend\package.json" if exist "%~dp0frontend\dist\index.html" (
+    echo [+] Giao dien Thuong Mai ChaoStudio da duoc dong goi toi uu san sang!
+    goto :ui_dist_ready
+)
+
 node -v >nul 2>&1
 if not errorlevel 1 goto :node_ready
 
@@ -85,11 +90,13 @@ call npm run build
 if errorlevel 1 goto :err_npm_build
 cd /d "%~dp0"
 
+:ui_dist_ready
+
 REM ===================================================================
-REM  [3/4] CAI DAT BACKEND AI VA TU DONG CHON PYTORCH CUDA THEO DRIVER
+REM  [3/4] CAI DAT DONG CO AI CHAOSTUDIO VA TU DONG TOI UU PHAN CUNG
 REM ===================================================================
 echo.
-echo [3/4] Cai dat thu vien AI OmniVoice va DSP phan tich am hoc...
+echo [3/4] Cai dat Dong co Giong noi ChaoStudio AI va bo xu ly am hoc...
 
 set "TARGET_VENV=%~dp0backend-omni\venv"
 if not exist "%TARGET_VENV%\Scripts\python.exe" goto :create_venv
@@ -146,7 +153,7 @@ echo     hay click chuot phai vao start.bat hoac install.bat chon "Run as admini
 :install_done
 echo.
 echo ===================================================================
-echo   HOAN TAT CAI DAT BAN PRODUCTION CHAOS STUDIO!
+echo   HOAN TAT CAI DAT BAN THUONG MAI CHAOSTUDIO!
 echo   Hay chay file start.bat de bat dau su dung ngay.
 echo ===================================================================
 if /i not "%~1"=="__CHAOS_SUBCALL__" pause
@@ -188,6 +195,6 @@ exit /b 1
 :err_pytorch
 cd /d "%~dp0"
 echo.
-echo [LOI] Khong the tai va cai dat goi PyTorch cho phan cung may nay! Vui long kiem tra ket noi mang.
+echo [LOI] Khong the tai goi tang toc phan cung cho may nay! Vui long kiem tra ket noi mang.
 pause
 exit /b 1

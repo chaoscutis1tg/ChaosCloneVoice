@@ -1,21 +1,34 @@
 /**
  * ============================================================================
- * MODULE: components/BatchResultCard.jsx (Thẻ Kết Quả Hàng Loạt Gọn & Tạo Lại Từng Câu)
+ * MODULE: components/BatchResultCard.jsx (Thẻ Kết Quả Hàng Loạt & Hội Thoại Đa Vai)
  * ĐÂY LÀ MODULE GÌ:
- *   Hiển thị từng câu thoại trong chế độ Hàng loạt với bố cục gọn gàng, chuyên nghiệp:
- *   - Trình phát Dark Ocean tích hợp ngay trên thẻ (không dùng thanh `<audio>` trắng chói).
- *   - Mini-Waveform chỉ xem, bấm nghe câu nào tự động chiếu Sóng & Phổ FFT của câu đó.
- *   - Nút "Tạo lại" cho phép kết xuất lại riêng 1 câu chưa ưng ý mà giữ nguyên các câu khác.
+ *   Hiển thị từng câu thoại trong chế độ Tách dòng & Hội thoại Đa Nhân Vật:
+ *   - Hiển thị huy hiệu Nhân vật + Sắc thái cảm xúc + Mốc thời gian trên file Master.
+ *   - Trình phát Dark Ocean tích hợp + Mini-Waveform chỉ xem, đồng bộ biểu đồ Phổ FFT.
+ *   - Nút "Tạo lại" riêng từng câu (tự động ghép lại file Master & cập nhật phụ đề .SRT)
+ *     cùng bộ đôi nút tải nhanh cả `.WAV` lẫn `.MP3`.
  * ============================================================================
  */
 
 import { useEffect, useRef } from 'react';
-import { BarChart2, Download, Clock, RotateCcw } from 'lucide-react';
+import { BarChart2, Download, Clock, RotateCcw, User } from 'lucide-react';
+import { buildApiUrl, EMOTION_OPTIONS } from '../services/api';
 import OceanAudioPlayer from './OceanAudioPlayer';
 
+const EMO_SHORT_MAP = Object.fromEntries(EMOTION_OPTIONS.map((e) => [e.id, e.shortLabel]));
+
+function formatTimelineMark(sec) {
+  if (typeof sec !== 'number' || !Number.isFinite(sec)) return '';
+  const m = Math.floor(sec / 60);
+  const s = (sec % 60).toFixed(1);
+  return `${m}:${Number(s) < 10 ? '0' : ''}${s}`;
+}
+
 export default function BatchResultCard({
+  jobId,
   index,
   item,
+  showSpeakerBadge = false,
   isSelected,
   playTrigger = 0,
   isJobBusy = false,
@@ -54,6 +67,16 @@ export default function BatchResultCard({
   }, [item, isSelected]);
 
   const m = item?.analysis?.metrics || item?.metrics;
+  const emoLabel = EMO_SHORT_MAP[item.emotion] || item.emotion;
+  const hasTimeline =
+    typeof item.start_sec === 'number' && typeof item.end_sec === 'number';
+
+  const wavDownloadUrl = jobId
+    ? buildApiUrl(`/api/jobs/${jobId}/items/${index}/audio?format=wav&download=true`)
+    : item.url;
+  const mp3DownloadUrl = jobId
+    ? buildApiUrl(`/api/jobs/${jobId}/items/${index}/audio?format=mp3&download=true`)
+    : null;
 
   return (
     <div
@@ -61,42 +84,69 @@ export default function BatchResultCard({
         item.status === 'running' ? 'running' : ''
       }`}
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
         <div
           onClick={() => item.status === 'completed' && item.url && onSelectInspect?.(item)}
           style={{
-            fontSize: '0.83rem',
+            fontSize: '0.82rem',
             color: '#f1f5f9',
-            lineHeight: 1.4,
-            flex: '1 1 210px',
+            lineHeight: 1.45,
+            flex: '1 1 220px',
             cursor: item.status === 'completed' ? 'pointer' : 'default',
           }}
           title={item.status === 'completed' ? 'Nhấn để xem chi tiết Sóng âm & Phổ tần số của câu này' : undefined}
         >
-          <span className="mono" style={{ color: isSelected ? '#2dd4bf' : '#38bdf8', fontWeight: 700, marginRight: '0.35rem' }}>
+          <span className="mono" style={{ color: isSelected ? '#2dd4bf' : '#38bdf8', fontWeight: 700, marginRight: '0.38rem' }}>
             #{index + 1}
           </span>
-          <span>{item.line}</span>
-        </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexShrink: 0 }}>
-          {m && item.status === 'completed' && (
-            <span className="mono" style={{ fontSize: '0.69rem', color: 'var(--text-muted)', marginRight: '0.2rem' }}>
-              {m.duration_sec}s {m.f0_mean_hz > 0 ? `• ${m.f0_mean_hz}Hz` : ''}
+          {(showSpeakerBadge || item.has_speaker_tag) && item.speaker_label && (
+            <span
+              className="readonly-badge"
+              style={{
+                textTransform: 'none',
+                fontSize: '0.68rem',
+                marginRight: '0.42rem',
+                verticalAlign: 'middle',
+                background: 'rgba(14, 165, 233, 0.16)',
+                borderColor: 'rgba(56, 189, 248, 0.36)',
+                color: '#e0f2fe',
+              }}
+            >
+              <User size={10} color="#2dd4bf" />
+              <span>
+                {item.speaker_label}
+                {item.emotion && item.emotion !== 'normal' ? ` • ${emoLabel}` : ''}
+              </span>
             </span>
           )}
 
-          {(item.status === 'completed' || item.status === 'failed') && onRetrySingle && (
+          <span>{item.line}</span>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem', flexShrink: 0, flexWrap: 'wrap' }}>
+          {item.status === 'completed' && (
+            <span className="mono" style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginRight: '0.15rem' }}>
+              {hasTimeline
+                ? `${formatTimelineMark(item.start_sec)}→${formatTimelineMark(item.end_sec)}`
+                : m
+                  ? `${m.duration_sec}s`
+                  : ''}
+              {m?.lufs_integrated ? ` • ${m.lufs_integrated} LUFS` : ''}
+            </span>
+          )}
+
+          {(item.status === 'completed' || item.status === 'failed' || item.status === 'cancelled') && onRetrySingle && (
             <button
               type="button"
               onClick={() => onRetrySingle(index)}
               disabled={isJobBusy}
               className="btn-secondary"
-              style={{ padding: '0.22rem 0.5rem', fontSize: '0.71rem' }}
-              title="Tạo lại riêng câu này (giữ nguyên các câu khác)"
+              style={{ padding: '0.2rem 0.46rem', fontSize: '0.7rem' }}
+              title="Tạo lại riêng câu này (tự động ghép lại file Master & cập nhật phụ đề .SRT)"
             >
-              <RotateCcw size={12} color="#38bdf8" />
-              <span>Tạo lại</span>
+              <RotateCcw size={11} color="#38bdf8" />
+              <span>{item.status === 'cancelled' ? 'Tạo tiếp' : 'Tạo lại'}</span>
             </button>
           )}
 
@@ -107,25 +157,39 @@ export default function BatchResultCard({
                 onClick={() => onSelectInspect(item)}
                 className="btn-secondary"
                 style={{
-                  padding: '0.22rem 0.52rem',
-                  fontSize: '0.71rem',
+                  padding: '0.2rem 0.48rem',
+                  fontSize: '0.7rem',
                   borderColor: isSelected ? 'rgba(45, 212, 191, 0.5)' : undefined,
                   color: isSelected ? '#5eead4' : undefined,
                 }}
                 title="Chiếu biểu đồ Sóng âm & Phổ FFT của câu này bên dưới"
               >
-                <BarChart2 size={12} color={isSelected ? '#2dd4bf' : '#38bdf8'} />
-                <span>{isSelected ? 'Đang xem phổ' : 'Phổ'}</span>
+                <BarChart2 size={11} color={isSelected ? '#2dd4bf' : '#38bdf8'} />
+                <span>{isSelected ? 'Đang xem' : 'Phổ'}</span>
               </button>
+
               <a
-                href={item.url}
+                href={wavDownloadUrl}
                 download={`Cau_${String(index + 1).padStart(2, '0')}.wav`}
                 className="btn-secondary"
-                style={{ padding: '0.22rem 0.48rem', fontSize: '0.71rem' }}
-                title="Tải file WAV câu này"
+                style={{ padding: '0.2rem 0.42rem', fontSize: '0.69rem' }}
+                title="Tải file WAV chuẩn câu này"
               >
-                <Download size={12} />
+                <Download size={11} />
+                <span>WAV</span>
               </a>
+
+              {mp3DownloadUrl && (
+                <a
+                  href={mp3DownloadUrl}
+                  className="btn-secondary"
+                  style={{ padding: '0.2rem 0.42rem', fontSize: '0.69rem' }}
+                  title="Tải file MP3 gọn nhẹ câu này"
+                >
+                  <Download size={11} color="#2dd4bf" />
+                  <span>MP3</span>
+                </a>
+              )}
             </>
           )}
         </div>
@@ -165,7 +229,9 @@ export default function BatchResultCard({
               <span />
               <span />
             </span>
-            <span>Đang tổng hợp sóng âm câu #{index + 1} trên máy chủ...</span>
+            <span>
+              Đang tổng hợp sóng âm {item.speaker_label ? `vai "${item.speaker_label}"` : `câu #${index + 1}`}...
+            </span>
           </div>
           <div className="skeleton-shimmer" style={{ height: '22px' }} />
         </div>
@@ -173,6 +239,10 @@ export default function BatchResultCard({
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.42rem', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
           <Clock size={13} />
           <span>Đang chờ tới lượt tổng hợp...</span>
+        </div>
+      ) : item.status === 'cancelled' ? (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.42rem', fontSize: '0.75rem', color: '#cbd5e1' }}>
+          <span>⏹ Đã dừng theo yêu cầu (Bấm "Tạo tiếp" nếu muốn tạo câu này)</span>
         </div>
       ) : (
         <p style={{ fontSize: '0.78rem', color: '#fca5a5' }}>Lỗi: {item.error || 'Không tạo được câu thoại này'}</p>

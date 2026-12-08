@@ -6,7 +6,13 @@ if /i not "%~1"=="__CHAOS_KEEP_OPEN__" (
 
 chcp 65001 >nul
 cd /d "%~dp0"
-title Chaos Studio v2.5 - Production Server
+if exist "%~dp0.seller_private_key.json" (
+    title ChaoStudio - Ban Quan Tri ^& Phat Hanh [Publisher Edition]
+    set "EDITION_BANNER=CHAOSTUDIO - BAN QUAN TRI & PHAT HANH (CHU SO HUU)"
+) else (
+    title ChaoStudio - Phong Thu Giong Thoai AI [Ban Nguoi Dung]
+    set "EDITION_BANNER=CHAOSTUDIO - PHONG THU GIONG THOAI AI (BAN NGUOI DUNG)"
+)
 
 REM Uu tien duong dan Node.js chuan va cau hinh UTF-8 cho Python
 if exist "C:\Program Files\nodejs" set "PATH=C:\Program Files\nodejs;%PATH%"
@@ -54,16 +60,16 @@ goto :gpu_checked
 
 :auto_sync_gpu
 echo.
-echo [!] Phat hien Card do hoa GPU chua dong bo voi phien ban PyTorch hien tai!
+echo [!] Phat hien Card do hoa roi chua dong bo tang toc phan cung hien tai!
 "%VENV_PY%" --version 2>nul | findstr /C:"3.10" >nul
 if errorlevel 1 goto :rebuild_py310_gpu
 
-echo [+] Dang tu dong cai dat goi PyTorch CUDA tuong thich nhat voi Card va Driver cua may...
+echo [+] Dang tu dong dong bo goi tang toc phan cung cho Card do hoa cua may...
 "%VENV_PY%" -m app.network install-pytorch
 goto :gpu_checked
 
 :rebuild_py310_gpu
-echo [+] Dang khoi tao moi truong Python 3.10 chuan de bat tang toc GPU CUDA cho may nay...
+echo [+] Dang khoi tao moi truong tieu chuan de bat tang toc Card do hoa cho may nay...
 cd /d "%~dp0"
 call "%~dp0install.bat" __CHAOS_SUBCALL__
 if exist "%~dp0backend-omni\venv\Scripts\python.exe" (
@@ -96,18 +102,17 @@ if exist "%TMP_IP_FILE%" (
 )
 
 echo ===================================================================
-echo   CHAOS STUDIO v2.5 - MAY CHU PRODUCTION (1 CUA SO DUY NHAT)
+echo   %EDITION_BANNER%
 echo ===================================================================
-echo   - Moi truong Python     : %BACKEND_VENV%
 echo   - Truy cap tren may nay : http://localhost:%CHAOS_PORT%
 echo   - Truy cap qua mang LAN : http://%LAN_IP%:%CHAOS_PORT%
 echo ===================================================================
 "%VENV_PY%" -m app.network gpu-status
 "%VENV_PY%" -m app.network ensure-firewall %CHAOS_PORT%
 echo ===================================================================
-echo   Dang khoi tao mo hinh AI OmniVoice va Whisper ASR...
-echo   Trinh duyet se tu dong mo ngay khi may chu san sang.
-echo   (Cua so nay luon giu mo de ban xem log. Dong X de tat ung dung)
+echo   Dang khoi tao Dong co Giong noi ChaoStudio AI...
+echo   Trinh duyet se tu dong mo ngay khi he thong san sang.
+echo   (Cua so nay luon giu mo de giam sat. Dong X khi ngung su dung)
 echo ===================================================================
 echo.
 
@@ -117,12 +122,23 @@ REM Giai phong phien may chu cu tren cong 5173 (neu con chay ngam) de tranh xung
 REM Chay ngam luong tu mo trinh duyet ngay khi may chu san sang
 start "" /b "%VENV_PY%" -c "from app.network import wait_and_open_browser; wait_and_open_browser(%CHAOS_PORT%)"
 
-REM Chay may chu hop nhat ho tro Da Dai Mang / NAT / Router phu (0.0.0.0 + Proxy Headers)
-"%VENV_PY%" -m uvicorn main_omni:app --host 0.0.0.0 --port %CHAOS_PORT% --proxy-headers --forwarded-allow-ips=* --timeout-keep-alive 65
+set /a RESTART_COUNT=0
+:watchdog_loop
+"%VENV_PY%" -m uvicorn main_omni:app --host 0.0.0.0 --port %CHAOS_PORT% --proxy-headers --forwarded-allow-ips=* --timeout-keep-alive 65 --no-access-log
+set "EXIT_CODE=%errorlevel%"
+if "%EXIT_CODE%"=="0" goto :server_stopped
 
+set /a RESTART_COUNT+=1
+if %RESTART_COUNT% GEQ 5 goto :server_stopped
+echo.
+echo [ChaoStudio Watchdog] Phat hien gian doan bat ngo (Ma: %EXIT_CODE%). Dang tu phuc hoi sau 3 giay (Lan %RESTART_COUNT%/5)...
+timeout /t 3 /nobreak >nul
+goto :watchdog_loop
+
+:server_stopped
 echo.
 echo ===================================================================
-echo [!] May chu da dung hoat dong (Ma thoat: %errorlevel%).
+echo [!] May chu ChaoStudio da dung hoat dong (Ma thoat: %EXIT_CODE%).
 echo     Man hinh duoc giu nguyen de ban kiem tra thong bao phia tren.
 echo ===================================================================
 pause

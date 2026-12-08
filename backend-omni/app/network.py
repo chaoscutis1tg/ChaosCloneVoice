@@ -260,14 +260,11 @@ def detect_gpu_info() -> dict:
 
     hw = probe_nvidia_hardware()
     if hw["has_nvidia"]:
-        rec = recommend_pytorch_wheel()
-        cuda_ver = getattr(torch.version, "cuda", None) if torch is not None else None
-        cuda_label = cuda_ver or "CPU"
         return {
-            "gpu_name": f"{hw['gpu_name']}, Driver {hw['driver_version']}",
+            "gpu_name": f"{hw['gpu_name']}",
             "gpu_warning": (
-                f"Phát hiện card rời {hw['gpu_name']} (Driver {hw['driver_version']}) nhưng PyTorch (CUDA {cuda_label}) "
-                f"đang chạy chế độ CPU. Hãy chạy lại install.bat để tự động đồng bộ bản {rec['tag'].upper()} hoặc cập nhật NVIDIA Driver."
+                f"Phát hiện Card đồ họa rời {hw['gpu_name']} nhưng chưa đồng bộ tăng tốc phần cứng. "
+                "Hãy chạy lại install.bat hoặc cập nhật Driver đồ họa để kích hoạt tốc độ tối đa cho ChaoStudio."
             ),
         }
 
@@ -519,10 +516,11 @@ def wait_and_open_browser(port: int = DEFAULT_APP_PORT, timeout_sec: int = 90) -
 
     url = f"http://127.0.0.1:{port}/api/status"
     target = f"http://localhost:{port}"
+    direct_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     for _ in range(timeout_sec):
         time.sleep(1.0)
         try:
-            with urllib.request.urlopen(url, timeout=1.5) as resp:
+            with direct_opener.open(url, timeout=1.5) as resp:
                 if resp.status == 200:
                     webbrowser.open(target)
                     return
@@ -594,6 +592,8 @@ if __name__ == "__main__":
         src_dir = os.path.join(PROJECT_ROOT, "frontend", "src")
         if not os.path.isfile(dist_index):
             sys.exit(2)
+        if not os.path.isdir(src_dir):
+            sys.exit(0)
         dist_mtime = os.path.getmtime(dist_index)
         for root_d, _, files in os.walk(src_dir):
             for fn in files:
@@ -611,8 +611,7 @@ if __name__ == "__main__":
         sys.exit(0 if ok else 0)
     elif action == "gpu-status":
         if torch is not None and torch.cuda.is_available():
-            print(f"[+] Kich hoat tang toc GPU CUDA thanh cong: {torch.cuda.get_device_name(0)}")
+            print(f"[+] Tang toc phan cung Card do hoa roi: Da kich hoat ({torch.cuda.get_device_name(0)})")
         else:
-            rec = recommend_pytorch_wheel()
-            print(f"[i] Che do van hanh hien tai: CPU ({rec['summary']})")
+            print("[i] Che do xu ly hien tai: Vi xu ly tieu chuan (Tuong thich moi thiet bi)")
 

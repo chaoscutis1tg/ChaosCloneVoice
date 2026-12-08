@@ -19,11 +19,39 @@ export const DEFAULT_STUDIO_PREFS = {
   defaultSpeed: 1.0,             // 0.6 .. 1.6
   autoPlaySingle: true,          // Tự phát âm thanh khi tạo xong câu đơn
   normalizeNumbers: true,        // Tự đọc số, ngày tháng, tiền tệ Tiếng Việt
+  normalizeLufs: true,           // Chuẩn hóa âm lượng đồng đều -16 LUFS giữa các nhân vật
+  defaultVoiceFx: 'clean',       // 'clean' | 'broadcast' | 'mythic' | 'telephone'
   timbreMatch: true,             // Khớp độ ấm âm sắc mẫu gốc chống tiếng kim loại
   denoise: true,                 // Lọc nhiễu nền thông minh & giữ âm trầm 55Hz
   seedLocked: true,              // Khóa hạt giống giọng ổn định mặc định
   defaultSeed: 42,
 };
+
+export const VOICE_CATEGORY_OPTIONS = [
+  { id: 'all', label: 'Tất cả' },
+  { id: 'male', label: 'Nam' },
+  { id: 'female', label: 'Nữ' },
+  { id: 'narrator', label: 'Dẫn chuyện' },
+  { id: 'historical', label: 'Cổ trang' },
+  { id: 'npc', label: 'NPC / Game' },
+];
+
+export const VOICE_FX_OPTIONS = [
+  { id: 'clean', label: 'Phòng thu gốc (100% trung thực)' },
+  { id: 'broadcast', label: 'Phát thanh ấm (Podcast / Radio)' },
+  { id: 'mythic', label: 'Vang thần thoại (Cổ trang / Sử thi)' },
+  { id: 'telephone', label: 'Bộ đàm / Điện thoại xa' },
+];
+
+export const EMOTION_OPTIONS = [
+  { id: 'normal', label: 'Bình thường', shortLabel: 'Bình thường' },
+  { id: 'happy', label: 'Vui vẻ • Hào hứng', shortLabel: 'Vui vẻ' },
+  { id: 'angry', label: 'Tức giận • Đanh thép', shortLabel: 'Tức giận' },
+  { id: 'sad', label: 'Buồn trầm • Tâm sự', shortLabel: 'Buồn trầm' },
+  { id: 'crying', label: 'Khóc nghẹn • Sụt sịt', shortLabel: 'Khóc sụt sịt' },
+  { id: 'surprised', label: 'Ngạc nhiên • Thảng thốt', shortLabel: 'Ngạc nhiên' },
+  { id: 'whisper', label: 'Thì thầm • Tâm tình', shortLabel: 'Thì thầm' },
+];
 
 // Xóa bỏ khóa cấu hình API thủ công cũ (nếu từng lưu nhầm gây kẹt kết nối)
 try {

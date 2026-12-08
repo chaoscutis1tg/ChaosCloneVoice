@@ -1,13 +1,10 @@
 /**
  * ============================================================================
- * MODULE: components/TuningPanel.jsx (Bảng Preset Chống Robot & Tinh chỉnh Âm học)
+ * MODULE: components/TuningPanel.jsx (Bảng Chế Độ Chất Lượng & Tinh Chỉnh Thân Thiện)
  * ĐÂY LÀ MODULE GÌ:
- *   Cung cấp 3 Chế độ thông minh (Tự nhiên / Bám sát mẫu / Studio Nét cao) cùng
- *   ngăn kéo "Tinh chỉnh nâng cao" điều khiển CFG Guidance, Diffusion Steps,
- *   Micro-shimmer thanh quản, Khớp màu âm mẫu LTAS và Đọc số Tiếng Việt tự động.
- *
- * HƯỚNG PHÁT TRIỂN TIẾP:
- *   - Cho phép người dùng lưu cấu hình tinh chỉnh riêng thành Preset cá nhân.
+ *   Cung cấp 3 Chế độ chất lượng thông minh (Tự nhiên / Bám sát mẫu / Phòng thu Cao cấp),
+ *   4 Hiệu ứng Không gian Giọng cùng ngăn Tùy chỉnh nâng cao đã được Việt hóa hoàn toàn
+ *   dễ hiểu cho người dùng thương mại (không chứa thuật ngữ kỹ thuật hay tên model).
  * ============================================================================
  */
 
@@ -24,19 +21,22 @@ import {
   Languages,
   Lock,
   RefreshCw,
+  Volume2,
+  Radio,
 } from 'lucide-react';
+import { VOICE_FX_OPTIONS } from '../services/api';
 
 const SMART_PRESETS = [
   {
     id: 'natural',
     title: 'Tự nhiên',
-    sub: 'Chống Robot • Mặc định',
+    sub: 'Mượt mà • Mặc định',
     icon: Sparkles,
     color: '#2dd4bf',
     temperature: 0.42,
     guidanceScale: 2.15,
     numSteps: 0,
-    classTemperature: 0.08,
+    classTemperature: 0.04,
     timbreMatch: true,
     normalizeNumbers: true,
     denoise: true,
@@ -50,21 +50,21 @@ const SMART_PRESETS = [
     temperature: 0.30,
     guidanceScale: 2.65,
     numSteps: 44,
-    classTemperature: 0.05,
+    classTemperature: 0.00,
     timbreMatch: true,
     normalizeNumbers: true,
     denoise: true,
   },
   {
     id: 'studio',
-    title: 'Studio Nét cao',
-    sub: '56 bước giải mã sâu',
+    title: 'Phòng thu Pro',
+    sub: 'Độ nét & chi tiết cao',
     icon: Award,
     color: '#7dd3fc',
     temperature: 0.36,
     guidanceScale: 2.35,
     numSteps: 56,
-    classTemperature: 0.07,
+    classTemperature: 0.02,
     timbreMatch: true,
     normalizeNumbers: true,
     denoise: true,
@@ -93,6 +93,10 @@ export default function TuningPanel({
   setNormalizeNumbers,
   denoise,
   setDenoise,
+  normalizeLufs,
+  setNormalizeLufs,
+  voiceFx,
+  setVoiceFx,
   seedLocked,
   setSeedLocked,
   seedValue,
@@ -106,7 +110,7 @@ export default function TuningPanel({
         <div className="section-title">
           <span className="step-badge">3</span>
           <Sliders size={15} color="#2dd4bf" />
-          <span>Chế độ Chất lượng & Tinh chỉnh</span>
+          <span>Chất lượng Giọng & Không gian Âm</span>
         </div>
         {presetId === 'custom' && (
           <span className="readonly-badge" style={{ fontSize: '0.63rem' }}>
@@ -116,7 +120,7 @@ export default function TuningPanel({
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.72rem' }}>
-        {/* 3 Chế độ Preset thông minh */}
+        {/* 3 Chế độ Chất lượng thông minh */}
         <div className="preset-grid">
           {SMART_PRESETS.map((preset) => {
             const IconComp = preset.icon;
@@ -138,7 +142,7 @@ export default function TuningPanel({
           })}
         </div>
 
-        {/* Thanh trượt Tốc độ & Ngữ điệu chính nằm gọn trên 1 hàng */}
+        {/* Thanh trượt Tốc độ & Độ biểu cảm */}
         <div className="responsive-2col" style={{ gap: '0.8rem' }}>
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.74rem', marginBottom: '0.22rem' }}>
@@ -159,9 +163,9 @@ export default function TuningPanel({
 
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.74rem', marginBottom: '0.22rem' }}>
-              <span style={{ color: 'var(--text-muted)' }}>Biến thiên ngữ điệu</span>
+              <span style={{ color: 'var(--text-muted)' }}>Độ biểu cảm ngữ điệu</span>
               <span className="mono" style={{ color: '#e0f2fe', fontWeight: 600 }}>
-                {temperature.toFixed(2)}
+                {Math.round(temperature * 100)}%
               </span>
             </div>
             <input
@@ -178,7 +182,27 @@ export default function TuningPanel({
           </div>
         </div>
 
-        {/* Nút mở Ngăn kéo Cấu hình Chuyên sâu (Phần cứng, Seed, CFG, Steps, LTAS, Đọc số TV) */}
+        {/* Hiệu ứng Không gian Giọng */}
+        <div>
+          <label className="field-label" style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+            <Radio size={12} color="#38bdf8" />
+            <span>Không gian âm thanh phòng thu</span>
+          </label>
+          <select
+            value={voiceFx}
+            onChange={(e) => setVoiceFx(e.target.value)}
+            className="control-select"
+            style={{ height: '35px', fontSize: '0.8rem' }}
+          >
+            {VOICE_FX_OPTIONS.map((fx) => (
+              <option key={fx.id} value={fx.id}>
+                {fx.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Nút mở Ngăn kéo Tùy chỉnh nâng cao thân thiện */}
         <button
           type="button"
           className="btn-secondary"
@@ -192,11 +216,12 @@ export default function TuningPanel({
         >
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
             <AudioLines size={14} color="#38bdf8" />
-            <span>Cấu hình chuyên sâu (Thiết bị, Seed, CFG...)</span>
+            <span>Tùy chỉnh nâng cao (Tăng tốc, Độ giống mẫu...)</span>
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.32rem', color: '#7dd3fc', fontSize: '0.7rem' }}>
-            <span className="mono">
-              {seedLocked ? `Seed #${seedValue}` : 'Ngẫu nhiên'} • CFG {guidanceScale.toFixed(1)}
+            <span>
+              {normalizeLufs ? 'Đều tiếng • ' : ''}
+              {seedLocked ? `Mã giọng #${seedValue}` : 'Linh hoạt'}
             </span>
             {showAdvanced ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
           </span>
@@ -205,20 +230,19 @@ export default function TuningPanel({
         {showAdvanced && (
           <div className="sub-drawer" style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
             <div>
-              <label className="field-label">Phần cứng xử lý (Render Device)</label>
+              <label className="field-label">Chế độ tăng tốc phần cứng</label>
               <select
                 value={renderDevice}
                 onChange={(e) => setRenderDevice(e.target.value)}
                 className="control-select"
                 style={{ height: '35px', fontSize: '0.81rem' }}
               >
-                <option value="auto">Tự động (Ưu tiên GPU NVIDIA nếu khả dụng)</option>
-                <option value="gpu">GPU NVIDIA (CUDA tốc độ cao)</option>
-                <option value="cpu">CPU (Tương thích mọi máy tính)</option>
+                <option value="auto">Tự động tối ưu theo thiết bị</option>
+                <option value="gpu">Tăng tốc Card đồ họa rời (Tốc độ cao)</option>
+                <option value="cpu">Vi xử lý tiêu chuẩn (Tương thích mọi máy)</option>
               </select>
             </div>
 
-            {/* Khóa Hạt Giống Giọng (Seed Lock) */}
             <div
               className="toggle-row"
               style={{
@@ -245,7 +269,7 @@ export default function TuningPanel({
                 />
                 <Lock size={13} color={seedLocked ? '#2dd4bf' : '#94a3b8'} style={{ flexShrink: 0 }} />
                 <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  Khóa Seed ổn định giọng
+                  Giữ màu giọng đồng nhất xuyên suốt
                 </span>
               </label>
 
@@ -259,7 +283,7 @@ export default function TuningPanel({
                     className="btn-secondary"
                     style={{ padding: '0.16rem 0.45rem', fontSize: '0.68rem' }}
                     onClick={() => setSeedValue(Math.floor(10 + Math.random() * 9980))}
-                    title="Đổi mã hạt giống mới nhưng vẫn giữ cố định ổn định cho các câu"
+                    title="Đổi mã màu giọng mới nhưng vẫn giữ cố định ổn định cho các câu"
                   >
                     <RefreshCw size={11} color="#38bdf8" />
                     <span>Đổi</span>
@@ -267,7 +291,7 @@ export default function TuningPanel({
                 </div>
               ) : (
                 <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', flexShrink: 0 }}>
-                  Ngẫu nhiên
+                  Tự do
                 </span>
               )}
             </div>
@@ -275,9 +299,9 @@ export default function TuningPanel({
             <div className="responsive-2col">
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.74rem', marginBottom: '0.25rem' }}>
-                  <span style={{ color: 'var(--text-muted)' }}>Độ bám mẫu (CFG)</span>
+                  <span style={{ color: 'var(--text-muted)' }}>Độ giống giọng mẫu</span>
                   <span className="mono" style={{ color: '#e0f2fe', fontWeight: 600 }}>
-                    {guidanceScale.toFixed(2)}
+                    {Math.round(((guidanceScale - 1.2) / 2.2) * 100)}%
                   </span>
                 </div>
                 <input
@@ -292,17 +316,17 @@ export default function TuningPanel({
                   }}
                 />
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.65rem', color: 'var(--text-muted)', marginTop: '0.12rem' }}>
-                  <span>Mềm 1.2</span>
-                  <span>Chuẩn 2.2</span>
-                  <span>Rất sát 3.4</span>
+                  <span>Mềm mại</span>
+                  <span>Cân bằng</span>
+                  <span>Rất sát mẫu</span>
                 </div>
               </div>
 
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.74rem', marginBottom: '0.25rem' }}>
-                  <span style={{ color: 'var(--text-muted)' }}>Độ mềm thanh quản</span>
+                  <span style={{ color: 'var(--text-muted)' }}>Độ tự nhiên hơi thở</span>
                   <span className="mono" style={{ color: '#e0f2fe', fontWeight: 600 }}>
-                    {classTemperature.toFixed(2)}
+                    {Math.round((classTemperature / 0.2) * 100)}%
                   </span>
                 </div>
                 <input
@@ -317,15 +341,15 @@ export default function TuningPanel({
                   }}
                 />
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.65rem', color: 'var(--text-muted)', marginTop: '0.12rem' }}>
-                  <span>0.00</span>
-                  <span>Khử Robot 0.08</span>
-                  <span>0.20</span>
+                  <span>Ổn định</span>
+                  <span>Tự nhiên</span>
+                  <span>Sinh động</span>
                 </div>
               </div>
             </div>
 
             <div>
-              <label className="field-label">Số bước giải mã âm thanh (Diffusion Steps)</label>
+              <label className="field-label">Mức độ chi tiết xử lý âm thanh</label>
               <select
                 value={numSteps}
                 onChange={(e) => {
@@ -335,19 +359,32 @@ export default function TuningPanel({
                 className="control-select"
                 style={{ height: '35px', fontSize: '0.81rem' }}
               >
-                <option value={0}>Tự động tối ưu (36 bước GPU / 28 bước CPU)</option>
-                <option value={24}>24 bước — Nhanh (Nghe thử kịch bản)</option>
-                <option value={32}>32 bước — Tiêu chuẩn</option>
-                <option value={44}>44 bước — Bám sát chi tiết giọng mẫu</option>
-                <option value={56}>56 bước — Studio Nét cao (Mượt & Sạch nhất)</option>
+                <option value={0}>Tự động tối ưu theo cấu hình máy</option>
+                <option value={24}>Nhanh — Nghe duyệt kịch bản nháp</option>
+                <option value={32}>Tiêu chuẩn — Cân bằng tốc độ & độ rõ</option>
+                <option value={44}>Chi tiết cao — Bám sát âm sắc giọng gốc</option>
+                <option value={56}>Phòng thu Cao cấp — Mượt mà & sắc nét nhất</option>
               </select>
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
               <label className="toggle-row">
                 <span style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', color: '#e2e8f0' }}>
+                  <Volume2 size={14} color="#2dd4bf" style={{ flexShrink: 0 }} />
+                  <span>Cân bằng âm lượng đồng đều chuẩn YouTube / TikTok</span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={normalizeLufs}
+                  onChange={(e) => setNormalizeLufs(e.target.checked)}
+                  style={{ width: '15px', height: '15px', accentColor: '#0ea5e9', flexShrink: 0 }}
+                />
+              </label>
+
+              <label className="toggle-row">
+                <span style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', color: '#e2e8f0' }}>
                   <AudioLines size={14} color="#2dd4bf" style={{ flexShrink: 0 }} />
-                  <span>Khớp độ ấm & màu âm mẫu gốc (±3dB LTAS)</span>
+                  <span>Tự động cân bằng độ ấm theo màu giọng mẫu gốc</span>
                 </span>
                 <input
                   type="checkbox"
@@ -363,7 +400,7 @@ export default function TuningPanel({
               <label className="toggle-row">
                 <span style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', color: '#e2e8f0' }}>
                   <Languages size={14} color="#38bdf8" style={{ flexShrink: 0 }} />
-                  <span>Tự động đọc số, ngày tháng, tiền tệ & % Tiếng Việt</span>
+                  <span>Tự động đọc chuẩn Số, Ngày tháng, Tiền tệ & % Tiếng Việt</span>
                 </span>
                 <input
                   type="checkbox"
@@ -376,7 +413,7 @@ export default function TuningPanel({
               <label className="toggle-row">
                 <span style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', color: '#e2e8f0' }}>
                   <ShieldCheck size={14} color="#38bdf8" style={{ flexShrink: 0 }} />
-                  <span>Lọc nhiễu nền thông minh & giữ dải trầm 55Hz</span>
+                  <span>Lọc tạp âm nền phòng thu thông minh</span>
                 </span>
                 <input
                   type="checkbox"
