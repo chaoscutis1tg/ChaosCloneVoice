@@ -16,7 +16,6 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Mic2,
   Settings,
-  AudioWaveform,
   KeyRound,
   ShieldCheck,
   Lock,
@@ -183,8 +182,22 @@ export default function DashboardLayout({ children }) {
 
       <header className="top-navbar">
         <div className="brand-group">
-          <div className="brand-badge">
-            <AudioWaveform size={19} />
+          <div
+            className="brand-badge"
+            style={{
+              width: '36px',
+              height: '36px',
+              padding: 0,
+              background: 'transparent',
+              boxShadow: '0 4px 14px rgba(14, 165, 233, 0.28)',
+              overflow: 'hidden',
+            }}
+          >
+            <img
+              src="/favicon.svg"
+              alt="ChaoStudio"
+              style={{ width: '36px', height: '36px', display: 'block' }}
+            />
           </div>
           <span className="brand-title">ChaoStudio</span>
 

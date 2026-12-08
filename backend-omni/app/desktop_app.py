@@ -183,7 +183,20 @@ SPLASH_HTML = """<!DOCTYPE html>
 </head>
 <body>
   <div class="box">
-    <div class="eq"><span></span><span></span><span></span><span></span><span></span></div>
+    <svg width="68" height="68" viewBox="0 0 64 64" fill="none" style="filter: drop-shadow(0 8px 22px rgba(14,165,233,0.35));">
+      <rect x="2" y="2" width="60" height="60" rx="15" fill="#09213a" stroke="#38bdf8" stroke-opacity="0.5" stroke-width="1.5"/>
+      <path d="M18.5 21.5a16 16 0 0 0 0 14" stroke="#2dd4bf" stroke-width="2.7" stroke-linecap="round"/>
+      <path d="M45.5 21.5a16 16 0 0 1 0 14" stroke="#2dd4bf" stroke-width="2.7" stroke-linecap="round"/>
+      <path d="M13 17.5a22.5 22.5 0 0 0 0 22" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round"/>
+      <path d="M51 17.5a22.5 22.5 0 0 1 0 22" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round"/>
+      <rect x="25" y="14" width="14" height="23" rx="7" fill="#e0f2fe"/>
+      <rect x="25" y="27.2" width="14" height="2.4" fill="#14b8a6"/>
+      <rect x="28.3" y="18.2" width="7.4" height="1.5" rx="0.75" fill="#09233e"/>
+      <rect x="28.3" y="21.2" width="7.4" height="1.5" rx="0.75" fill="#09233e"/>
+      <rect x="28.3" y="24.2" width="7.4" height="1.5" rx="0.75" fill="#09233e"/>
+      <path d="M21.5 29.5a10.5 10.5 0 0 0 21 0" stroke="#bae6fd" stroke-width="2.8" stroke-linecap="round"/>
+      <path d="M32 40v8.5M24.5 48.5h15" stroke="#bae6fd" stroke-width="2.8" stroke-linecap="round"/>
+    </svg>
     <div>
       <h1>ChaoStudio</h1>
       <p style="margin-top:6px;">Đang khởi động Phòng Thu &amp; Sản Xuất Giọng Thoại AI...</p>
