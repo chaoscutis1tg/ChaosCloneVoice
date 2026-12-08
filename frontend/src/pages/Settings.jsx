@@ -30,6 +30,7 @@ import {
   BookOpen,
   Plus,
   KeyRound,
+  Monitor,
 } from 'lucide-react';
 import {
   apiFetch,
@@ -46,6 +47,8 @@ export default function Settings() {
   const [copiedText, setCopiedText] = useState('');
   const [clearingCache, setClearingCache] = useState(false);
   const [cacheDone, setCacheDone] = useState(false);
+  const [creatingShortcut, setCreatingShortcut] = useState(false);
+  const [shortcutDone, setShortcutDone] = useState(false);
 
   // Tùy chọn mặc định của Phòng Thu
   const [prefs, setPrefs] = useState(() => loadStudioPreferences());
@@ -113,6 +116,22 @@ export default function Settings() {
     if (ok) {
       setCopiedText(tag || val);
       setTimeout(() => setCopiedText(''), 2200);
+    }
+  };
+
+  const handleCreateDesktopShortcut = async () => {
+    if (creatingShortcut) return;
+    setCreatingShortcut(true);
+    try {
+      const res = await apiFetch('/api/desktop/shortcut', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Không thể tạo biểu tượng Desktop.');
+      setShortcutDone(true);
+      setTimeout(() => setShortcutDone(false), 3000);
+    } catch (err) {
+      alert(err.message || 'Chỉ có thể tạo biểu tượng Desktop trên máy cài đặt chính.');
+    } finally {
+      setCreatingShortcut(false);
     }
   };
 
@@ -224,6 +243,24 @@ export default function Settings() {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+          {status?.has_desktop_app && (
+            <button
+              type="button"
+              onClick={handleCreateDesktopShortcut}
+              disabled={creatingShortcut}
+              className="btn-secondary"
+              style={{
+                height: '36px',
+                borderColor: shortcutDone ? 'rgba(16, 185, 129, 0.48)' : 'rgba(45, 212, 191, 0.35)',
+                color: shortcutDone ? '#6ee7b7' : '#99f6e4',
+              }}
+              title="Tạo biểu tượng ứng dụng ChaoStudio ra ngoài màn hình chính Windows"
+            >
+              {shortcutDone ? <Check size={14} color="#10b981" /> : <Monitor size={14} color="#2dd4bf" />}
+              <span>{shortcutDone ? 'Đã tạo Icon ra Desktop!' : 'Đưa Icon App ra Desktop'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => window.dispatchEvent(new CustomEvent('chaostudio-open-license'))}

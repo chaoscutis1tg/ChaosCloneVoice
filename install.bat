@@ -119,7 +119,7 @@ echo [+] Moi truong Python   : %TARGET_VENV%
 echo.
 
 "%VENV_PY%" -m pip install --upgrade pip
-"%VENV_PY%" -m pip install fastapi uvicorn python-multipart soundfile scipy librosa
+"%VENV_PY%" -m pip install fastapi uvicorn python-multipart soundfile scipy librosa pywebview
 
 REM Tu dong nhan dien moi dong Card do hoa GPU/Driver (RTX 20/30/40/50, GTX hoac CPU) va cai PyTorch tuong thich
 cd /d "%~dp0backend-omni"
@@ -152,9 +152,14 @@ echo     hay click chuot phai vao start.bat hoac install.bat chon "Run as admini
 
 :install_done
 echo.
+if exist "%~dp0ChaoStudio.exe" (
+    echo [+] Dang tao bieu tuong Ung dung ChaoStudio tren Man hinh chinh ^(Desktop^)...
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "$dt=[Environment]::GetFolderPath('Desktop'); $w=New-Object -ComObject WScript.Shell; $s=$w.CreateShortcut((Join-Path $dt 'ChaoStudio.lnk')); $s.TargetPath='%~dp0ChaoStudio.exe'; $s.WorkingDirectory='%~dp0'; if(Test-Path '%~dp0backend-omni\app\assets\chaostudio.ico'){$s.IconLocation='%~dp0backend-omni\app\assets\chaostudio.ico'}; $s.Description='ChaoStudio - Phong Thu & San Xuat Giong Thoai AI'; $s.Save()" >nul 2>&1
+)
 echo ===================================================================
-echo   HOAN TAT CAI DAT BAN THUONG MAI CHAOSTUDIO!
-echo   Hay chay file start.bat de bat dau su dung ngay.
+echo   HOAN TAT CAI DAT UNG DUNG CHAOSTUDIO!
+echo   - Mo Ung dung Desktop: Nhap dup vao ChaoStudio.exe ^(hoac icon tren Desktop^)
+echo   - Hoac chay che do May chu mang LAN: Nhap dup vao start.bat
 echo ===================================================================
 if /i not "%~1"=="__CHAOS_SUBCALL__" pause
 exit /b 0

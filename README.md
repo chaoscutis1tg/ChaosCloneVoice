@@ -39,8 +39,8 @@ Hệ thống tự động tách biệt rõ ràng giữa **máy gốc của Chủ
 
 ---
 
-## 3. Quy trình Cài đặt & Sử dụng (Chỉ 2 file `.bat`)
+## 3. Quy trình Cài đặt & Mở Ứng Dụng Desktop (`ChaoStudio.exe` + 2 file `.bat`)
 
-1. **Cài đặt lần đầu**: Nhấp chuột phải vào **`install.bat`** chọn **Run as administrator**.
-2. **Khởi động sử dụng**: Nhấp đúp vào **`start.bat`** — trình duyệt tự mở tại `http://localhost:5173`.
-3. **Kích hoạt License trên Header**: Sao chép **Mã Thiết Bị (`CS-XXXX-XXXX-XXXX`)** gửi nhà cung cấp -> dán **License Key (`CHAO1...`)** vào ô kích hoạt để mở khóa toàn bộ Phòng Thu.
+1. **Cài đặt lần đầu**: Nhấp chuột phải vào **`install.bat`** chọn **Run as administrator** (tự động cài môi trường và tạo biểu tượng **ChaoStudio** trên màn hình Desktop).
+2. **Mở Ứng dụng Desktop độc lập**: Nhấp đúp vào **`ChaoStudio.exe`** (hoặc biểu tượng **ChaoStudio** trên Desktop) để mở cửa sổ App riêng không qua trình duyệt. *(Nếu muốn chạy chế độ máy chủ kèm cửa sổ theo dõi log mạng LAN, có thể chạy **`start.bat`**)*.
+3. **Kích hoạt & Gia hạn License**: Sao chép **Mã Thiết Bị (`CS-XXXX-XXXX-XXXX`)** gửi Admin -> dán **License Key (`CHAO1...`)** và tích xác nhận cam kết để mở khóa. Khi hết hạn Key cũ, toàn bộ Kho Giọng & dữ liệu vẫn được bảo toàn 100%, chỉ cần dán Key mới từ Admin là dùng tiếp ngay.

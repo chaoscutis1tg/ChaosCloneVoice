@@ -41,6 +41,7 @@ export default function DashboardLayout({ children }) {
   const [activeJob, setActiveJob] = useState(null);
   const [licenseInfo, setLicenseInfo] = useState(null);
   const [legalInfo, setLegalInfo] = useState(null);
+  const [vendorContact, setVendorContact] = useState(null);
   const [showLicenseModal, setShowLicenseModal] = useState(false);
 
   // Cho phép Chủ sở hữu bật chế độ "Xem thử đúng giao diện Bản Người Dùng phát hành ra"
@@ -54,6 +55,7 @@ export default function DashboardLayout({ children }) {
       setActiveJob(data.active_job || null);
       if (data.license) setLicenseInfo(data.license);
       if (data.legal) setLegalInfo(data.legal);
+      if (data.vendor_contact) setVendorContact(data.vendor_contact);
       setStatusLoaded(true);
     } catch {
       // Giữ trạng thái chờ nếu máy chủ đang khởi động
@@ -71,6 +73,7 @@ export default function DashboardLayout({ children }) {
           setActiveJob(data.active_job || null);
           if (data.license) setLicenseInfo(data.license);
           if (data.legal) setLegalInfo(data.legal);
+          if (data.vendor_contact) setVendorContact(data.vendor_contact);
           setStatusLoaded(true);
         }
       } catch {
@@ -103,6 +106,7 @@ export default function DashboardLayout({ children }) {
     : null;
 
   const isUnlocked = Boolean(licenseInfo?.valid && legalInfo?.accepted);
+  const isExpired = Boolean(licenseInfo && !licenseInfo.valid && licenseInfo.state === 'expired');
   const isOnSellerRoute = location.pathname === '/seller' && effectiveIsPublisher;
 
   const headerLicenseLabel = !statusLoaded
@@ -110,8 +114,12 @@ export default function DashboardLayout({ children }) {
     : isUnlocked
       ? licenseInfo.days_remaining < 0
         ? `License: ${licenseInfo.plan_label || 'Vĩnh viễn'}`
-        : `License: ${licenseInfo.plan_label} (${licenseInfo.days_remaining} ngày)`
-      : 'License: Chưa kích hoạt • Nhập Key';
+        : licenseInfo.expiring_soon
+          ? `License: Còn ${licenseInfo.days_remaining} ngày • Gia hạn`
+          : `License: ${licenseInfo.plan_label} (${licenseInfo.days_remaining} ngày)`
+      : isExpired
+        ? 'License: Đã hết hạn • Nhập Key mới'
+        : 'License: Chưa kích hoạt • Nhập Key';
 
   const handleToggleCustomerPreview = () => {
     const next = !previewAsCustomer;
@@ -167,6 +175,7 @@ export default function DashboardLayout({ children }) {
       <LegalAndLicenseGate
         license={effectiveLicense}
         legal={legalInfo}
+        vendorContact={vendorContact}
         openModal={showLicenseModal}
         onCloseModal={() => setShowLicenseModal(false)}
         onStateUpdated={syncGlobalStatus}
@@ -285,16 +294,19 @@ export default function DashboardLayout({ children }) {
             onClick={() => setShowLicenseModal(true)}
             className="btn-secondary"
             style={{
-              padding: '0.4rem 0.78rem',
-              fontSize: '0.77rem',
+              padding: '0.42rem 0.85rem',
+              fontSize: '0.78rem',
               fontWeight: 600,
-              borderRadius: '9px',
+              borderRadius: '999px',
               background: isUnlocked
-                ? 'rgba(16, 185, 129, 0.14)'
-                : 'rgba(245, 158, 11, 0.16)',
+                ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(45, 212, 191, 0.10))'
+                : 'linear-gradient(135deg, rgba(245, 158, 11, 0.18), rgba(217, 119, 6, 0.10))',
               borderColor: isUnlocked
-                ? 'rgba(16, 185, 129, 0.45)'
-                : 'rgba(245, 158, 11, 0.52)',
+                ? 'rgba(52, 211, 153, 0.48)'
+                : 'rgba(251, 191, 36, 0.50)',
+              boxShadow: isUnlocked
+                ? '0 2px 10px rgba(16, 185, 129, 0.12)'
+                : '0 2px 12px rgba(245, 158, 11, 0.14)',
               color: isUnlocked ? '#6ee7b7' : '#fde68a',
             }}
             title={
@@ -303,6 +315,18 @@ export default function DashboardLayout({ children }) {
                 : 'Nhấn để nhập Mã Bản Quyền (License Key) mở khóa phần mềm'
             }
           >
+            <span
+              style={{
+                width: '7px',
+                height: '7px',
+                borderRadius: '50%',
+                background: isUnlocked ? '#34d399' : '#fbbf24',
+                boxShadow: isUnlocked
+                  ? '0 0 8px rgba(52, 211, 153, 0.8)'
+                  : '0 0 8px rgba(251, 191, 36, 0.8)',
+                flexShrink: 0,
+              }}
+            />
             {isUnlocked ? (
               <ShieldCheck size={14} color="#34d399" />
             ) : statusLoaded ? (
@@ -340,6 +364,7 @@ export default function DashboardLayout({ children }) {
           <LegalAndLicenseGate
             license={effectiveLicense}
             legal={legalInfo}
+            vendorContact={vendorContact}
             inlineLock
             onStateUpdated={syncGlobalStatus}
           />

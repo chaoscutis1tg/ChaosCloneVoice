@@ -25,37 +25,40 @@ from typing import Dict, List, Optional, Tuple
 from fastapi import HTTPException
 
 from .config import (
+    APP_ICON_FILE,
     BACKEND_DIR,
     BRAND_NAME,
+    DESKTOP_EXE_FILE,
     EXPORTS_DIR,
     FRONTEND_DIST_DIR,
     PROJECT_ROOT,
     SAMPLES_DIR,
 )
 from .engine import voice_engine
-from .licensing import is_seller_machine
+from .licensing import get_vendor_contact, is_seller_machine
 from .text_processor import DEFAULT_PRONUNCIATION_ENTRIES
 
-CUSTOMER_README_CONTENT = """# ChaoStudio — Hệ Thống Phòng Thu & Sản Xuất Giọng Thoại AI (Bản Người Dùng)
+CUSTOMER_README_CONTENT = """# ChaoStudio — Ứng Dụng Phòng Thu & Sản Xuất Giọng Thoại AI (Bản Người Dùng)
 
-Cảm ơn bạn đã sử dụng **ChaoStudio** — phần mềm nhân bản giọng nói Tiếng Việt, dựng hội thoại đa nhân vật và đồng bộ phụ đề `.SRT` hoạt động cục bộ an toàn 100% trên máy tính của bạn.
+Cảm ơn bạn đã sử dụng **ChaoStudio** — ứng dụng Desktop nhân bản giọng nói Tiếng Việt, dựng hội thoại đa nhân vật và đồng bộ phụ đề `.SRT` hoạt động cục bộ an toàn 100% trên máy tính của bạn.
 
 ---
 
-## 1. Cài đặt lần đầu (`install.bat`)
+## 1. Cài đặt môi trường lần đầu (`install.bat`)
 
 1. Giải nén thư mục **ChaoStudio** ra ổ cứng máy tính (ví dụ: `D:\\ChaoStudio`).
 2. Nhấp chuột phải vào file **`install.bat`** và chọn **Run as administrator**.
-3. Chờ trình cài đặt tự động thiết lập môi trường, tối ưu tăng tốc phần cứng và mở kết nối mạng nội bộ.
+3. Sau khi hoàn tất, biểu tượng ứng dụng **ChaoStudio** sẽ tự động xuất hiện trên Màn hình chính (Desktop).
 
 ---
 
-## 2. Khởi động & Nhập License Key Mở Khóa (`start.bat`)
+## 2. Mở Ứng Dụng & Kích Hoạt / Gia Hạn Bản Quyền (`ChaoStudio.exe`)
 
-1. Nhấp đúp vào **`start.bat`** để khởi chạy phần mềm (trình duyệt tự mở tại `http://localhost:5173`).
-2. Phần mềm mặc định ở trạng thái **Khóa Bản Quyền**:
-   - Bấm nút **Sao chép Mã máy** (`CS-XXXX-XXXX-XXXX`) trên màn hình (hoặc bấm nút **License** trên góc phải thanh Header) rồi gửi mã này cho đơn vị cung cấp **ChaoStudio**.
-   - Dán **Mã Bản Quyền (License Key)** (`CHAO1...`) nhận được vào ô kích hoạt và tích đồng ý Điều khoản sử dụng để mở khóa toàn bộ tính năng Phòng Thu.
+1. Nhấp đúp vào biểu tượng **`ChaoStudio`** trên Desktop (hoặc file **`ChaoStudio.exe`** trong thư mục) để mở cửa sổ ứng dụng độc lập. *(Nếu muốn chạy chế độ máy chủ chia sẻ mạng LAN kèm cửa sổ theo dõi, bạn cũng có thể mở bằng `start.bat`)*.
+2. Mở khóa hoặc Gia hạn License Key:
+   - Bấm nút **Sao chép Mã máy** (`CS-XXXX-XXXX-XXXX`) và gửi cho Admin theo thông tin liên hệ hiển thị trên màn hình.
+   - Dán **License Key (`CHAO1...`)** Admin cấp vào ô kích hoạt, tích xác nhận cam kết pháp lý và bấm **Kích Hoạt** để sử dụng.
+   - Khi hết hạn gói cũ: Toàn bộ Kho Giọng & dữ liệu cũ vẫn được giữ nguyên 100%; chỉ cần liên hệ Admin nhận Key mới và dán vào là tiếp tục sử dụng ngay.
 
 ---
 
@@ -127,13 +130,19 @@ def build_commercial_package_zip(selected_demo_profiles: Optional[List[str]] = N
 
     with tempfile.TemporaryDirectory() as tmp_compile_dir:
         with zipfile.ZipFile(out_zip_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-            # 1. Hai script vận hành gốc & Tài liệu hướng dẫn dành riêng cho Khách mua
+            # 1. Ứng dụng Desktop ChaoStudio.exe, 2 script vận hành gốc & Tài liệu Bản Người Dùng
+            if os.path.isfile(DESKTOP_EXE_FILE):
+                zf.write(DESKTOP_EXE_FILE, arcname=f"{root_arc}/ChaoStudio.exe")
+
             for root_script in ("install.bat", "start.bat"):
                 src_script = os.path.join(PROJECT_ROOT, root_script)
                 if os.path.isfile(src_script):
                     zf.write(src_script, arcname=f"{root_arc}/{root_script}")
 
             zf.writestr(f"{root_arc}/README.md", CUSTOMER_README_CONTENT.encode("utf-8"))
+
+            if os.path.isfile(APP_ICON_FILE):
+                zf.write(APP_ICON_FILE, arcname=f"{root_arc}/backend-omni/app/assets/chaostudio.ico")
 
             # 2. Danh sách thư viện Backend + Entrypoint main_omni.pyc & Package app/*.pyc (KHÔNG kèm .py)
             req_txt = os.path.join(BACKEND_DIR, "requirements.txt")
@@ -171,7 +180,7 @@ def build_commercial_package_zip(selected_demo_profiles: Optional[List[str]] = N
                     rel_p = os.path.relpath(full_p, FRONTEND_DIST_DIR).replace("\\", "/")
                     zf.write(full_p, arcname=f"{root_arc}/frontend/dist/{rel_p}")
 
-            # 4. Kho giọng mẫu Demo hợp pháp đã lọc sạch + Từ điển phát âm mặc định
+            # 4. Kho giọng mẫu Demo hợp pháp + Từ điển phát âm + Thông tin liên hệ Admin khi hết hạn Key
             zf.writestr(
                 f"{root_arc}/samples/profiles.json",
                 json.dumps(demo_profiles_out, ensure_ascii=False, indent=2).encode("utf-8"),
@@ -179,6 +188,10 @@ def build_commercial_package_zip(selected_demo_profiles: Optional[List[str]] = N
             zf.writestr(
                 f"{root_arc}/samples/pronunciation_dict.json",
                 json.dumps({"entries": DEFAULT_PRONUNCIATION_ENTRIES}, ensure_ascii=False, indent=2).encode("utf-8"),
+            )
+            zf.writestr(
+                f"{root_arc}/samples/vendor_contact.json",
+                json.dumps(get_vendor_contact(), ensure_ascii=False, indent=2).encode("utf-8"),
             )
             for wav_fn in sorted(demo_wav_files):
                 zf.write(

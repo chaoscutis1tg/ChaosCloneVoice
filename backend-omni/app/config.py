@@ -30,9 +30,12 @@ EXPORTS_DIR = os.path.join(SAMPLES_DIR, ".exports")
 MAX_STORED_JOBS = 20
 PROFILES_FILE = os.path.join(SAMPLES_DIR, "profiles.json")
 PRONUNCIATION_DICT_FILE = os.path.join(SAMPLES_DIR, "pronunciation_dict.json")
+VENDOR_CONTACT_FILE = os.path.join(SAMPLES_DIR, "vendor_contact.json")
 LICENSE_FILE = os.path.join(SAMPLES_DIR, ".license.json")
 LEGAL_CONSENT_FILE = os.path.join(SAMPLES_DIR, ".legal_consent.json")
 SELLER_PRIVATE_KEY_FILE = os.path.join(PROJECT_ROOT, ".seller_private_key.json")
+APP_ICON_FILE = os.path.join(BACKEND_DIR, "app", "assets", "chaostudio.ico")
+DESKTOP_EXE_FILE = os.path.join(PROJECT_ROOT, "ChaoStudio.exe")
 
 # Giới hạn an toàn Production chống quá tải RAM / VRAM khi chạy thương mại dài ngày
 MAX_SCRIPT_CHARS = 45000

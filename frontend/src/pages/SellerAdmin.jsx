@@ -1,12 +1,13 @@
 /**
  * ============================================================================
- * MODULE: pages/SellerAdmin.jsx (Trang Riêng Chủ Sở Hữu: Tạo License Key & Đóng Gói Bán Hàng)
+ * MODULE: pages/SellerAdmin.jsx (Trung Tâm Phát Hành, Cấp Key & Đóng Gói Bản Người Dùng)
  * ĐÂY LÀ MODULE GÌ:
- *   Trang quản trị độc lập tại `/seller` CHỈ hoạt động trực tiếp trên máy gốc của
- *   Chủ sở hữu phần mềm (`localhost` có khóa bí mật). Trên máy khách hàng hoặc máy khác
- *   trong mạng LAN, trang này tự động ẩn hoàn toàn và không thể truy cập.
- *   1. Tự tạo Mã Bản Quyền (License Key) theo Mã Thiết Bị (cho khách hoặc cho chính máy bạn).
- *   2. Xuất file `.ZIP` bộ cài thương mại sạch để giao cho khách mua (đặt sẵn ở trạng thái Khóa).
+ *   Trang quản trị riêng của Chủ sở hữu phần mềm tại `/seller` (Ẩn 100% ở Bản Người Dùng):
+ *   1. Cấp License Key mới hoặc Key gia hạn theo Mã Thiết Bị (hỗ trợ Vĩnh viễn, Năm,
+ *      Tháng, Dùng thử 7 ngày hoặc Tùy chỉnh số ngày bất kỳ).
+ *   2. Cài đặt Thông tin Liên hệ Admin (Tên, Zalo/SĐT, Kênh hỗ trợ) để hiển thị trực tiếp
+ *      trên màn hình của khách hàng khi họ mới cài hoặc khi Key hết hạn cần gia hạn.
+ *   3. Xuất file `.ZIP` Bản Người Dùng kèm Ứng dụng Desktop `ChaoStudio.exe` giao cho khách.
  * ============================================================================
  */
 
@@ -21,23 +22,35 @@ import {
   Loader2,
   ShieldCheck,
   ArrowLeft,
+  Headset,
+  Save,
 } from 'lucide-react';
-import { apiFetch, copyTextSafe } from '../services/api';
+import { apiFetch, buildApiUrl, copyTextSafe } from '../services/api';
 
 export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
   const navigate = useNavigate();
   const [myHwid, setMyHwid] = useState(licenseInfo?.hwid || '');
   const [allVoices, setAllVoices] = useState([]);
 
+  // Form cấp / gia hạn License Key
   const [buyerHwid, setBuyerHwid] = useState('');
   const [buyerName, setBuyerName] = useState('');
   const [buyerPlan, setBuyerPlan] = useState('lifetime');
+  const [customDays, setCustomDays] = useState(90);
   const [issuingKey, setIssuingKey] = useState(false);
   const [issuedResult, setIssuedResult] = useState(null);
   const [issueErr, setIssueErr] = useState('');
   const [copiedKey, setCopiedKey] = useState(false);
   const [activatingThisPc, setActivatingThisPc] = useState(false);
 
+  // Thông tin Liên hệ Admin nhúng vào Bản Người Dùng khi khách hết hạn Key
+  const [adminName, setAdminName] = useState('Admin ChaoStudio');
+  const [phoneZalo, setPhoneZalo] = useState('');
+  const [contactLink, setContactLink] = useState('');
+  const [savingContact, setSavingContact] = useState(false);
+  const [contactSaved, setContactSaved] = useState(false);
+
+  // Xuất bộ cài .ZIP Bản Người Dùng
   const [selectedDemoVoices, setSelectedDemoVoices] = useState([]);
   const [isExportingPkg, setIsExportingPkg] = useState(false);
   const [exportMsg, setExportMsg] = useState('');
@@ -53,6 +66,11 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         if (active) {
           if (data.hwid) setMyHwid(data.hwid);
           if (Array.isArray(data.voices)) setAllVoices(data.voices);
+          if (data.vendor_contact) {
+            setAdminName(data.vendor_contact.admin_name || 'Admin ChaoStudio');
+            setPhoneZalo(data.vendor_contact.phone_zalo || '');
+            setContactLink(data.vendor_contact.contact_link || '');
+          }
         }
       } catch {
         // ignore
@@ -73,14 +91,18 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
     setIssuingKey(true);
     setIssueErr('');
     try {
+      const payload = {
+        target_hwid: buyerHwid.trim(),
+        customer_name: buyerName.trim() || 'Khách hàng ChaoStudio',
+        plan: buyerPlan,
+      };
+      if (buyerPlan === 'custom') {
+        payload.duration_days = Math.max(1, Math.min(3650, Number(customDays) || 30));
+      }
       const res = await apiFetch('/api/license/issue', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          target_hwid: buyerHwid.trim(),
-          customer_name: buyerName.trim() || 'Khách hàng ChaoStudio',
-          plan: buyerPlan,
-        }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || 'Không thể tạo Mã Bản Quyền.');
@@ -126,6 +148,29 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
     }
   };
 
+  const handleSaveVendorContact = async () => {
+    if (savingContact) return;
+    setSavingContact(true);
+    try {
+      const res = await apiFetch('/api/seller/contact', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          admin_name: adminName.trim() || 'Admin ChaoStudio',
+          phone_zalo: phoneZalo.trim(),
+          contact_link: contactLink.trim(),
+        }),
+      });
+      if (res.ok) {
+        setContactSaved(true);
+        setTimeout(() => setContactSaved(false), 2500);
+        window.dispatchEvent(new CustomEvent('chaostudio-license-updated'));
+      }
+    } finally {
+      setSavingContact(false);
+    }
+  };
+
   const toggleDemoVoice = (vName) => {
     setSelectedDemoVoices((prev) =>
       prev.includes(vName) ? prev.filter((x) => x !== vName) : [...prev, vName]
@@ -138,31 +183,38 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
     setExportErr('');
     setExportMsg('');
     try {
-      const res = await apiFetch('/api/license/export-package', {
+      // Lưu luôn thông tin liên hệ Admin hiện tại trước khi đóng gói giao khách
+      await apiFetch('/api/seller/contact', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          admin_name: adminName.trim() || 'Admin ChaoStudio',
+          phone_zalo: phoneZalo.trim(),
+          contact_link: contactLink.trim(),
+        }),
+      });
+
+      const res = await apiFetch('/api/license/prepare-package', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ demo_profiles: selectedDemoVoices }),
       });
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || 'Không thể đóng gói bộ cài thương mại.');
+        throw new Error(data.detail || 'Không thể đóng gói bộ cài thương mại.');
       }
-      const disp = res.headers.get('content-disposition') || '';
-      const fnMatch = disp.match(/filename="?([^"]+)"?/i);
-      const downloadName = fnMatch ? fnMatch[1] : 'ChaoStudio_Commercial_Release.zip';
 
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
+      // Kích hoạt tải file HTTP chuẩn (tương thích 100% với cả Desktop App lẫn Trình duyệt)
+      const dlUrl = buildApiUrl(data.download_url);
       const a = document.createElement('a');
-      a.href = url;
-      a.download = downloadName;
+      a.href = dlUrl;
+      a.download = data.filename || 'ChaoStudio_Commercial_Release.zip';
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
 
       setExportMsg(
-        `Đã tải về bộ cài giao khách "${downloadName}" (Kèm ${selectedDemoVoices.length} giọng mẫu Demo • Trạng thái khóa sẵn chờ nhập Key)!`
+        `Đã đóng gói "${data.filename}" (Bản Người Dùng kèm App Desktop ChaoStudio.exe • ${selectedDemoVoices.length} giọng Demo)!`
       );
     } catch (err) {
       setExportErr(err.message || 'Lỗi khi xuất bộ cài giao khách.');
@@ -175,7 +227,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
     issuedResult && (issuedResult.hwid === myHwid || issuedResult.hwid === 'ANY');
 
   return (
-    <div style={{ maxWidth: '880px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.1rem' }}>
+    <div style={{ maxWidth: '900px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.05rem' }}>
       {/* Thanh tiêu đề */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.68rem' }}>
@@ -184,10 +236,10 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
           </div>
           <div>
             <h1 style={{ fontSize: 'clamp(1.12rem, 2.2vw, 1.28rem)', fontWeight: 700, color: '#f0f9ff' }}>
-              Trung Tâm Cấp Mã Bản Quyền & Đóng Gói Bán Hàng
+              Trung Tâm Phát Hành, Cấp Key & Đóng Gói Ứng Dụng
             </h1>
             <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.1rem' }}>
-              Trang riêng dành cho Chủ sở hữu phần mềm ChaoStudio (Hoàn toàn không có trên bộ cài giao khách)
+              Trang riêng dành cho Chủ sở hữu phần mềm ChaoStudio (Ẩn hoàn toàn trên Bản Người Dùng giao khách)
             </p>
           </div>
         </div>
@@ -203,7 +255,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         </button>
       </div>
 
-      {/* BẢNG PHÂN BIỆT RÕ RÀNG 2 PHIÊN BẢN: BẢN QUẢN TRỊ (MÁY BẠN) VS BẢN NGƯỜI DÙNG (GIAO KHÁCH) */}
+      {/* BẢNG PHÂN BIỆT 2 PHIÊN BẢN */}
       <div className="studio-card" style={{ padding: '0.95rem 1.15rem' }}>
         <div className="responsive-2col" style={{ gap: '0.8rem' }}>
           <div
@@ -216,11 +268,11 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
               lineHeight: 1.5,
             }}
           >
-            <strong style={{ color: '#5eead4', display: 'block', marginBottom: '0.22rem' }}>
-              ● Bản Quản Trị & Phát Hành (Đang chạy trên máy bạn)
+            <strong style={{ color: '#5eead4', display: 'block', marginBottom: '0.2rem' }}>
+              ● Bản Quản Trị & Phát Hành (Máy của bạn)
             </strong>
             <span style={{ color: '#cbd5e1' }}>
-              Có nhãn <strong>Bản Quản Trị & Phát Hành</strong> trên Header, có mục <strong>Phát hành & Cấp Key</strong> này để bạn tự sinh License Key và xuất file bộ cài <code>.ZIP</code> bán cho khách.
+              Dùng để tự cấp Key mới / Key gia hạn cho khách khi hết hạn và xuất file <code>.ZIP</code> ứng dụng Desktop <strong>ChaoStudio.exe</strong>.
             </span>
           </div>
 
@@ -234,17 +286,17 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
               lineHeight: 1.5,
             }}
           >
-            <strong style={{ color: '#7dd3fc', display: 'block', marginBottom: '0.22rem' }}>
-              ● Bản Người Dùng (File .ZIP xuất ở Mục 2 giao khách)
+            <strong style={{ color: '#7dd3fc', display: 'block', marginBottom: '0.2rem' }}>
+              ● Bản Người Dùng (App giao cho khách)
             </strong>
             <span style={{ color: '#cbd5e1' }}>
-              Hiện nhãn <strong>Bản Người Dùng</strong>, <strong>không có</strong> trang Tạo Key này, mã nguồn đã khóa bảo mật và luôn ở trạng thái <strong>Khóa chờ nhập License Key</strong> khi khách mới cài.
+              Chạy như App Desktop độc lập (<code>ChaoStudio.exe</code>). Khi hết hạn Key sẽ tự khóa và hiện thông tin liên hệ của bạn; khách chỉ cần dán Key mới là dùng tiếp ngay.
             </span>
           </div>
         </div>
       </div>
 
-      {/* KHỐI 1: TẠO MÃ BẢN QUYỀN (LICENSE KEY) */}
+      {/* KHỐI 1: CẤP MỚI HOẶC GIA HẠN LICENSE KEY */}
       <div
         className="studio-card"
         style={{
@@ -255,21 +307,21 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         <div className="section-header" style={{ flexWrap: 'wrap' }}>
           <div className="section-title">
             <KeyRound size={16} color="#2dd4bf" />
-            <span>1. Tạo Mã Bản Quyền (License Key) Mới</span>
+            <span>1. Cấp Mới hoặc Gia Hạn License Key Theo Mã Thiết Bị</span>
           </div>
           <span className="readonly-badge" style={{ color: '#5eead4', borderColor: 'rgba(45, 212, 191, 0.4)' }}>
-            CHỦ SỞ HỮU
+            ADMIN KEYGEN
           </span>
         </div>
 
-        <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', lineHeight: 1.5, marginBottom: '0.85rem' }}>
-          Khi khách hàng cài phần mềm, màn hình của họ sẽ bị khóa và hiện một <strong>Mã Thiết Bị (`CS-...`)</strong>. Bạn chỉ cần dán Mã Thiết Bị khách gửi vào ô bên dưới để tạo Key mở khóa riêng cho máy đó:
+        <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', lineHeight: 1.5, marginBottom: '0.82rem' }}>
+          Khi khách mới cài hoặc khi Key cũ hết hạn, khách gửi <strong>Mã Thiết Bị (`CS-...`)</strong> cho bạn. Bạn nhập vào dưới đây để tạo Key mới — khách dán Key mới vào là mở khóa tiếp tục sử dụng ngay (giữ nguyên 100% kho giọng của khách):
         </p>
 
         <div className="responsive-2col" style={{ gap: '0.75rem', marginBottom: '0.75rem' }}>
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <label className="field-label">Mã Thiết Bị cần cấp quyền</label>
+              <label className="field-label">Mã Thiết Bị khách gửi</label>
               {myHwid && (
                 <button
                   type="button"
@@ -326,8 +378,24 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
               <option value="yearly">Gói 1 Năm (365 ngày)</option>
               <option value="monthly">Gói 1 Tháng (30 ngày)</option>
               <option value="trial">Gói Dùng thử (7 ngày)</option>
+              <option value="custom">Tùy chỉnh số ngày (Nhập ngày bất kỳ)...</option>
             </select>
           </div>
+
+          {buyerPlan === 'custom' && (
+            <div style={{ width: '130px' }}>
+              <label className="field-label">Số ngày hiệu lực</label>
+              <input
+                type="number"
+                min={1}
+                max={3650}
+                value={customDays}
+                onChange={(e) => setCustomDays(Math.max(1, Math.min(3650, parseInt(e.target.value || '30', 10))))}
+                className="control-input mono"
+                style={{ height: '38px', fontSize: '0.84rem', textAlign: 'center' }}
+              />
+            </div>
+          )}
 
           <button
             type="button"
@@ -349,7 +417,8 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
           <div className="sub-drawer" style={{ marginTop: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
               <span style={{ fontSize: '0.8rem', color: '#6ee7b7', fontWeight: 600 }}>
-                Key đã tạo cho "{issuedResult.customer_name}" • Máy: {issuedResult.hwid} • {issuedResult.plan_label}
+                Key đã ký cho "{issuedResult.customer_name}" • Máy: {issuedResult.hwid} •{' '}
+                {issuedResult.duration_days > 0 ? `${issuedResult.duration_days} ngày` : 'Vĩnh viễn'}
               </span>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
@@ -410,12 +479,95 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         )}
       </div>
 
-      {/* KHỐI 2: ĐÓNG GÓI BỘ CÀI THƯƠNG MẠI GIAO CHO KHÁCH MUA */}
+      {/* KHỐI 2: THÔNG TIN LIÊN HỆ ADMIN KHI KHÁCH HẾT HẠN KEY */}
       <div className="studio-card">
         <div className="section-header" style={{ flexWrap: 'wrap' }}>
           <div className="section-title">
-            <PackageCheck size={16} color="#38bdf8" />
-            <span>2. Xuất Bộ Cài Đặt Thương Mại Giao Cho Khách Hàng (.ZIP)</span>
+            <Headset size={16} color="#38bdf8" />
+            <span>2. Thông Tin Liên Hệ Admin (Hiển thị khi Khách hàng cần Cấp / Gia hạn Key)</span>
+          </div>
+          {contactSaved && (
+            <span className="readonly-badge" style={{ color: '#6ee7b7', borderColor: 'rgba(16, 185, 129, 0.4)' }}>
+              <Check size={11} />
+              <span>Đã lưu thông tin liên hệ</span>
+            </span>
+          )}
+        </div>
+
+        <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', lineHeight: 1.48, marginBottom: '0.75rem' }}>
+          Điền Số điện thoại / Zalo hoặc Link liên hệ của bạn để hiển thị ngay trên màn hình Mở khóa & Gia hạn của khách hàng (giúp khách liên hệ đúng bạn khi hết hạn Key):
+        </p>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+            gap: '0.65rem',
+            marginBottom: '0.7rem',
+          }}
+        >
+          <div>
+            <label className="field-label">Tên Admin / Thương hiệu cung cấp</label>
+            <input
+              type="text"
+              placeholder="VD: Admin ChaoStudio"
+              value={adminName}
+              onChange={(e) => setAdminName(e.target.value)}
+              className="control-input"
+              style={{ height: '36px', fontSize: '0.82rem' }}
+            />
+          </div>
+
+          <div>
+            <label className="field-label">Số điện thoại / Zalo nhận cấp Key</label>
+            <input
+              type="text"
+              placeholder="VD: 0912.345.678 (Zalo)"
+              value={phoneZalo}
+              onChange={(e) => setPhoneZalo(e.target.value)}
+              className="control-input"
+              style={{ height: '36px', fontSize: '0.82rem' }}
+            />
+          </div>
+
+          <div>
+            <label className="field-label">Website / Facebook / Telegram / Email</label>
+            <input
+              type="text"
+              placeholder="VD: https://zalo.me/0912345678"
+              value={contactLink}
+              onChange={(e) => setContactLink(e.target.value)}
+              className="control-input"
+              style={{ height: '36px', fontSize: '0.82rem' }}
+            />
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <button
+            type="button"
+            onClick={handleSaveVendorContact}
+            disabled={savingContact}
+            className="btn-secondary"
+            style={{
+              height: '35px',
+              background: 'rgba(14, 165, 233, 0.16)',
+              borderColor: 'rgba(56, 189, 248, 0.42)',
+              color: '#f0f9ff',
+            }}
+          >
+            {savingContact ? <Loader2 size={14} className="loader" /> : <Save size={14} color="#38bdf8" />}
+            <span>Lưu Thông Tin Liên Hệ Admin</span>
+          </button>
+        </div>
+      </div>
+
+      {/* KHỐI 3: ĐÓNG GÓI BỘ CÀI APP DESKTOP BẢN NGƯỜI DÙNG (.ZIP) */}
+      <div className="studio-card">
+        <div className="section-header" style={{ flexWrap: 'wrap' }}>
+          <div className="section-title">
+            <PackageCheck size={16} color="#2dd4bf" />
+            <span>3. Xuất Bộ Cài Ứng Dụng Desktop Giao Cho Khách Hàng (.ZIP)</span>
           </div>
           {selectedDemoVoices.length > 0 && (
             <button
@@ -430,7 +582,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         </div>
 
         <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', lineHeight: 1.5, marginBottom: '0.75rem' }}>
-          Tự động đóng gói một bản cài đặt <strong>ChaoStudio</strong> sạch hoàn toàn để bạn gửi cho người mua: Đã khóa bảo mật mã nguồn, loại bỏ công cụ Tạo Key này, xóa dữ liệu lịch sử cá nhân và đặt phần mềm ở trạng thái <strong>Khóa chờ nhập License Key</strong>.
+          Đóng gói trọn bộ ứng dụng <strong>ChaoStudio.exe (Desktop App có biểu tượng riêng, không cần mở trình duyệt)</strong> để gửi người mua: Đã khóa bảo mật mã nguồn, nhúng sẵn thông tin liên hệ Admin ở Mục 2 và đặt ở trạng thái <strong>Khóa chờ nhập License Key</strong>.
         </p>
 
         {allVoices.length > 0 && (
@@ -501,7 +653,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
               <PackageCheck size={15} color="#2dd4bf" />
             )}
             <span>
-              {isExportingPkg ? 'Đang đóng gói bộ cài thương mại...' : 'Tải Bộ Cài Giao Khách (.ZIP)'}
+              {isExportingPkg ? 'Đang đóng gói ứng dụng giao khách...' : 'Tải Bộ Cài App Giao Khách (.ZIP)'}
             </span>
           </button>
         </div>

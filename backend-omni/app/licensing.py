@@ -20,6 +20,7 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import os
 import platform
 import re
@@ -34,6 +35,7 @@ from .config import (
     LEGAL_CONSENT_FILE,
     LICENSE_FILE,
     SELLER_PRIVATE_KEY_FILE,
+    VENDOR_CONTACT_FILE,
 )
 
 # Khóa công khai RSA-2048 dùng để xác thực chữ ký License Key Offline trên máy khách
@@ -55,9 +57,10 @@ SIGNATURE_DOMAIN = b"ChaoStudio-Commercial-License-RSA2048-SHA256:"
 LEGAL_TERMS_VERSION = "2026.1"
 
 PLAN_LABELS = {
-    "trial": "Dùng thử",
+    "trial": "Gói Dùng thử",
     "monthly": "Gói Tháng",
     "yearly": "Gói Năm",
+    "custom": "Gói Tùy chỉnh",
     "lifetime": "Bản quyền Vĩnh viễn",
 }
 
@@ -65,7 +68,15 @@ PLAN_DEFAULT_DAYS = {
     "trial": 7,
     "monthly": 30,
     "yearly": 365,
+    "custom": 30,
     "lifetime": 0,
+}
+
+DEFAULT_VENDOR_CONTACT = {
+    "admin_name": "Admin ChaoStudio",
+    "phone_zalo": "",
+    "contact_link": "",
+    "support_note": "Liên hệ Admin kèm Mã Thiết Bị bên trên để nhận hoặc gia hạn License Key mới.",
 }
 
 _LICENSE_LOCK = threading.RLock()
@@ -137,11 +148,54 @@ def _build_pkcs1_digest_block(payload_bytes: bytes) -> bytes:
     return b"\x00\x01" + (b"\xff" * pad_len) + tail
 
 
+def get_vendor_contact() -> Dict:
+    """Đọc thông tin liên hệ Admin hiển thị trên màn hình Kích hoạt / Gia hạn Bản quyền của khách."""
+    with _LICENSE_LOCK:
+        if os.path.isfile(VENDOR_CONTACT_FILE):
+            try:
+                with open(VENDOR_CONTACT_FILE, "r", encoding="utf-8") as f:
+                    raw = json.load(f)
+                if isinstance(raw, dict):
+                    return {
+                        "admin_name": str(raw.get("admin_name") or DEFAULT_VENDOR_CONTACT["admin_name"]).strip()[:80],
+                        "phone_zalo": str(raw.get("phone_zalo") or "").strip()[:80],
+                        "contact_link": str(raw.get("contact_link") or "").strip()[:160],
+                        "support_note": str(
+                            raw.get("support_note") or DEFAULT_VENDOR_CONTACT["support_note"]
+                        ).strip()[:240],
+                    }
+            except Exception:
+                pass
+        return dict(DEFAULT_VENDOR_CONTACT)
+
+
+def save_vendor_contact(
+    admin_name: str = "",
+    phone_zalo: str = "",
+    contact_link: str = "",
+    support_note: str = "",
+) -> Dict:
+    """Lưu thông tin liên hệ Admin (Zalo / SĐT / Link hỗ trợ) để đóng gói kèm bản giao khách."""
+    with _LICENSE_LOCK:
+        payload = {
+            "admin_name": (admin_name or DEFAULT_VENDOR_CONTACT["admin_name"]).strip()[:80],
+            "phone_zalo": (phone_zalo or "").strip()[:80],
+            "contact_link": (contact_link or "").strip()[:160],
+            "support_note": (support_note or DEFAULT_VENDOR_CONTACT["support_note"]).strip()[:240],
+        }
+        tmp = f"{VENDOR_CONTACT_FILE}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, VENDOR_CONTACT_FILE)
+        return payload
+
+
 def issue_license_key(
     target_hwid: str,
     customer_name: str = "Khách hàng ChaoStudio",
     plan: str = "lifetime",
     duration_days: Optional[int] = None,
+    duration_seconds: Optional[int] = None,
 ) -> Dict:
     """
     Cấp Mã Bản Quyền (`CHAO1...`) ký bằng Khóa Bí Mật RSA-2048.
@@ -165,12 +219,19 @@ def issue_license_key(
     if plan_key not in PLAN_LABELS:
         plan_key = "lifetime"
 
-    days = int(duration_days) if (duration_days is not None and int(duration_days) >= 0) else PLAN_DEFAULT_DAYS[plan_key]
-    if plan_key == "lifetime":
+    days = (
+        max(1, min(3650, int(duration_days)))
+        if (duration_days is not None and int(duration_days) > 0)
+        else PLAN_DEFAULT_DAYS[plan_key]
+    )
+    if plan_key == "lifetime" and duration_seconds is None:
         days = 0
 
     now_ts = int(time.time())
-    exp_ts = 0 if days == 0 else (now_ts + days * 86400)
+    if duration_seconds is not None and int(duration_seconds) > 0:
+        exp_ts = now_ts + int(duration_seconds)
+    else:
+        exp_ts = 0 if days == 0 else (now_ts + days * 86400)
 
     with open(SELLER_PRIVATE_KEY_FILE, "r", encoding="utf-8") as f:
         sec = json.load(f)
@@ -212,12 +273,16 @@ def verify_license_key(
     raw = re.sub(r"\s+", "", (license_key or "").strip())
     base_fail = {
         "valid": False,
+        "state": "invalid",
         "hwid": hwid,
         "customer_name": "",
         "plan": "",
         "plan_label": "Chưa kích hoạt",
         "expires_at": 0,
+        "expires_date_vn": "",
         "days_remaining": 0,
+        "hours_remaining": 0,
+        "expiring_soon": False,
     }
 
     if not raw:
@@ -259,36 +324,59 @@ def verify_license_key(
     plan_key = str(payload.get("p", "lifetime"))
 
     # Bảo vệ chống lùi đồng hồ hệ thống đối với gói có thời hạn
+    exp_date_vn = (
+        time.strftime("%d/%m/%Y %H:%M", time.localtime(exp_ts))
+        if exp_ts > 0
+        else "Vĩnh viễn"
+    )
+    resolved_plan_label = PLAN_LABELS.get(plan_key, "Bản quyền Thương mại")
+
     if exp_ts > 0:
         ref_floor = max(issued_ts, float(last_seen_ts or 0.0))
         if now_ts + 172800 < ref_floor:
             return {
                 **base_fail,
-                "reason": "Đồng hồ hệ thống đang bị lùi ngày giờ bất thường. Vui lòng cập nhật đúng giờ Windows.",
+                "state": "clock_tamper",
+                "reason": "Đồng hồ hệ thống trên máy đang bị lùi ngày giờ bất thường. Vui lòng đồng bộ lại đúng giờ Windows.",
             }
         if now_ts > exp_ts:
             return {
                 **base_fail,
+                "state": "expired",
                 "customer_name": str(payload.get("c", "")),
                 "plan": plan_key,
-                "plan_label": PLAN_LABELS.get(plan_key, "Đã hết hạn"),
+                "plan_label": "Đã hết hạn",
+                "previous_plan_label": resolved_plan_label,
                 "expires_at": exp_ts,
-                "reason": "Mã Bản Quyền đã hết hạn sử dụng. Vui lòng liên hệ nhà cung cấp ChaoStudio để gia hạn.",
+                "expires_date_vn": exp_date_vn,
+                "reason": (
+                    f"{resolved_plan_label} đã hết hạn vào {exp_date_vn}. "
+                    "Vui lòng liên hệ Admin để nhận Key mới — chỉ cần dán Key mới vào bên dưới là tiếp tục sử dụng ngay."
+                ),
             }
-        days_rem = max(1, int(round((exp_ts - now_ts) / 86400.0)))
+        rem_sec = max(1.0, float(exp_ts) - now_ts)
+        days_rem = max(1, int(math.ceil(rem_sec / 86400.0)))
+        hours_rem = max(1, int(math.ceil(rem_sec / 3600.0)))
+        expiring_soon = rem_sec <= (3 * 86400)
     else:
         days_rem = -1  # Vĩnh viễn
+        hours_rem = -1
+        expiring_soon = False
 
     return {
         "valid": True,
+        "state": "active",
         "hwid": hwid,
         "licensed_hwid": lic_hwid,
         "customer_name": str(payload.get("c", "Khách hàng ChaoStudio")),
         "plan": plan_key,
-        "plan_label": PLAN_LABELS.get(plan_key, "Bản quyền Thương mại"),
+        "plan_label": resolved_plan_label,
         "issued_at": int(issued_ts),
         "expires_at": exp_ts,
+        "expires_date_vn": exp_date_vn,
         "days_remaining": days_rem,
+        "hours_remaining": hours_rem,
+        "expiring_soon": expiring_soon,
         "reason": "",
     }
 
@@ -306,6 +394,7 @@ def get_license_status(is_local_request: bool = True) -> Dict:
         if not os.path.isfile(LICENSE_FILE):
             return {
                 "valid": False,
+                "state": "unactivated",
                 "hwid": hwid,
                 "customer_name": "",
                 "plan": "",

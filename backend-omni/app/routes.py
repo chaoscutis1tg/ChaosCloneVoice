@@ -36,6 +36,8 @@ from .config import (
     BRAND_NAME,
     DEFAULT_APP_PORT,
     DEFAULT_SAMPLE_RATE,
+    DESKTOP_EXE_FILE,
+    EXPORTS_DIR,
     MAX_UPLOAD_BYTES,
     SAMPLES_DIR,
 )
@@ -48,9 +50,11 @@ from .licensing import (
     get_legal_consent_status,
     get_license_status,
     get_machine_hwid,
+    get_vendor_contact,
     is_seller_machine,
     issue_license_key,
     require_commercial_access,
+    save_vendor_contact,
 )
 from .network import get_cached_network_and_firewall, get_lan_ipv4_list
 from .packager import build_commercial_package_zip
@@ -88,7 +92,7 @@ class PronunciationDictPayload(BaseModel):
 
 class LicenseActivatePayload(BaseModel):
     license_key: str
-    accept_legal: bool = True
+    accept_legal: bool = False
 
 
 class LicenseIssuePayload(BaseModel):
@@ -96,6 +100,14 @@ class LicenseIssuePayload(BaseModel):
     customer_name: str = "Khách hàng ChaoStudio"
     plan: str = "lifetime"
     duration_days: Optional[int] = None
+    duration_seconds: Optional[int] = None
+
+
+class VendorContactPayload(BaseModel):
+    admin_name: str = "Admin ChaoStudio"
+    phone_zalo: str = ""
+    contact_link: str = ""
+    support_note: str = ""
 
 
 class LegalAcceptPayload(BaseModel):
@@ -208,6 +220,8 @@ async def get_system_status(request: Request):
         "active_job": job_manager.get_active_job_summary() if is_unlocked else None,
         "license": lic_status,
         "legal": legal_status,
+        "vendor_contact": get_vendor_contact(),
+        "has_desktop_app": os.path.isfile(DESKTOP_EXE_FILE),
     }
 
 
@@ -250,7 +264,20 @@ def seller_management_info(request: Request):
     return {
         "hwid": get_machine_hwid(),
         "voices": list(voice_engine.load_profiles().keys()),
+        "vendor_contact": get_vendor_contact(),
     }
+
+
+@router.put("/seller/contact")
+def seller_update_vendor_contact(payload: VendorContactPayload, request: Request):
+    _require_local_seller(request)
+    saved = save_vendor_contact(
+        admin_name=payload.admin_name,
+        phone_zalo=payload.phone_zalo,
+        contact_link=payload.contact_link,
+        support_note=payload.support_note,
+    )
+    return {"success": True, "vendor_contact": saved}
 
 
 @router.post("/license/issue")
@@ -261,8 +288,37 @@ def seller_issue_commercial_license(payload: LicenseIssuePayload, request: Reque
         customer_name=payload.customer_name,
         plan=payload.plan,
         duration_days=payload.duration_days,
+        duration_seconds=payload.duration_seconds,
     )
     return {"success": True, "issued": issued}
+
+
+@router.post("/license/prepare-package")
+def seller_prepare_commercial_package(payload: CommercialExportPayload, request: Request):
+    _require_local_seller(request)
+    _, zip_filename = build_commercial_package_zip(
+        selected_demo_profiles=payload.demo_profiles
+    )
+    return {
+        "success": True,
+        "filename": zip_filename,
+        "download_url": f"/api/license/download-package/{zip_filename}",
+    }
+
+
+@router.get("/license/download-package/{filename}")
+def seller_download_prepared_package(filename: str, request: Request):
+    _require_local_seller(request)
+    safe_name = os.path.basename(filename)
+    zip_path = os.path.abspath(os.path.join(EXPORTS_DIR, safe_name))
+    if not zip_path.startswith(os.path.abspath(EXPORTS_DIR)) or not os.path.isfile(zip_path):
+        raise HTTPException(status_code=404, detail="Không tìm thấy bản đóng gói yêu cầu.")
+    return FileResponse(
+        zip_path,
+        media_type="application/zip",
+        filename=safe_name,
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+    )
 
 
 @router.post("/license/export-package")
@@ -277,6 +333,19 @@ def seller_export_commercial_package(payload: CommercialExportPayload, request: 
         filename=zip_filename,
         headers={"Content-Disposition": f'attachment; filename="{zip_filename}"'},
     )
+
+
+@router.post("/desktop/shortcut")
+def create_desktop_shortcut_endpoint(request: Request):
+    if not _is_loopback_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Chỉ có thể tạo biểu tượng Desktop trực tiếp trên máy chủ cài ứng dụng.",
+        )
+    from .desktop_app import create_windows_desktop_shortcut
+
+    lnk_path = create_windows_desktop_shortcut()
+    return {"success": True, "shortcut_path": lnk_path}
 
 
 @router.post("/text/split-story")
