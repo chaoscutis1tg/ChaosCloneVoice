@@ -156,6 +156,8 @@ export default function VoiceStudio() {
     ready: false,
     loading: true,
     acceleration_mode: 'cpu',
+    lan_allowed: true,
+    deployment_mode: 'web_lan',
     lan_urls: [],
     hardware_notice: '',
     cached_prompts: 0,
@@ -398,6 +400,8 @@ export default function VoiceStudio() {
         ready: Boolean(data.ready),
         loading: Boolean(data.loading),
         acceleration_mode: data.acceleration_mode || 'cpu',
+        lan_allowed: data.lan_allowed !== false,
+        deployment_mode: data.deployment_mode || 'web_lan',
         lan_urls: Array.isArray(data.lan_urls) ? data.lan_urls : [],
         hardware_notice: data.hardware_notice || '',
         cached_prompts: data.cached_prompts || 0,
@@ -747,7 +751,7 @@ export default function VoiceStudio() {
     if (
       !text.trim() ||
       (!['dialogue', 'srt'].includes(scriptMode) && !isCreatingProfile && !selectedProfile) ||
-      (isCreatingProfile && !file)
+      (isCreatingProfile && (!file || !voiceConsent))
     ) {
       return;
     }
@@ -1399,7 +1403,7 @@ export default function VoiceStudio() {
                   isJobRunning ||
                   !text.trim() ||
                   (!['dialogue', 'srt'].includes(scriptMode) && !isCreatingProfile && !selectedProfile) ||
-                  (isCreatingProfile && !file)
+                  (isCreatingProfile && (!file || !voiceConsent))
                 }
               >
                 {isJobRunning ? (
@@ -1417,13 +1421,15 @@ export default function VoiceStudio() {
                     ? currentJob?.total_items > 1
                       ? `Đang xử lý (${currentJob.completed_items}/${currentJob.total_items})...`
                       : 'Đang tổng hợp sóng âm AI...'
-                    : scriptMode === 'srt'
-                      ? `Lồng Tiếng Khớp .SRT (${srtCueCount || ''} câu)`
-                      : scriptMode === 'dialogue'
-                        ? `Kết xuất Hội Thoại (${scriptLinesCount || ''} câu)`
-                        : scriptMode === 'batch'
-                          ? `Kết xuất ${scriptLinesCount || ''} Câu Hàng Loạt`
-                          : 'Tạo Giọng Thoại AI'}
+                    : isCreatingProfile && file && !voiceConsent
+                      ? 'Tích ô cam kết giọng mẫu ở Bước 1 để Tạo Giọng'
+                      : scriptMode === 'srt'
+                        ? `Lồng Tiếng Khớp .SRT (${srtCueCount || ''} câu)`
+                        : scriptMode === 'dialogue'
+                          ? `Kết xuất Hội Thoại (${scriptLinesCount || ''} câu)`
+                          : scriptMode === 'batch'
+                            ? `Kết xuất ${scriptLinesCount || ''} Câu Hàng Loạt`
+                            : 'Tạo Giọng Thoại AI'}
                 </span>
               </button>
             </div>

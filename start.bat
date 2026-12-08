@@ -96,7 +96,7 @@ REM Nhan dien che do phien ban: Ban Ung Dung (Chi 1 May 127.0.0.1) vs Ban Web Ma
 set "BIND_HOST=0.0.0.0"
 set "CHAOS_RUNTIME_MODE=web_lan"
 if exist "%~dp0backend-omni\app\edition_mode.json" (
-    findstr /I /C:"\"desktop\"" "%~dp0backend-omni\app\edition_mode.json" >nul 2>&1
+    findstr /I /C:"desktop" "%~dp0backend-omni\app\edition_mode.json" >nul 2>&1
     if not errorlevel 1 (
         if exist "%~dp0ChaoStudio.exe" (
             echo [+] Dang khoi dong cua so Ung dung ChaoStudio ^(Che do 1 May doc lap^)...

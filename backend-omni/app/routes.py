@@ -361,6 +361,11 @@ def create_desktop_shortcut_endpoint(request: Request):
             status_code=403,
             detail="Chỉ có thể tạo biểu tượng Desktop trực tiếp trên máy chủ cài ứng dụng.",
         )
+    if not os.path.isfile(DESKTOP_EXE_FILE):
+        raise HTTPException(
+            status_code=400,
+            detail="Bản Web Mạng LAN khởi chạy qua start.bat (không sử dụng file ứng dụng Desktop riêng).",
+        )
     from .desktop_app import create_windows_desktop_shortcut
 
     lnk_path = create_windows_desktop_shortcut()

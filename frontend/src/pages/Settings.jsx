@@ -507,7 +507,17 @@ export default function Settings() {
           >
             <HardDrive size={16} color="#38bdf8" style={{ flexShrink: 0 }} />
             <span>
-              Đường dẫn chia sẻ mạng nội bộ sẽ tự động hiển thị ngay khi máy chủ <strong>start.bat</strong> hoạt động.
+              {isOnline ? (
+                <>
+                  Đường dẫn chia sẻ mạng nội bộ sẽ tự động hiển thị khi kích hoạt License Key gói{' '}
+                  <strong>Bản Web Mạng LAN</strong> trên máy chủ này.
+                </>
+              ) : (
+                <>
+                  Đường dẫn chia sẻ mạng nội bộ sẽ tự động hiển thị ngay khi máy chủ{' '}
+                  <strong>start.bat</strong> hoạt động.
+                </>
+              )}
             </span>
           </div>
         )}

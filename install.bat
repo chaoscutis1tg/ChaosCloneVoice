@@ -134,7 +134,7 @@ REM ===================================================================
 REM  [4/4] CAU HINH MANG THEO PHIEN BAN (BAN APP 1 MAY vs BAN WEB MANG LAN)
 REM ===================================================================
 if exist "%~dp0backend-omni\app\edition_mode.json" (
-    findstr /I /C:"\"desktop\"" "%~dp0backend-omni\app\edition_mode.json" >nul 2>&1
+    findstr /I /C:"desktop" "%~dp0backend-omni\app\edition_mode.json" >nul 2>&1
     if not errorlevel 1 (
         echo.
         echo [4/4] Cau hinh che do Ung dung Ca nhan ^(1 May doc lap - Bao mat cuc bo 127.0.0.1^)...

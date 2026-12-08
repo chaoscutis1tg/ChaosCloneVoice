@@ -379,6 +379,8 @@ def verify_license_key(
                 "plan": plan_key,
                 "plan_label": "Đã hết hạn",
                 "previous_plan_label": resolved_plan_label,
+                "scope": scope_key,
+                "scope_label": SCOPE_LABELS[scope_key],
                 "expires_at": exp_ts,
                 "expires_date_vn": exp_date_vn,
                 "reason": (
@@ -612,16 +614,24 @@ if __name__ == "__main__":
     p_issue = sub.add_parser("issue", help="Cấp Mã Bản Quyền mới cho khách hàng")
     p_issue.add_argument("--hwid", required=True, help="Mã thiết bị khách gửi (VD: CS-8A4F-29D1-E7C0 hoặc ANY)")
     p_issue.add_argument("--customer", default="Khách hàng ChaoStudio", help="Tên khách hàng / đơn vị mua")
-    p_issue.add_argument("--plan", default="lifetime", choices=["trial", "monthly", "yearly", "lifetime"])
+    p_issue.add_argument("--plan", default="lifetime", choices=["trial", "monthly", "yearly", "custom", "lifetime"])
+    p_issue.add_argument("--scope", default="single_pc", choices=["single_pc", "lan_server"])
     p_issue.add_argument("--days", type=int, default=None, help="Số ngày tùy chỉnh (0 = Vĩnh viễn)")
 
     args = parser.parse_args()
     if args.cmd == "hwid":
         print(get_machine_hwid())
     elif args.cmd == "issue":
-        res = issue_license_key(args.hwid, customer_name=args.customer, plan=args.plan, duration_days=args.days)
+        res = issue_license_key(
+            args.hwid,
+            customer_name=args.customer,
+            plan=args.plan,
+            scope=args.scope,
+            duration_days=args.days,
+        )
         print(f"Khach hang : {res['customer_name']}")
         print(f"Ma may     : {res['hwid']}")
+        print(f"Phien ban  : {res['scope_label']}")
         print(f"Goi        : {res['plan_label']}")
         print(f"License Key:\n{res['license_key']}")
     else:

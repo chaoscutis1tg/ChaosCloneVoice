@@ -8,7 +8,7 @@
  * ============================================================================
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Wifi, Copy, Check, AlertTriangle, X, Trash2, Loader2, History } from 'lucide-react';
 import { copyTextSafe } from '../services/api';
 
@@ -22,7 +22,25 @@ export default function StudioHeader({
 }) {
   const [copied, setCopied] = useState(false);
   const [dismissedHwNotice, setDismissedHwNotice] = useState(false);
-  const primaryLanUrl = serverStatus?.lan_urls?.[0] || '';
+  const [previewEdition, setPreviewEdition] = useState(() => window.__chaos_preview_edition || '');
+
+  useEffect(() => {
+    const onPreviewChange = (ev) => setPreviewEdition(ev.detail || '');
+    window.addEventListener('chaostudio-preview-changed', onPreviewChange);
+    return () => window.removeEventListener('chaostudio-preview-changed', onPreviewChange);
+  }, []);
+
+  const isDesktopSinglePc =
+    previewEdition === 'desktop'
+      ? true
+      : previewEdition === 'web_lan'
+        ? false
+        : Boolean(
+            serverStatus &&
+              (serverStatus.lan_allowed === false || serverStatus.deployment_mode === 'desktop')
+          );
+
+  const primaryLanUrl = !isDesktopSinglePc ? serverStatus?.lan_urls?.[0] || '' : '';
   const hwNotice = serverStatus?.hardware_notice || '';
 
   const handleCopyLan = async () => {
