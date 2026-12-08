@@ -18,35 +18,73 @@ MODULE: packager.py (Trình Biên Dịch & Mã Hóa Kín 100% Nhị Phân Vào 1
 ================================================================================
 """
 
+import argparse
 import base64
 import hashlib
 import hmac
 import json
 import marshal
 import os
+import re
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import zipfile
 import zlib
 from typing import Dict, List, Optional, Tuple
 
-from fastapi import HTTPException
+if __package__ in (None, ""):
+    sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+    from app.config import (
+        APP_ICON_FILE,
+        BACKEND_DIR,
+        BRAND_NAME,
+        FRONTEND_DIST_DIR,
+        PRODUCTION_DESKTOP_DIR,
+        PRODUCTION_WEB_LAN_DIR,
+        PROJECT_ROOT,
+        SAMPLES_DIR,
+        VENDOR_CONTACT_FILE,
+    )
+    from app.text_processor import DEFAULT_PRONUNCIATION_ENTRIES
+else:
+    from .config import (
+        APP_ICON_FILE,
+        BACKEND_DIR,
+        BRAND_NAME,
+        FRONTEND_DIST_DIR,
+        PRODUCTION_DESKTOP_DIR,
+        PRODUCTION_WEB_LAN_DIR,
+        PROJECT_ROOT,
+        SAMPLES_DIR,
+        VENDOR_CONTACT_FILE,
+    )
+    from .text_processor import DEFAULT_PRONUNCIATION_ENTRIES
 
-from .config import (
-    APP_ICON_FILE,
-    BACKEND_DIR,
-    BRAND_NAME,
-    FRONTEND_DIST_DIR,
-    PRODUCTION_DESKTOP_DIR,
-    PRODUCTION_WEB_LAN_DIR,
-    PROJECT_ROOT,
-    SAMPLES_DIR,
-)
-from .engine import voice_engine
-from .licensing import get_vendor_contact, is_seller_machine
-from .text_processor import DEFAULT_PRONUNCIATION_ENTRIES
+
+def _read_vendor_contact_safe() -> Dict[str, str]:
+    default_vc = {
+        "admin_name": "Admin ChaoStudio",
+        "phone_zalo": "",
+        "contact_link": "",
+        "support_note": "Liên hệ Admin kèm Mã Thiết Bị bên trên để nhận hoặc gia hạn License Key mới.",
+    }
+    if os.path.isfile(VENDOR_CONTACT_FILE):
+        try:
+            with open(VENDOR_CONTACT_FILE, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                return {
+                    "admin_name": str(raw.get("admin_name") or default_vc["admin_name"]).strip()[:80],
+                    "phone_zalo": str(raw.get("phone_zalo") or "").strip()[:80],
+                    "contact_link": str(raw.get("contact_link") or "").strip()[:160],
+                    "support_note": str(raw.get("support_note") or default_vc["support_note"]).strip()[:240],
+                }
+        except Exception:
+            pass
+    return default_vc
 
 CSC_COMPILER_PATH = r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 
@@ -248,7 +286,7 @@ def _build_encrypted_core_pak(
         "defaults": {
             "demo_profiles": demo_profiles_out,
             "pronunciation_dict": {"entries": DEFAULT_PRONUNCIATION_ENTRIES},
-            "vendor_contact": get_vendor_contact(),
+            "vendor_contact": _read_vendor_contact_safe(),
         },
     }
     raw_json = json.dumps(vault_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -1298,9 +1336,8 @@ def _compile_standalone_customer_exe(
 ) -> None:
     """Biên dịch file `.EXE` độc lập nhúng toàn bộ gói lõi đã mã hóa 256-bit `core.pak`."""
     if not os.path.isfile(CSC_COMPILER_PATH):
-        raise HTTPException(
-            status_code=500,
-            detail="Không tìm thấy trình biên dịch hệ thống Windows (.NET Framework csc.exe).",
+        raise RuntimeError(
+            "Không tìm thấy trình biên dịch hệ thống Windows (.NET Framework csc.exe)."
         )
 
     pak_bytes, key_masked, mask32 = _build_encrypted_core_pak(mode_clean, demo_profiles_out)
@@ -1387,6 +1424,9 @@ def build_commercial_package_zip(
     - `package_mode == 'web_lan'` -> `production/Ban_Web_Mang_LAN/ChaoStudio_Ban_Web_Mang_LAN.zip`
       (Chỉ gồm `ChaoStudio_WebLAN.exe` + `README.md` [+ `samples/*.wav` nếu tặng kèm giọng Demo]).
     """
+    from fastapi import HTTPException
+    from .licensing import is_seller_machine
+
     if not is_seller_machine():
         raise HTTPException(
             status_code=403,
@@ -1418,8 +1458,11 @@ def build_commercial_package_zip(
     tmp_zip_path = f"{out_zip_path}.tmp"
     root_arc = BRAND_NAME
 
-    all_profiles = voice_engine.load_profiles()
     wanted_names = set(selected_demo_profiles or [])
+    all_profiles: Dict = {}
+    if wanted_names:
+        from .engine import voice_engine
+        all_profiles = voice_engine.load_profiles()
     demo_profiles_out: Dict[str, Dict] = {}
     demo_wav_files: set[str] = set()
 
@@ -1477,3 +1520,88 @@ def build_both_production_packages(
     build_commercial_package_zip(selected_demo_profiles=selected_demo_profiles, package_mode="desktop")
     build_commercial_package_zip(selected_demo_profiles=selected_demo_profiles, package_mode="web_lan")
     return get_production_packages_status()
+
+
+def build_ci_release_assets(version_tag: str, out_dir: str) -> Dict[str, str]:
+    """
+    Chế độ đóng gói tự động trên GitHub Actions (`windows-latest` — chỉ dùng thư viện chuẩn Python 3.10 + `.NET csc.exe`):
+    Tạo 2 gói `.ZIP` mã hóa 256-bit (không lộ bất kỳ file mã nguồn hay giọng mẫu riêng tư nào),
+    kèm bảng băm `SHA256SUMS.txt` và nội dung ghi chú phát hành `RELEASE_NOTES.md` gắn lên GitHub Releases.
+    """
+    dist_index = os.path.join(FRONTEND_DIST_DIR, "index.html")
+    if not os.path.isfile(dist_index):
+        raise RuntimeError(f"Chưa tìm thấy frontend/dist/index.html tại {dist_index}. Hãy chạy npm run build trước.")
+
+    clean_ver = re.sub(r"[^A-Za-z0-9._-]", "", (version_tag or "v3.0.0").strip()) or "v3.0.0"
+    os.makedirs(out_dir, exist_ok=True)
+    root_arc = BRAND_NAME
+
+    specs = [
+        ("desktop", "ChaoStudio.exe", f"{BRAND_NAME}-Ban-Ung-Dung-1May-{clean_ver}.zip", CUSTOMER_README_DESKTOP),
+        ("web_lan", "ChaoStudio_WebLAN.exe", f"{BRAND_NAME}-Ban-Web-Mang-LAN-{clean_ver}.zip", CUSTOMER_README_WEB_LAN),
+    ]
+
+    built_files: List[Tuple[str, str, str, float]] = []
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        for mode_clean, exe_name, zip_name, readme_txt in specs:
+            exe_out = os.path.join(tmp_dir, exe_name)
+            _compile_standalone_customer_exe(
+                mode_clean=mode_clean,
+                demo_profiles_out={},
+                out_exe_path=exe_out,
+            )
+            zip_out = os.path.join(out_dir, zip_name)
+            with zipfile.ZipFile(zip_out, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.write(exe_out, arcname=f"{root_arc}/{exe_name}")
+                zf.writestr(f"{root_arc}/README.md", readme_txt.encode("utf-8"))
+
+            with open(zip_out, "rb") as f:
+                sha256_hex = hashlib.sha256(f.read()).hexdigest()
+            size_kb = round(os.path.getsize(zip_out) / 1024.0, 1)
+            built_files.append((mode_clean, zip_name, sha256_hex, size_kb))
+
+    sums_path = os.path.join(out_dir, "SHA256SUMS.txt")
+    with open(sums_path, "w", encoding="utf-8") as f:
+        for _, zname, digest, _ in built_files:
+            f.write(f"{digest}  {zname}\n")
+
+    desk_info = built_files[0]
+    web_info = built_files[1]
+    notes_md = (
+        f"## {BRAND_NAME} {clean_ver} — Bản Phát Hành Thương Mại Chính Thức\n\n"
+        f"Tải trực tiếp bộ cài `.ZIP` phù hợp với nhu cầu sử dụng ở mục **Assets** bên dưới:\n\n"
+        f"| Gói tải về (Assets) | Phiên bản & Phạm vi sử dụng | Cách mở sử dụng |\n"
+        f"| :--- | :--- | :--- |\n"
+        f"| **`{desk_info[1]}`** (`{desk_info[3]} KB`) | **Bản Ứng Dụng Cá Nhân (Chỉ 1 Máy)** — Khóa bảo mật cục bộ trên 1 máy tính duy nhất | Giải nén & nhấp đúp **`ChaoStudio.exe`** (Lần đầu tự hiện giao diện cài đặt 1 lần duy nhất rồi mở thẳng App) |\n"
+        f"| **`{web_info[1]}`** (`{web_info[3]} KB`) | **Bản Web Phòng Thu (Mạng LAN Đa Máy)** — Chia sẻ cho nhiều máy tính & điện thoại cùng mạng nội bộ | Giải nén & nhấp đúp **`ChaoStudio_WebLAN.exe`** trên máy chủ để phát Web nội bộ cổng `5173` |\n\n"
+        f"### Mã kiểm tra toàn vẹn (SHA-256)\n"
+        f"```text\n"
+        f"{desk_info[2]}  {desk_info[1]}\n"
+        f"{web_info[2]}  {web_info[1]}\n"
+        f"```\n"
+    )
+    notes_path = os.path.join(out_dir, "RELEASE_NOTES.md")
+    with open(notes_path, "w", encoding="utf-8") as f:
+        f.write(notes_md)
+
+    return {
+        "version": clean_ver,
+        "desktop_zip": os.path.join(out_dir, desk_info[1]),
+        "web_lan_zip": os.path.join(out_dir, web_info[1]),
+        "sha256_file": sums_path,
+        "release_notes": notes_path,
+    }
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=f"{BRAND_NAME} Commercial Binary Release Builder")
+    parser.add_argument("--ci-release", action="store_true", help="Build encrypted .ZIP assets for GitHub Releases")
+    parser.add_argument("--version", default="v3.0.0", help="Release version tag (e.g. v3.0.1)")
+    parser.add_argument("--out-dir", default="release_assets", help="Output folder for GitHub Release assets")
+    args = parser.parse_args()
+
+    if args.ci_release:
+        result = build_ci_release_assets(version_tag=args.version, out_dir=os.path.abspath(args.out_dir))
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        parser.print_help()

@@ -1,0 +1,134 @@
+name: ChaoStudio Release (.ZIP Assets)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Phiên bản phát hành (VD: v3.1.0 — để trống sẽ tự tăng v3.0.x)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: chaostudio-release-pipeline
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish-release:
+    name: Build Encrypted .EXE & Publish GitHub Release (.ZIP)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout source repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build Production Frontend UI
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Setup Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Resolve Release Version Tag & Compile Encrypted .ZIP Assets
+        id: pkg
+        shell: pwsh
+        run: |
+          $inputVer = "${{ github.event.inputs.version }}".Trim()
+          if ($inputVer -ne "") {
+            if (-not $inputVer.StartsWith("v")) { $inputVer = "v$inputVer" }
+            $tag = $inputVer
+          } else {
+            $tag = "v3.0.${{ github.run_number }}"
+          }
+
+          $outDir = Join-Path $env:RUNNER_TEMP "chaostudio_release_$tag"
+          python backend/app/packager.py --ci-release --version $tag --out-dir $outDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "out_dir=$outDir" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Get-ChildItem $outDir | Select-Object Name, Length
+
+      - name: Create Code-Free Release Tag & Publish GitHub Release (.ZIP Assets)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REL_TAG: ${{ steps.pkg.outputs.tag }}
+          OUT_DIR: ${{ steps.pkg.outputs.out_dir }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # Tạo nhánh phát hành độc lập chỉ chứa hướng dẫn tải .ZIP (để mục Source code (zip) trên Release KHÔNG chứa mã nguồn & mẫu .wav riêng)
+          git checkout --orphan "clean-release-$env:REL_TAG"
+          git rm -rf --quiet .
+
+          $publicReadme = @(
+            "# ChaoStudio $env:REL_TAG — Tải Bộ Cài Chính Thức",
+            "",
+            "Vui lòng tải file **.ZIP** cài đặt ở mục **Assets** ngay trên trang Release:",
+            "- **ChaoStudio-Ban-Ung-Dung-1May-$env:REL_TAG.zip**: Bản Ứng Dụng Cá Nhân (Chỉ 1 Máy — Giải nén & bấm ChaoStudio.exe là dùng ngay).",
+            "- **ChaoStudio-Ban-Web-Mang-LAN-$env:REL_TAG.zip**: Bản Web Phòng Thu (Chia sẻ nhiều máy tính & điện thoại qua Mạng LAN)."
+          ) -join "`n"
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "README.md"), $publicReadme, [System.Text.UTF8Encoding]::new($false))
+
+          git add README.md
+          git commit --quiet -m "release: ChaoStudio $env:REL_TAG binary distribution"
+          git tag -f "$env:REL_TAG"
+          git push origin "refs/tags/$env:REL_TAG" --force
+
+          $assets = @(Get-ChildItem -LiteralPath $env:OUT_DIR -File | Where-Object { $_.Extension -eq ".zip" -or $_.Name -eq "SHA256SUMS.txt" } | ForEach-Object { $_.FullName })
+          if ($assets.Count -lt 2) { throw "Khong tim thay file .ZIP de phat hanh!" }
+          $notesFile = Join-Path $env:OUT_DIR "RELEASE_NOTES.md"
+
+          $exists = gh release view "$env:REL_TAG" 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload "$env:REL_TAG" @assets --clobber
+            gh release edit "$env:REL_TAG" --title "ChaoStudio $env:REL_TAG" --notes-file "$notesFile" --latest
+          } else {
+            gh release create "$env:REL_TAG" @assets `
+              --title "ChaoStudio $env:REL_TAG" `
+              --notes-file "$notesFile" `
+              --latest
+          }
+
+      - name: Optional Mirror to Public Download-Only Repository (Keep Source Repo Private)
+        if: ${{ env.PUBLIC_REPO != '' && env.PUBLIC_TOKEN != '' }}
+        shell: pwsh
+        env:
+          PUBLIC_REPO: ${{ secrets.PUBLIC_RELEASE_REPO }}
+          PUBLIC_TOKEN: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
+          REL_TAG: ${{ steps.pkg.outputs.tag }}
+          OUT_DIR: ${{ steps.pkg.outputs.out_dir }}
+        run: |
+          $env:GH_TOKEN = $env:PUBLIC_TOKEN
+          $assets = @(Get-ChildItem -LiteralPath $env:OUT_DIR -File | Where-Object { $_.Extension -eq ".zip" -or $_.Name -eq "SHA256SUMS.txt" } | ForEach-Object { $_.FullName })
+          $notesFile = Join-Path $env:OUT_DIR "RELEASE_NOTES.md"
+
+          $exists = gh release view "$env:REL_TAG" --repo "$env:PUBLIC_REPO" 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload "$env:REL_TAG" @assets --repo "$env:PUBLIC_REPO" --clobber
+            gh release edit "$env:REL_TAG" --repo "$env:PUBLIC_REPO" --title "ChaoStudio $env:REL_TAG" --notes-file "$notesFile" --latest
+          } else {
+            gh release create "$env:REL_TAG" @assets `
+              --repo "$env:PUBLIC_REPO" `
+              --title "ChaoStudio $env:REL_TAG" `
+              --notes-file "$notesFile" `
+              --latest
+          }

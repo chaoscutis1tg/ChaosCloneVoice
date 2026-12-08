@@ -25,3 +25,13 @@
        - `production/Ban_Web_Mang_LAN/ChaoStudio_Ban_Web_Mang_LAN.zip` (Chỉ chứa **`ChaoStudio_WebLAN.exe`** + `README.md`).
      - Bạn có thể bấm **`Cập Nhật Cả 2 Bản Vào Thư Mục production/`** để làm mới đồng thời cả 2 gói hoặc tải lẻ từng gói trực tiếp trên giao diện.
 2. Trên góc trái thanh Header của máy Quản trị, bạn có thể bấm **`🖥 Xem App (1 Máy)`** hoặc **`🌐 Xem Web (LAN)`** bất cứ lúc nào để xem trước trực tiếp giao diện của từng bản phát hành.
+
+---
+
+## 3. Tự Động Phát Hành File `.ZIP` Lên Mục Releases Của GitHub
+
+Dự án đã tích hợp sẵn quy trình tự động hóa GitHub Actions (`.github/workflows/release.yml`):
+- Mỗi khi bạn đẩy bản cập nhật mới lên nhánh `main` (`git push origin main` hoặc bấm **Sync/Push**), GitHub tự động biên dịch & mã hóa 256-bit cả 2 bộ cài rồi xuất bản trang **Releases (`Latest`)** kèm 2 file `.ZIP` trong mục **Assets**:
+  - `ChaoStudio-Ban-Ung-Dung-1May-v3.0.x.zip`
+  - `ChaoStudio-Ban-Web-Mang-LAN-v3.0.x.zip`
+- Tag phát hành được tạo trên nhánh phân phối sạch (không đính kèm mã nguồn hay mẫu giọng `.wav` riêng vào `Source code (zip)`). Để bảo mật tuyệt đối mã nguồn nhánh `main`, nếu bạn để kho code chính ở chế độ **Private**, bạn có thể tạo thêm 1 kho **Public** rỗng cho khách tải và khai báo `PUBLIC_RELEASE_REPO` + `PUBLIC_RELEASE_TOKEN` trong *GitHub Settings -> Secrets and variables -> Actions* để hệ thống tự đẩy file `.ZIP` sang trang Releases công khai đó.
