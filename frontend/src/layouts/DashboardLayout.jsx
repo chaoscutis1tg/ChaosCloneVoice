@@ -194,7 +194,7 @@ export default function DashboardLayout({ children }) {
             }}
           >
             <img
-              src="/favicon.svg"
+              src="/logo-icon.png"
               alt="ChaoStudio"
               style={{ width: '36px', height: '36px', display: 'block' }}
             />

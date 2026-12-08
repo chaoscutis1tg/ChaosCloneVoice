@@ -183,19 +183,29 @@ SPLASH_HTML = """<!DOCTYPE html>
 </head>
 <body>
   <div class="box">
-    <svg width="68" height="68" viewBox="0 0 64 64" fill="none" style="filter: drop-shadow(0 8px 22px rgba(14,165,233,0.35));">
-      <rect x="2" y="2" width="60" height="60" rx="15" fill="#09213a" stroke="#38bdf8" stroke-opacity="0.5" stroke-width="1.5"/>
-      <path d="M18.5 21.5a16 16 0 0 0 0 14" stroke="#2dd4bf" stroke-width="2.7" stroke-linecap="round"/>
-      <path d="M45.5 21.5a16 16 0 0 1 0 14" stroke="#2dd4bf" stroke-width="2.7" stroke-linecap="round"/>
-      <path d="M13 17.5a22.5 22.5 0 0 0 0 22" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round"/>
-      <path d="M51 17.5a22.5 22.5 0 0 1 0 22" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round"/>
-      <rect x="25" y="14" width="14" height="23" rx="7" fill="#e0f2fe"/>
-      <rect x="25" y="27.2" width="14" height="2.4" fill="#14b8a6"/>
-      <rect x="28.3" y="18.2" width="7.4" height="1.5" rx="0.75" fill="#09233e"/>
-      <rect x="28.3" y="21.2" width="7.4" height="1.5" rx="0.75" fill="#09233e"/>
-      <rect x="28.3" y="24.2" width="7.4" height="1.5" rx="0.75" fill="#09233e"/>
-      <path d="M21.5 29.5a10.5 10.5 0 0 0 21 0" stroke="#bae6fd" stroke-width="2.8" stroke-linecap="round"/>
-      <path d="M32 40v8.5M24.5 48.5h15" stroke="#bae6fd" stroke-width="2.8" stroke-linecap="round"/>
+    <svg width="72" height="72" viewBox="0 0 64 64" fill="none" style="filter: drop-shadow(0 10px 26px rgba(14,165,233,0.38));">
+      <defs>
+        <linearGradient id="sC" x1="12" y1="12" x2="48" y2="54" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#e0f2fe"/>
+          <stop offset="45%" stop-color="#38bdf8"/>
+          <stop offset="100%" stop-color="#0284c7"/>
+        </linearGradient>
+        <linearGradient id="sP" x1="26" y1="16" x2="38" y2="48" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#f0fdfa"/>
+          <stop offset="55%" stop-color="#5eead4"/>
+          <stop offset="100%" stop-color="#14b8a6"/>
+        </linearGradient>
+      </defs>
+      <rect x="2" y="2" width="60" height="60" rx="15" fill="#061222" stroke="#38bdf8" stroke-opacity="0.58" stroke-width="1.6"/>
+      <path d="M34.5 14.2A18 18 0 1 0 47.2 41.5" stroke="url(#sC)" stroke-width="5.2" stroke-linecap="round"/>
+      <g transform="rotate(-17 32 32)">
+        <line x1="24" y1="28" x2="24" y2="36" stroke="url(#sP)" stroke-width="3.6" stroke-linecap="round"/>
+        <line x1="30.8" y1="21" x2="30.8" y2="42.5" stroke="url(#sP)" stroke-width="4.2" stroke-linecap="round"/>
+        <line x1="37.8" y1="24.5" x2="37.8" y2="40" stroke="url(#sP)" stroke-width="3.9" stroke-linecap="round"/>
+        <line x1="44.5" y1="28.5" x2="44.5" y2="36" stroke="url(#sP)" stroke-width="3.3" stroke-linecap="round"/>
+      </g>
+      <path d="M47 12.2c0 3.2 1.5 4.7 4.7 4.7-3.2 0-4.7 1.5-4.7 4.7 0-3.2-1.5-4.7-4.7-4.7 3.2 0 4.7-1.5 4.7-4.7Z" fill="#ecfeff"/>
+      <path d="M52.3 21.1c0 1.6.8 2.4 2.4 2.4-1.6 0-2.4.8-2.4 2.4 0-1.6-.8-2.4-2.4-2.4 1.6 0 2.4-.8 2.4-2.4Z" fill="#99f6e4"/>
     </svg>
     <div>
       <h1>ChaoStudio</h1>
