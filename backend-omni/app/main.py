@@ -34,8 +34,16 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .config import APP_VERSION, BRAND_NAME, DEFAULT_APP_PORT, FRONTEND_DIST_DIR, LOGS_DIR
+from .config import (
+    APP_VERSION,
+    BRAND_NAME,
+    DEFAULT_APP_PORT,
+    FRONTEND_DIST_DIR,
+    LOGS_DIR,
+    get_deployment_mode,
+)
 from .engine import voice_engine
+from .licensing import is_lan_sharing_allowed
 from .network import (
     apply_cuda_cpu_fallback_guard,
     configure_lan_cors,
@@ -70,6 +78,18 @@ def create_app() -> FastAPI:
 
     @application.middleware("http")
     async def _security_headers_middleware(request: Request, call_next):
+        # Chốt chặn tầng mạng: Bản Ứng Dụng (1 Máy) hoặc Key 1 Máy TUYỆT ĐỐI từ chối truy cập từ máy khác trong LAN
+        client_ip = (request.client.host if request.client else "") or ""
+        if client_ip not in ("127.0.0.1", "::1", "localhost", "") and not is_lan_sharing_allowed():
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "detail": (
+                        f"Bản Ứng Dụng {BRAND_NAME} chỉ cho phép sử dụng trực tiếp trên 1 máy tính duy nhất. "
+                        "Vui lòng sử dụng Bản Web Mạng LAN để truy cập từ nhiều thiết bị."
+                    )
+                },
+            )
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
@@ -90,7 +110,8 @@ def create_app() -> FastAPI:
 
     @application.on_event("startup")
     def _on_startup() -> None:
-        ensure_multisubnet_firewall_rule(DEFAULT_APP_PORT)
+        if get_deployment_mode() != "desktop":
+            ensure_multisubnet_firewall_rule(DEFAULT_APP_PORT)
         voice_engine.start_background_load()
 
     assets_dir = os.path.join(FRONTEND_DIST_DIR, "assets")

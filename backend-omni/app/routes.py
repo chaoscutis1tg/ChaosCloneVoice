@@ -40,6 +40,7 @@ from .config import (
     EXPORTS_DIR,
     MAX_UPLOAD_BYTES,
     SAMPLES_DIR,
+    get_deployment_mode,
 )
 from .engine import voice_engine
 from .job_manager import job_manager
@@ -51,6 +52,7 @@ from .licensing import (
     get_license_status,
     get_machine_hwid,
     get_vendor_contact,
+    is_lan_sharing_allowed,
     is_seller_machine,
     issue_license_key,
     require_commercial_access,
@@ -99,6 +101,7 @@ class LicenseIssuePayload(BaseModel):
     target_hwid: str
     customer_name: str = "Khách hàng ChaoStudio"
     plan: str = "lifetime"
+    scope: str = "single_pc"
     duration_days: Optional[int] = None
     duration_seconds: Optional[int] = None
 
@@ -121,6 +124,7 @@ class StorySplitPayload(BaseModel):
 
 class CommercialExportPayload(BaseModel):
     demo_profiles: List[str] = []
+    package_mode: str = "desktop"
 
 
 def _is_loopback_request(request: Request) -> bool:
@@ -191,12 +195,23 @@ async def get_system_status(request: Request):
     legal_status = get_legal_consent_status()
     is_unlocked = bool(lic_status.get("valid") and legal_status.get("accepted"))
     is_publisher_edition = bool(lic_status.get("is_seller_machine"))
+    dep_mode = get_deployment_mode()
+    lan_allowed = is_lan_sharing_allowed(lic_status)
+
+    if is_publisher_edition:
+        ed_label = "Bản Quản Trị & Phát Hành"
+    elif not lan_allowed or dep_mode == "desktop":
+        ed_label = "Bản Ứng Dụng • 1 Máy"
+    else:
+        ed_label = "Bản Web • Mạng LAN"
 
     return {
         "brand": BRAND_NAME,
         "version": APP_VERSION,
-        "edition": "publisher" if is_publisher_edition else "customer",
-        "edition_label": "Bản Quản Trị & Phát Hành" if is_publisher_edition else "Bản Người Dùng",
+        "edition": "publisher" if is_publisher_edition else ("desktop" if not lan_allowed else "web_lan"),
+        "edition_label": ed_label,
+        "deployment_mode": dep_mode,
+        "lan_allowed": lan_allowed,
         "ready": voice_engine.model is not None and not voice_engine.loading,
         "loading": voice_engine.loading,
         "error": f"Động cơ âm thanh {BRAND_NAME} chưa sẵn sàng. Vui lòng khởi động lại ứng dụng." if voice_engine.load_error else None,
@@ -204,14 +219,14 @@ async def get_system_status(request: Request):
         "hardware_accelerated": torch.cuda.is_available(),
         "hardware_name": voice_engine.gpu_info.get("gpu_name", ""),
         "hardware_notice": voice_engine.gpu_info.get("gpu_warning", ""),
-        "lan_ips": lan_ips if is_unlocked else [],
-        "lan_urls": lan_urls if is_unlocked else [],
+        "lan_ips": lan_ips if (is_unlocked and lan_allowed) else [],
+        "lan_urls": lan_urls if (is_unlocked and lan_allowed) else [],
         "lan_interfaces": (
             [
                 {"adapter": item["adapter"], "ip": item["ip"], "url": f"http://{item['ip']}:{port}"}
                 for item in lan_interfaces
             ]
-            if is_unlocked
+            if (is_unlocked and lan_allowed)
             else []
         ),
         "firewall": fw_status,
@@ -287,6 +302,7 @@ def seller_issue_commercial_license(payload: LicenseIssuePayload, request: Reque
         target_hwid=payload.target_hwid,
         customer_name=payload.customer_name,
         plan=payload.plan,
+        scope=payload.scope,
         duration_days=payload.duration_days,
         duration_seconds=payload.duration_seconds,
     )
@@ -297,11 +313,13 @@ def seller_issue_commercial_license(payload: LicenseIssuePayload, request: Reque
 def seller_prepare_commercial_package(payload: CommercialExportPayload, request: Request):
     _require_local_seller(request)
     _, zip_filename = build_commercial_package_zip(
-        selected_demo_profiles=payload.demo_profiles
+        selected_demo_profiles=payload.demo_profiles,
+        package_mode=payload.package_mode,
     )
     return {
         "success": True,
         "filename": zip_filename,
+        "package_mode": payload.package_mode,
         "download_url": f"/api/license/download-package/{zip_filename}",
     }
 
@@ -325,7 +343,8 @@ def seller_download_prepared_package(filename: str, request: Request):
 def seller_export_commercial_package(payload: CommercialExportPayload, request: Request):
     _require_local_seller(request)
     zip_path, zip_filename = build_commercial_package_zip(
-        selected_demo_profiles=payload.demo_profiles
+        selected_demo_profiles=payload.demo_profiles,
+        package_mode=payload.package_mode,
     )
     return FileResponse(
         zip_path,

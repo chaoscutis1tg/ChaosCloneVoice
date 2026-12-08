@@ -1,13 +1,13 @@
 /**
  * ============================================================================
- * MODULE: layouts/DashboardLayout.jsx (Khung Điều Hướng, Phân Biệt Phiên Bản & License Header)
+ * MODULE: layouts/DashboardLayout.jsx (Khung Điều Hướng & Phân Biệt 2 Bản Phát Hành)
  * ĐÂY LÀ MODULE GÌ:
- *   1. Phân biệt rõ ràng 2 phiên bản:
- *      - `Bản Quản Trị & Phát Hành` (chỉ có trên máy Chủ sở hữu tại localhost): Có nhãn
- *        nhận diện riêng, tab `Phát hành & Cấp Key` và nút `Xem thử Bản Người Dùng` 1 chạm.
- *      - `Bản Người Dùng` (bộ cài .ZIP phát hành cho khách): Giao diện người dùng thuần khiết,
- *        ẩn 100% công cụ tạo Key/đóng gói, bắt buộc nhập License Key mới mở khóa Phòng Thu.
- *   2. Nút `License` luôn hiển thị trên thanh Header để nhập/đổi/gỡ Key mọi lúc.
+ *   1. Tách biệt rõ 3 chế độ hiển thị:
+ *      - `Bản Quản Trị & Phát Hành` (chỉ có trên máy Chủ sở hữu tại localhost).
+ *      - `Bản Ứng Dụng • 1 Máy` (chạy App độc lập ChaoStudio.exe trên 1 máy, không LAN).
+ *      - `Bản Web • Mạng LAN` (chạy trên trình duyệt Web, chia sẻ nhiều máy trong mạng LAN).
+ *   2. Cho phép Chủ sở hữu bấm xem trước trực tiếp giao diện của cả 2 bản phát hành
+ *      (`Xem Bản App 1 Máy` | `Xem Bản Web LAN`) ngay trên thanh Header.
  * ============================================================================
  */
 
@@ -21,7 +21,8 @@ import {
   Lock,
   Award,
   Loader2,
-  Eye,
+  Monitor,
+  Globe,
   EyeOff,
 } from 'lucide-react';
 import { apiFetch } from '../services/api';
@@ -41,10 +42,24 @@ export default function DashboardLayout({ children }) {
   const [licenseInfo, setLicenseInfo] = useState(null);
   const [legalInfo, setLegalInfo] = useState(null);
   const [vendorContact, setVendorContact] = useState(null);
+  const [serverEditionInfo, setServerEditionInfo] = useState({
+    deployment_mode: 'web_lan',
+    lan_allowed: true,
+    edition_label: 'Bản Web • Mạng LAN',
+  });
   const [showLicenseModal, setShowLicenseModal] = useState(false);
 
-  // Cho phép Chủ sở hữu bật chế độ "Xem thử đúng giao diện Bản Người Dùng phát hành ra"
-  const [previewAsCustomer, setPreviewAsCustomer] = useState(false);
+  // '' (chế độ thật) | 'desktop' (mô phỏng Bản App 1 Máy) | 'web_lan' (mô phỏng Bản Web LAN)
+  const [previewEdition, setPreviewEdition] = useState('');
+
+  const broadcastPreviewMode = (mode) => {
+    setPreviewEdition(mode);
+    window.__chaos_preview_edition = mode;
+    window.dispatchEvent(new CustomEvent('chaostudio-preview-changed', { detail: mode }));
+    if (mode && location.pathname === '/seller') {
+      navigate('/');
+    }
+  };
 
   const syncGlobalStatus = useCallback(async () => {
     try {
@@ -55,6 +70,11 @@ export default function DashboardLayout({ children }) {
       if (data.license) setLicenseInfo(data.license);
       if (data.legal) setLegalInfo(data.legal);
       if (data.vendor_contact) setVendorContact(data.vendor_contact);
+      setServerEditionInfo({
+        deployment_mode: data.deployment_mode || 'web_lan',
+        lan_allowed: Boolean(data.lan_allowed),
+        edition_label: data.edition_label || 'Bản Web • Mạng LAN',
+      });
       setStatusLoaded(true);
     } catch {
       // Giữ trạng thái chờ nếu máy chủ đang khởi động
@@ -73,6 +93,11 @@ export default function DashboardLayout({ children }) {
           if (data.license) setLicenseInfo(data.license);
           if (data.legal) setLegalInfo(data.legal);
           if (data.vendor_contact) setVendorContact(data.vendor_contact);
+          setServerEditionInfo({
+            deployment_mode: data.deployment_mode || 'web_lan',
+            lan_allowed: Boolean(data.lan_allowed),
+            edition_label: data.edition_label || 'Bản Web • Mạng LAN',
+          });
           setStatusLoaded(true);
         }
       } catch {
@@ -99,10 +124,35 @@ export default function DashboardLayout({ children }) {
   }, []);
 
   const isRealPublisherMachine = Boolean(licenseInfo?.is_seller_machine);
-  const effectiveIsPublisher = isRealPublisherMachine && !previewAsCustomer;
+  const isSimulatingCustomer = isRealPublisherMachine && Boolean(previewEdition);
+  const effectiveIsPublisher = isRealPublisherMachine && !isSimulatingCustomer;
+
+  const simulatedScope =
+    previewEdition === 'desktop'
+      ? 'single_pc'
+      : previewEdition === 'web_lan'
+        ? 'lan_server'
+        : licenseInfo?.scope;
+
   const effectiveLicense = licenseInfo
-    ? { ...licenseInfo, is_seller_machine: effectiveIsPublisher }
+    ? {
+        ...licenseInfo,
+        is_seller_machine: effectiveIsPublisher,
+        scope: simulatedScope,
+        scope_label:
+          simulatedScope === 'single_pc'
+            ? 'Bản Ứng Dụng (Chỉ 1 Máy)'
+            : 'Bản Web (Mạng LAN Đa Máy)',
+      }
     : null;
+
+  const effectiveCustomerBadge = isSimulatingCustomer
+    ? previewEdition === 'desktop'
+      ? 'Bản Ứng Dụng • 1 Máy'
+      : 'Bản Web • Mạng LAN'
+    : !serverEditionInfo.lan_allowed || serverEditionInfo.deployment_mode === 'desktop'
+      ? 'Bản Ứng Dụng • 1 Máy'
+      : 'Bản Web • Mạng LAN';
 
   const isUnlocked = Boolean(licenseInfo?.valid && legalInfo?.accepted);
   const isExpired = Boolean(licenseInfo && !licenseInfo.valid && licenseInfo.state === 'expired');
@@ -120,18 +170,10 @@ export default function DashboardLayout({ children }) {
         ? 'License: Đã hết hạn • Nhập Key mới'
         : 'License: Chưa kích hoạt • Nhập Key';
 
-  const handleToggleCustomerPreview = () => {
-    const next = !previewAsCustomer;
-    setPreviewAsCustomer(next);
-    if (next && location.pathname === '/seller') {
-      navigate('/');
-    }
-  };
-
   return (
     <div className="app-shell">
-      {/* Thanh báo hiệu khi Chủ sở hữu đang bật chế độ xem thử Bản Phát Hành Cho Người Dùng */}
-      {isRealPublisherMachine && previewAsCustomer && (
+      {/* Thanh báo hiệu khi Chủ sở hữu đang xem trước 1 trong 2 Bản Phát Hành */}
+      {isSimulatingCustomer && (
         <div
           style={{
             background: 'linear-gradient(90deg, rgba(14, 165, 233, 0.22), rgba(45, 212, 191, 0.18))',
@@ -141,33 +183,60 @@ export default function DashboardLayout({ children }) {
             justifyContent: 'center',
             alignItems: 'center',
             flexWrap: 'wrap',
-            gap: '0.75rem',
-            fontSize: '0.76rem',
+            gap: '0.55rem',
+            fontSize: '0.75rem',
             color: '#e0f2fe',
           }}
         >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.38rem' }}>
-            <Eye size={13} color="#38bdf8" />
-            <span>
-              Đang mô phỏng đúng 100% giao diện <strong>Bản Người Dùng (Phát hành cho khách)</strong> — ẩn toàn bộ công cụ Tạo Key & Đóng gói.
-            </span>
+          <span>
+            Đang xem trước giao diện:{' '}
+            <strong style={{ color: '#5eead4' }}>
+              {previewEdition === 'desktop'
+                ? 'Bản Ứng Dụng Desktop (Chỉ 1 Máy • Đã khóa & ẩn mạng LAN)'
+                : 'Bản Web Phòng Thu (Mở chia sẻ nhiều máy qua Mạng LAN)'}
+            </strong>
           </span>
-          <button
-            type="button"
-            onClick={handleToggleCustomerPreview}
-            className="tag-pill"
-            style={{
-              fontSize: '0.71rem',
-              padding: '0.16rem 0.6rem',
-              background: 'rgba(14, 165, 233, 0.28)',
-              borderColor: 'rgba(56, 189, 248, 0.55)',
-              color: '#ffffff',
-              fontWeight: 600,
-            }}
-          >
-            <EyeOff size={11} />
-            <span>Thoát xem thử • Về Bản Quản Trị</span>
-          </button>
+
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+            <button
+              type="button"
+              onClick={() =>
+                broadcastPreviewMode(previewEdition === 'desktop' ? 'web_lan' : 'desktop')
+              }
+              className="tag-pill"
+              style={{
+                fontSize: '0.7rem',
+                padding: '0.15rem 0.55rem',
+                background: 'rgba(14, 165, 233, 0.18)',
+                borderColor: 'rgba(56, 189, 248, 0.45)',
+                color: '#bae6fd',
+              }}
+            >
+              {previewEdition === 'desktop' ? <Globe size={11} /> : <Monitor size={11} />}
+              <span>
+                {previewEdition === 'desktop'
+                  ? 'Chuyển xem Bản Web LAN'
+                  : 'Chuyển xem Bản App 1 Máy'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => broadcastPreviewMode('')}
+              className="tag-pill"
+              style={{
+                fontSize: '0.7rem',
+                padding: '0.15rem 0.6rem',
+                background: 'rgba(16, 185, 129, 0.24)',
+                borderColor: 'rgba(52, 211, 153, 0.55)',
+                color: '#ffffff',
+                fontWeight: 600,
+              }}
+            >
+              <EyeOff size={11} />
+              <span>Về Bản Quản Trị</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -201,7 +270,7 @@ export default function DashboardLayout({ children }) {
           </div>
           <span className="brand-title">ChaoStudio</span>
 
-          {/* Nhãn phân biệt rõ ràng Bản Quản Trị Phát Hành vs Bản Người Dùng */}
+          {/* Nhãn phân biệt phiên bản */}
           {statusLoaded &&
             (effectiveIsPublisher ? (
               <span
@@ -212,42 +281,72 @@ export default function DashboardLayout({ children }) {
                   background: 'rgba(45, 212, 191, 0.12)',
                   fontWeight: 600,
                 }}
-                title="Phiên bản gốc trên máy Chủ sở hữu: Có quyền tạo License Key và xuất bộ cài .ZIP phát hành cho khách"
+                title="Phiên bản Quản trị của Chủ sở hữu: Có quyền cấp Key và xuất cả 2 bản phát hành (App 1 Máy & Web LAN)"
               >
-                Bản Quản Trị & Phát Hành
+                Bản Quản Trị
               </span>
             ) : (
               <span
                 className="brand-version"
                 style={{
-                  color: '#bae6fd',
-                  borderColor: 'rgba(56, 189, 248, 0.28)',
-                  background: 'rgba(14, 165, 233, 0.10)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.28rem',
+                  color: effectiveCustomerBadge.includes('1 Máy') ? '#99f6e4' : '#bae6fd',
+                  borderColor: effectiveCustomerBadge.includes('1 Máy')
+                    ? 'rgba(45, 212, 191, 0.35)'
+                    : 'rgba(56, 189, 248, 0.35)',
+                  background: effectiveCustomerBadge.includes('1 Máy')
+                    ? 'rgba(45, 212, 191, 0.11)'
+                    : 'rgba(14, 165, 233, 0.11)',
                 }}
-                title="Phiên bản thương mại dành cho Người dùng cuối"
               >
-                Bản Người Dùng
+                {effectiveCustomerBadge.includes('1 Máy') ? (
+                  <Monitor size={11} />
+                ) : (
+                  <Globe size={11} />
+                )}
+                <span>{effectiveCustomerBadge}</span>
               </span>
             ))}
 
-          {/* Nút chuyển nhanh xem thử giao diện Bản Người Dùng (chỉ hiện trên máy Chủ sở hữu) */}
-          {statusLoaded && isRealPublisherMachine && !previewAsCustomer && (
-            <button
-              type="button"
-              onClick={handleToggleCustomerPreview}
-              className="tag-pill"
-              style={{
-                fontSize: '0.69rem',
-                padding: '0.18rem 0.55rem',
-                color: '#7dd3fc',
-                borderColor: 'rgba(56, 189, 248, 0.3)',
-                background: 'rgba(14, 165, 233, 0.08)',
-              }}
-              title="Xem thử giao diện y hệt bản .ZIP khi khách hàng cài trên máy của họ"
-            >
-              <Eye size={11} />
-              <span>Xem như Khách hàng</span>
-            </button>
+          {/* 2 Nút Xem trước nhanh 2 Bản Phát Hành ngay trên Header của Admin */}
+          {statusLoaded && effectiveIsPublisher && (
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.32rem' }}>
+              <button
+                type="button"
+                onClick={() => broadcastPreviewMode('desktop')}
+                className="tag-pill"
+                style={{
+                  fontSize: '0.68rem',
+                  padding: '0.17rem 0.52rem',
+                  color: '#99f6e4',
+                  borderColor: 'rgba(45, 212, 191, 0.32)',
+                  background: 'rgba(45, 212, 191, 0.08)',
+                }}
+                title="Xem thử giao diện Bản Ứng Dụng Cá Nhân (Chỉ 1 Máy, ẩn chia sẻ LAN)"
+              >
+                <Monitor size={11} />
+                <span>Xem Bản App (1 Máy)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => broadcastPreviewMode('web_lan')}
+                className="tag-pill"
+                style={{
+                  fontSize: '0.68rem',
+                  padding: '0.17rem 0.52rem',
+                  color: '#7dd3fc',
+                  borderColor: 'rgba(56, 189, 248, 0.32)',
+                  background: 'rgba(14, 165, 233, 0.08)',
+                }}
+                title="Xem thử giao diện Bản Web Phòng Thu (Dùng chung nhiều máy qua Mạng LAN)"
+              >
+                <Globe size={11} />
+                <span>Xem Bản Web (LAN)</span>
+              </button>
+            </div>
           )}
         </div>
 
@@ -269,7 +368,6 @@ export default function DashboardLayout({ children }) {
             </Link>
           )}
 
-          {/* Thanh điều hướng: Phòng Thu & Cài đặt CHỈ hiện khi đã kích hoạt License Key */}
           {(isUnlocked || effectiveIsPublisher) && (
             <nav className="top-nav-links">
               {isUnlocked &&
@@ -292,7 +390,7 @@ export default function DashboardLayout({ children }) {
                 <Link
                   to="/seller"
                   className={`top-nav-item ${location.pathname === '/seller' ? 'active' : ''}`}
-                  title="Tạo License Key cho khách (hoặc cho máy này) & Xuất bộ cài .ZIP Bản Người Dùng"
+                  title="Cấp License Key & Xuất riêng 2 bộ cài: Bản App 1 Máy và Bản Web Mạng LAN"
                 >
                   <Award size={15} />
                   <span>Phát hành & Cấp Key</span>
@@ -301,7 +399,7 @@ export default function DashboardLayout({ children }) {
             </nav>
           )}
 
-          {/* Nút LICENSE cố định nổi bật trên Header để nhập/đổi/gỡ Key */}
+          {/* Nút LICENSE cố định nổi bật trên Header */}
           <button
             type="button"
             onClick={() => setShowLicenseModal(true)}

@@ -423,6 +423,7 @@ export default function LegalAndLicenseGate({
                 {license?.days_remaining < 0
                   ? 'Hiệu lực vĩnh viễn theo máy'
                   : `Còn ${license?.days_remaining ?? 0} ngày (đến ${license?.expires_date_vn || ''})`}
+                {license?.scope_label ? ` • ${license.scope_label}` : ''}
               </span>
             </div>
 

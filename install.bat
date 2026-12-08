@@ -131,8 +131,16 @@ if errorlevel 1 goto :err_pytorch
 cd /d "%~dp0"
 
 REM ===================================================================
-REM  [4/4] CAU HINH TUONG LUA WINDOWS DA DAI MANG (MULTI-SUBNET LAN/VLAN/VPN)
+REM  [4/4] CAU HINH MANG THEO PHIEN BAN (BAN APP 1 MAY vs BAN WEB MANG LAN)
 REM ===================================================================
+if exist "%~dp0backend-omni\app\edition_mode.json" (
+    findstr /I /C:"\"desktop\"" "%~dp0backend-omni\app\edition_mode.json" >nul 2>&1
+    if not errorlevel 1 (
+        echo.
+        echo [4/4] Cau hinh che do Ung dung Ca nhan ^(1 May doc lap - Bao mat cuc bo 127.0.0.1^)...
+        goto :install_done
+    )
+)
 echo.
 echo [4/4] Mo cong ket noi Da Dai Mang (192.168.1.x, 192.168.2.x, 10.x.x.x, VLAN, VPN)...
 net session >nul 2>&1
@@ -155,12 +163,16 @@ echo.
 if exist "%~dp0ChaoStudio.exe" (
     echo [+] Dang tao bieu tuong Ung dung ChaoStudio tren Man hinh chinh ^(Desktop^)...
     powershell -NoProfile -ExecutionPolicy Bypass -Command "$dt=[Environment]::GetFolderPath('Desktop'); $w=New-Object -ComObject WScript.Shell; $s=$w.CreateShortcut((Join-Path $dt 'ChaoStudio.lnk')); $s.TargetPath='%~dp0ChaoStudio.exe'; $s.WorkingDirectory='%~dp0'; if(Test-Path '%~dp0backend-omni\app\assets\chaostudio.ico'){$s.IconLocation='%~dp0backend-omni\app\assets\chaostudio.ico'}; $s.Description='ChaoStudio - Phong Thu & San Xuat Giong Thoai AI'; $s.Save()" >nul 2>&1
+    echo ===================================================================
+    echo   HOAN TAT CAI DAT UNG DUNG CHAOSTUDIO!
+    echo   - Mo Ung dung Desktop ^(1 May^): Nhap dup vao ChaoStudio.exe ^(hoac icon tren Desktop^)
+    echo ===================================================================
+) else (
+    echo ===================================================================
+    echo   HOAN TAT CAI DAT CHAOSTUDIO ^(BAN WEB MANG LAN^)!
+    echo   - Chay file start.bat de mo trinh duyet Web va chia se cho cac may trong mang LAN.
+    echo ===================================================================
 )
-echo ===================================================================
-echo   HOAN TAT CAI DAT UNG DUNG CHAOSTUDIO!
-echo   - Mo Ung dung Desktop: Nhap dup vao ChaoStudio.exe ^(hoac icon tren Desktop^)
-echo   - Hoac chay che do May chu mang LAN: Nhap dup vao start.bat
-echo ===================================================================
 if /i not "%~1"=="__CHAOS_SUBCALL__" pause
 exit /b 0
 

@@ -282,7 +282,8 @@ def _launch_edge_app_fallback(app_url: str, server_owned: bool, uvicorn_srv: Opt
 
 
 def launch_desktop_app() -> None:
-    """Điểm khởi chạy chính của ứng dụng Desktop `ChaoStudio.exe`."""
+    """Điểm khởi chạy chính của ứng dụng Desktop `ChaoStudio.exe` (Khóa cứng chế độ 1 Máy `127.0.0.1`)."""
+    os.environ["CHAOS_RUNTIME_MODE"] = "desktop"
     _ensure_gui_stdio_safe()
 
     publisher_title = f"{BRAND_NAME} — Phòng Thu & Sản Xuất Giọng Thoại AI (Bản Quản Trị)"
@@ -303,12 +304,10 @@ def launch_desktop_app() -> None:
 
         cfg = uvicorn.Config(
             fastapi_app,
-            host="0.0.0.0",
+            host="127.0.0.1",
             port=port,
             log_level="warning",
             access_log=False,
-            proxy_headers=True,
-            forwarded_allow_ips="*",
         )
         uvicorn_server = uvicorn.Server(cfg)
 

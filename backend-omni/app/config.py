@@ -11,6 +11,7 @@ HƯỚNG PHÁT TRIỂN TIẾP:
 ================================================================================
 """
 
+import json
 import os
 
 # Thư mục gốc của toàn bộ dự án (ChaosCloneVoice/)
@@ -36,6 +37,29 @@ LEGAL_CONSENT_FILE = os.path.join(SAMPLES_DIR, ".legal_consent.json")
 SELLER_PRIVATE_KEY_FILE = os.path.join(PROJECT_ROOT, ".seller_private_key.json")
 APP_ICON_FILE = os.path.join(BACKEND_DIR, "app", "assets", "chaostudio.ico")
 DESKTOP_EXE_FILE = os.path.join(PROJECT_ROOT, "ChaoStudio.exe")
+EDITION_MODE_FILE = os.path.join(BACKEND_DIR, "app", "edition_mode.json")
+
+
+def get_deployment_mode() -> str:
+    """
+    Xác định chế độ vận hành của bản cài đặt hiện tại:
+    - `'desktop'` : Bản Ứng Dụng Cá Nhân (Khóa cứng chỉ chạy cục bộ 1 máy `127.0.0.1`, không phát LAN).
+    - `'web_lan'` : Bản Web Phòng Thu (Cho phép kết nối nhiều máy qua mạng nội bộ LAN `0.0.0.0`).
+    """
+    if os.path.isfile(EDITION_MODE_FILE):
+        try:
+            with open(EDITION_MODE_FILE, "r", encoding="utf-8") as f:
+                cfg = json.load(f)
+            locked_mode = str(cfg.get("deployment_mode", "")).strip().lower()
+            if locked_mode in ("desktop", "web_lan"):
+                return locked_mode
+        except Exception:
+            pass
+
+    env_mode = os.environ.get("CHAOS_RUNTIME_MODE", "").strip().lower()
+    if env_mode in ("desktop", "web_lan"):
+        return env_mode
+    return "web_lan"
 
 # Giới hạn an toàn Production chống quá tải RAM / VRAM khi chạy thương mại dài ngày
 MAX_SCRIPT_CHARS = 45000

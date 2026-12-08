@@ -49,6 +49,7 @@ export default function Settings() {
   const [cacheDone, setCacheDone] = useState(false);
   const [creatingShortcut, setCreatingShortcut] = useState(false);
   const [shortcutDone, setShortcutDone] = useState(false);
+  const [previewEdition, setPreviewEdition] = useState(() => window.__chaos_preview_edition || '');
 
   // Tùy chọn mặc định của Phòng Thu
   const [prefs, setPrefs] = useState(() => loadStudioPreferences());
@@ -105,9 +106,12 @@ export default function Settings() {
     poll();
     loadDict();
     const timer = setInterval(poll, 3500);
+    const onPreviewChange = (ev) => setPreviewEdition(ev.detail || '');
+    window.addEventListener('chaostudio-preview-changed', onPreviewChange);
     return () => {
       active = false;
       clearInterval(timer);
+      window.removeEventListener('chaostudio-preview-changed', onPreviewChange);
     };
   }, [fetchStatusData]);
 
@@ -218,6 +222,18 @@ export default function Settings() {
 
   const isOnline = Boolean(status);
   const isModelReady = Boolean(status?.ready);
+  const isDesktopSinglePc =
+    previewEdition === 'desktop'
+      ? true
+      : previewEdition === 'web_lan'
+        ? false
+        : Boolean(status && (!status.lan_allowed || status.deployment_mode === 'desktop'));
+
+  const showDesktopShortcutBtn = Boolean(
+    status?.has_desktop_app && previewEdition !== 'web_lan' && (isDesktopSinglePc || status?.edition === 'publisher')
+  );
+  const dictStepNum = isDesktopSinglePc ? 2 : 3;
+  const prefsStepNum = isDesktopSinglePc ? 3 : 4;
   const deviceLabel = status
     ? status.hardware_accelerated || status.acceleration_mode === 'gpu'
       ? `Card đồ họa rời: ${status.hardware_name || 'Đã bật tăng tốc'}`
@@ -234,16 +250,18 @@ export default function Settings() {
           </div>
           <div>
             <h1 style={{ fontSize: 'clamp(1.12rem, 2.2vw, 1.28rem)', fontWeight: 700, color: '#f0f9ff' }}>
-              Cài Đặt Hệ Thống & Mạng Nội Bộ
+              {isDesktopSinglePc ? 'Cài Đặt Ứng Dụng ChaoStudio' : 'Cài Đặt Hệ Thống & Mạng Nội Bộ'}
             </h1>
             <p style={{ fontSize: '0.81rem', color: 'var(--text-muted)', marginTop: '0.1rem' }}>
-              Quản lý kết nối phòng thu nội bộ, từ điển phát âm chung và các thiết lập mặc định
+              {isDesktopSinglePc
+                ? 'Quản lý hiệu năng phần cứng, từ điển phát âm riêng và thiết lập mặc định trên máy tính này'
+                : 'Quản lý kết nối chia sẻ mạng LAN nhiều máy, từ điển phát âm chung và thiết lập mặc định'}
             </p>
           </div>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-          {status?.has_desktop_app && (
+          {showDesktopShortcutBtn && (
             <button
               type="button"
               onClick={handleCreateDesktopShortcut}
@@ -324,11 +342,20 @@ export default function Settings() {
 
       {/* KHỐI 1: TỔNG QUAN TRẠNG THÁI HỆ THỐNG & PHẦN CỨNG */}
       <div className="studio-card">
-        <div className="section-header">
+        <div className="section-header" style={{ flexWrap: 'wrap' }}>
           <div className="section-title">
             <Cpu size={16} color="#2dd4bf" />
             <span>1. Trạng thái Hoạt động & Phần cứng</span>
           </div>
+          <span
+            className="readonly-badge"
+            style={{
+              color: isDesktopSinglePc ? '#99f6e4' : '#7dd3fc',
+              borderColor: isDesktopSinglePc ? 'rgba(45, 212, 191, 0.36)' : 'rgba(56, 189, 248, 0.36)',
+            }}
+          >
+            {isDesktopSinglePc ? 'Chế độ Ứng dụng • Chỉ 1 Máy' : 'Chế độ Web • Hỗ trợ Mạng LAN'}
+          </span>
         </div>
 
         <div className="metrics-grid">
@@ -382,12 +409,13 @@ export default function Settings() {
         </div>
       </div>
 
-      {/* KHỐI 2: CHIA SẺ SỬ DỤNG QUA MẠNG NỘI BỘ */}
+      {/* KHỐI 2: CHIA SẺ SỬ DỤNG QUA MẠNG NỘI BỘ (CHỈ HIỂN THỊ Ở BẢN WEB MẠNG LAN, ẨN HOÀN TOÀN Ở BẢN APP 1 MÁY) */}
+      {!isDesktopSinglePc && (
       <div className="studio-card">
         <div className="section-header">
           <div className="section-title">
             <Wifi size={16} color="#38bdf8" />
-            <span>2. Mở Phòng Thu trên Máy tính & Điện thoại khác cùng Mạng nội bộ</span>
+            <span>2. Mở Phòng Thu trên Máy tính & Điện thoại khác cùng Mạng nội bộ (LAN)</span>
           </div>
           {status?.firewall?.multi_subnet && (
             <span className="readonly-badge" style={{ color: '#6ee7b7', borderColor: 'rgba(16, 185, 129, 0.35)', background: 'rgba(16, 185, 129, 0.10)' }}>
@@ -484,13 +512,14 @@ export default function Settings() {
           </div>
         )}
       </div>
+      )}
 
-      {/* KHỐI 3: TỪ ĐIỂN PHÁT ÂM RIÊNG */}
+      {/* KHỐI TỪ ĐIỂN PHÁT ÂM RIÊNG */}
       <div className="studio-card">
         <div className="section-header" style={{ flexWrap: 'wrap' }}>
           <div className="section-title">
             <BookOpen size={16} color="#38bdf8" />
-            <span>3. Từ Điển Phát Âm Riêng ({dictEntries.length} từ)</span>
+            <span>{dictStepNum}. Từ Điển Phát Âm Riêng ({dictEntries.length} từ)</span>
           </div>
           {dictSavedDone && (
             <span className="readonly-badge" style={{ color: '#6ee7b7', borderColor: 'rgba(16, 185, 129, 0.4)', background: 'rgba(16, 185, 129, 0.12)' }}>
@@ -642,12 +671,12 @@ export default function Settings() {
         )}
       </div>
 
-      {/* KHỐI 4: TÙY CHỌN MẶC ĐỊNH CHO PHÒNG THU */}
+      {/* KHỐI TÙY CHỌN MẶC ĐỊNH CHO PHÒNG THU */}
       <div className="studio-card">
         <div className="section-header">
           <div className="section-title">
             <Sliders size={16} color="#2dd4bf" />
-            <span>4. Thiết lập Mặc định khi mở Phòng Thu</span>
+            <span>{prefsStepNum}. Thiết lập Mặc định khi mở Phòng Thu</span>
           </div>
           {prefsSaved && (
             <span className="readonly-badge" style={{ color: '#6ee7b7', borderColor: 'rgba(16, 185, 129, 0.4)', background: 'rgba(16, 185, 129, 0.12)' }}>

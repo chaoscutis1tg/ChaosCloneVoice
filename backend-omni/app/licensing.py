@@ -36,6 +36,7 @@ from .config import (
     LICENSE_FILE,
     SELLER_PRIVATE_KEY_FILE,
     VENDOR_CONTACT_FILE,
+    get_deployment_mode,
 )
 
 # Khóa công khai RSA-2048 dùng để xác thực chữ ký License Key Offline trên máy khách
@@ -70,6 +71,11 @@ PLAN_DEFAULT_DAYS = {
     "yearly": 365,
     "custom": 30,
     "lifetime": 0,
+}
+
+SCOPE_LABELS = {
+    "single_pc": "Bản Ứng Dụng (Chỉ 1 Máy)",
+    "lan_server": "Bản Web (Mạng LAN Đa Máy)",
 }
 
 DEFAULT_VENDOR_CONTACT = {
@@ -194,6 +200,7 @@ def issue_license_key(
     target_hwid: str,
     customer_name: str = "Khách hàng ChaoStudio",
     plan: str = "lifetime",
+    scope: str = "single_pc",
     duration_days: Optional[int] = None,
     duration_seconds: Optional[int] = None,
 ) -> Dict:
@@ -219,6 +226,10 @@ def issue_license_key(
     if plan_key not in PLAN_LABELS:
         plan_key = "lifetime"
 
+    scope_key = (scope or "single_pc").strip().lower()
+    if scope_key not in SCOPE_LABELS:
+        scope_key = "single_pc"
+
     days = (
         max(1, min(3650, int(duration_days)))
         if (duration_days is not None and int(duration_days) > 0)
@@ -242,6 +253,7 @@ def issue_license_key(
         "h": norm_hwid,
         "c": clean_customer,
         "p": plan_key,
+        "s": scope_key,
         "i": now_ts,
         "e": exp_ts,
     }
@@ -257,6 +269,8 @@ def issue_license_key(
         "customer_name": clean_customer,
         "plan": plan_key,
         "plan_label": PLAN_LABELS.get(plan_key, "Thương mại"),
+        "scope": scope_key,
+        "scope_label": SCOPE_LABELS[scope_key],
         "issued_at": now_ts,
         "expires_at": exp_ts,
         "duration_days": days,
@@ -271,6 +285,7 @@ def verify_license_key(
     """Xác thực chữ ký RSA-2048, đối chiếu Mã Thiết Bị (HWID) và thời hạn bản quyền Offline."""
     hwid = current_hwid or get_machine_hwid()
     raw = re.sub(r"\s+", "", (license_key or "").strip())
+    default_scope = "single_pc" if get_deployment_mode() == "desktop" else "lan_server"
     base_fail = {
         "valid": False,
         "state": "invalid",
@@ -278,6 +293,8 @@ def verify_license_key(
         "customer_name": "",
         "plan": "",
         "plan_label": "Chưa kích hoạt",
+        "scope": default_scope,
+        "scope_label": SCOPE_LABELS[default_scope],
         "expires_at": 0,
         "expires_date_vn": "",
         "days_remaining": 0,
@@ -322,6 +339,21 @@ def verify_license_key(
     issued_ts = float(payload.get("i", 0))
     exp_ts = int(payload.get("e", 0))
     plan_key = str(payload.get("p", "lifetime"))
+    raw_scope = str(payload.get("s", "")).strip().lower()
+    scope_key = raw_scope if raw_scope in SCOPE_LABELS else default_scope
+
+    # Kiểm tra tương thích loại Bản cài đặt vs loại Key:
+    # Không cho phép dùng Key "Chỉ 1 Máy" để kích hoạt trên Bản Web Mạng LAN phát cho nhiều máy
+    if get_deployment_mode() == "web_lan" and not is_seller_machine() and scope_key == "single_pc":
+        return {
+            **base_fail,
+            "scope": scope_key,
+            "scope_label": SCOPE_LABELS[scope_key],
+            "reason": (
+                "Mã Bản Quyền này thuộc gói Bản Ứng Dụng (Chỉ 1 Máy), không dùng được cho Bản Web Mạng LAN. "
+                "Vui lòng liên hệ Admin để nâng cấp Key Bản Web Mạng LAN."
+            ),
+        }
 
     # Bảo vệ chống lùi đồng hồ hệ thống đối với gói có thời hạn
     exp_date_vn = (
@@ -371,6 +403,8 @@ def verify_license_key(
         "customer_name": str(payload.get("c", "Khách hàng ChaoStudio")),
         "plan": plan_key,
         "plan_label": resolved_plan_label,
+        "scope": scope_key,
+        "scope_label": SCOPE_LABELS[scope_key],
         "issued_at": int(issued_ts),
         "expires_at": exp_ts,
         "expires_date_vn": exp_date_vn,
@@ -392,6 +426,7 @@ def get_license_status(is_local_request: bool = True) -> Dict:
         seller_mode = bool(is_seller_machine() and is_local_request)
 
         if not os.path.isfile(LICENSE_FILE):
+            def_sc = "single_pc" if get_deployment_mode() == "desktop" else "lan_server"
             return {
                 "valid": False,
                 "state": "unactivated",
@@ -399,6 +434,8 @@ def get_license_status(is_local_request: bool = True) -> Dict:
                 "customer_name": "",
                 "plan": "",
                 "plan_label": "Chưa kích hoạt",
+                "scope": def_sc,
+                "scope_label": SCOPE_LABELS[def_sc],
                 "expires_at": 0,
                 "days_remaining": 0,
                 "reason": "Phần mềm chưa kích hoạt bản quyền. Vui lòng nhập License Key hợp lệ để mở khóa sử dụng.",
@@ -534,6 +571,20 @@ def accept_legal_terms(accepted_by: str = "") -> Dict:
             "accepted_at": now_ts,
             "accepted_by": record["accepted_by"],
         }
+
+
+def is_lan_sharing_allowed(lic_info: Optional[Dict] = None) -> bool:
+    """
+    Kiểm tra phiên chạy hiện tại có được phép chia sẻ cho máy khác qua Mạng LAN không:
+    - Bản Ứng Dụng (`deployment_mode == 'desktop'`) hoặc Key gói `'single_pc'` -> CHỈ 1 MÁY (`False`).
+    - Bản Web (`deployment_mode == 'web_lan'`) với Key `'lan_server'` -> CHO PHÉP LAN (`True`).
+    """
+    if get_deployment_mode() == "desktop":
+        return False
+    info = lic_info if lic_info is not None else get_license_status(is_local_request=False)
+    if info.get("scope") == "single_pc":
+        return False
+    return True
 
 
 def require_commercial_access() -> None:

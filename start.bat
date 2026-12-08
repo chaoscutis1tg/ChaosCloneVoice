@@ -92,23 +92,45 @@ cd /d "%~dp0backend-omni"
 
 :dist_ok
 
+REM Nhan dien che do phien ban: Ban Ung Dung (Chi 1 May 127.0.0.1) vs Ban Web Mang LAN (0.0.0.0)
+set "BIND_HOST=0.0.0.0"
+set "CHAOS_RUNTIME_MODE=web_lan"
+if exist "%~dp0backend-omni\app\edition_mode.json" (
+    findstr /I /C:"\"desktop\"" "%~dp0backend-omni\app\edition_mode.json" >nul 2>&1
+    if not errorlevel 1 (
+        if exist "%~dp0ChaoStudio.exe" (
+            echo [+] Dang khoi dong cua so Ung dung ChaoStudio ^(Che do 1 May doc lap^)...
+            start "" "%~dp0ChaoStudio.exe"
+            exit /b 0
+        )
+        set "BIND_HOST=127.0.0.1"
+        set "CHAOS_RUNTIME_MODE=desktop"
+    )
+)
+
 REM Lay dia chi IP mang LAN vat ly chinh xac qua module network.py
 set "LAN_IP=localhost"
-set "TMP_IP_FILE=%TEMP%\chaos_lan_ip.txt"
-"%VENV_PY%" -m app.network lan-ip > "%TMP_IP_FILE%" 2>nul
-if exist "%TMP_IP_FILE%" (
-    set /p LAN_IP=<"%TMP_IP_FILE%"
-    del /f /q "%TMP_IP_FILE%" >nul 2>&1
+if "%BIND_HOST%"=="0.0.0.0" (
+    set "TMP_IP_FILE=%TEMP%\chaos_lan_ip.txt"
+    "%VENV_PY%" -m app.network lan-ip > "%TMP_IP_FILE%" 2>nul
+    if exist "%TMP_IP_FILE%" (
+        set /p LAN_IP=<"%TMP_IP_FILE%"
+        del /f /q "%TMP_IP_FILE%" >nul 2>&1
+    )
 )
 
 echo ===================================================================
 echo   %EDITION_BANNER%
 echo ===================================================================
 echo   - Truy cap tren may nay : http://localhost:%CHAOS_PORT%
-echo   - Truy cap qua mang LAN : http://%LAN_IP%:%CHAOS_PORT%
+if "%BIND_HOST%"=="0.0.0.0" (
+    echo   - Truy cap qua mang LAN : http://%LAN_IP%:%CHAOS_PORT%
+) else (
+    echo   - Pham vi hoat dong     : Chi 1 may tinh ca nhan ^(Khong chia se LAN^)
+)
 echo ===================================================================
 "%VENV_PY%" -m app.network gpu-status
-"%VENV_PY%" -m app.network ensure-firewall %CHAOS_PORT%
+if "%BIND_HOST%"=="0.0.0.0" "%VENV_PY%" -m app.network ensure-firewall %CHAOS_PORT%
 echo ===================================================================
 echo   Dang khoi tao Dong co Giong noi ChaoStudio AI...
 echo   Trinh duyet se tu dong mo ngay khi he thong san sang.
@@ -124,7 +146,7 @@ start "" /b "%VENV_PY%" -c "from app.network import wait_and_open_browser; wait_
 
 set /a RESTART_COUNT=0
 :watchdog_loop
-"%VENV_PY%" -m uvicorn main_omni:app --host 0.0.0.0 --port %CHAOS_PORT% --proxy-headers --forwarded-allow-ips=* --timeout-keep-alive 65 --no-access-log
+"%VENV_PY%" -m uvicorn main_omni:app --host %BIND_HOST% --port %CHAOS_PORT% --proxy-headers --forwarded-allow-ips=* --timeout-keep-alive 65 --no-access-log
 set "EXIT_CODE=%errorlevel%"
 if "%EXIT_CODE%"=="0" goto :server_stopped
 
