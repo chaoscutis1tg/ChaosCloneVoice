@@ -33,6 +33,8 @@ import {
   ClipboardPaste,
   Headset,
   RefreshCw,
+  Monitor,
+  Globe,
 } from 'lucide-react';
 import { apiFetch, copyTextSafe } from '../services/api';
 
@@ -407,54 +409,130 @@ export default function LegalAndLicenseGate({
       {/* TRƯỜNG HỢP 1: ĐÃ MỞ KHÓA -> POPUP QUẢN LÝ LICENSE TRÊN HEADER */}
       {isUnlocked ? (
         <>
-          <div className="metrics-grid">
-            <div className="metric-tile">
-              <span className="metric-label">Gói Bản Quyền</span>
-              <span
-                className="metric-value"
+          {/* Thanh Mã Thiết Bị rộng rãi 1 hàng riêng kèm nút Sao chép rõ ràng không bao giờ bị cắt */}
+          <div className="hwid-terminal-box" style={{ padding: '0.68rem 0.95rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0, flexWrap: 'wrap' }}>
+              <Cpu size={17} color="#38bdf8" style={{ flexShrink: 0 }} />
+              <span style={{ fontSize: '0.77rem', color: 'var(--text-muted)', fontWeight: 500 }}>
+                Mã Thiết Bị:
+              </span>
+              <code
                 style={{
-                  fontSize: '0.9rem',
+                  fontSize: '0.98rem',
+                  fontWeight: 700,
+                  color: '#7dd3fc',
+                  letterSpacing: '0.04em',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {license?.hwid || '—'}
+              </code>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleCopyHwid}
+              className="btn-secondary"
+              style={{
+                height: '33px',
+                padding: '0 0.8rem',
+                flexShrink: 0,
+                background: copiedHwid ? 'rgba(16, 185, 129, 0.22)' : 'rgba(14, 165, 233, 0.18)',
+                borderColor: copiedHwid ? 'rgba(52, 211, 153, 0.52)' : 'rgba(56, 189, 248, 0.42)',
+                color: '#f0f9ff',
+                fontWeight: 600,
+              }}
+            >
+              {copiedHwid ? <Check size={13} color="#34d399" /> : <Copy size={13} color="#7dd3fc" />}
+              <span>{copiedHwid ? 'Đã chép Mã máy' : 'Sao chép Mã máy'}</span>
+            </button>
+          </div>
+
+          {/* Lưới 2 cột thoáng đãng hiển thị đầy đủ Gói Bản Quyền & Đơn Vị Đăng Ký (không bị cắt chữ ...) */}
+          <div className="responsive-2col" style={{ gap: '0.75rem' }}>
+            <div
+              className="metric-tile"
+              style={{
+                padding: '0.82rem 0.95rem',
+                gap: '0.32rem',
+                background: 'rgba(8, 17, 29, 0.85)',
+                borderColor: 'rgba(52, 211, 153, 0.24)',
+              }}
+            >
+              <span className="metric-label">Gói & Phạm Vi Bản Quyền</span>
+              <span
+                style={{
+                  fontSize: '0.98rem',
+                  fontWeight: 700,
                   color: license?.expiring_soon ? '#fde68a' : '#6ee7b7',
+                  lineHeight: 1.35,
+                  wordBreak: 'break-word',
                 }}
               >
                 {license?.plan_label || 'Đã kích hoạt'}
               </span>
-              <span className="metric-sub">
+              <span style={{ fontSize: '0.75rem', color: '#cbd5e1', lineHeight: 1.4 }}>
                 {license?.days_remaining < 0
                   ? 'Hiệu lực vĩnh viễn theo máy'
                   : `Còn ${license?.days_remaining ?? 0} ngày (đến ${license?.expires_date_vn || ''})`}
-                {license?.scope_label ? ` • ${license.scope_label}` : ''}
               </span>
+              {license?.scope_label && (
+                <div style={{ marginTop: '0.15rem' }}>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.3rem',
+                      fontSize: '0.7rem',
+                      fontWeight: 600,
+                      padding: '0.15rem 0.52rem',
+                      borderRadius: '999px',
+                      color: license.scope === 'single_pc' ? '#99f6e4' : '#bae6fd',
+                      background:
+                        license.scope === 'single_pc'
+                          ? 'rgba(45, 212, 191, 0.12)'
+                          : 'rgba(14, 165, 233, 0.14)',
+                      border: `1px solid ${
+                        license.scope === 'single_pc'
+                          ? 'rgba(45, 212, 191, 0.34)'
+                          : 'rgba(56, 189, 248, 0.34)'
+                      }`,
+                    }}
+                  >
+                    {license.scope === 'single_pc' ? <Monitor size={11} /> : <Globe size={11} />}
+                    <span>{license.scope_label}</span>
+                  </span>
+                </div>
+              )}
             </div>
 
-            <div className="metric-tile">
-              <span className="metric-label">Đơn vị / Người đăng ký</span>
+            <div
+              className="metric-tile"
+              style={{
+                padding: '0.82rem 0.95rem',
+                gap: '0.32rem',
+                background: 'rgba(8, 17, 29, 0.85)',
+                borderColor: 'rgba(56, 189, 248, 0.22)',
+              }}
+            >
+              <span className="metric-label">Đơn vị / Khách hàng đăng ký</span>
               <span
-                className="metric-value"
-                style={{ fontSize: '0.88rem', color: '#e0f2fe', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                style={{
+                  fontSize: '0.94rem',
+                  fontWeight: 700,
+                  color: '#f0f9ff',
+                  lineHeight: 1.38,
+                  wordBreak: 'break-word',
+                }}
               >
                 {license?.customer_name || 'Khách hàng ChaoStudio'}
               </span>
-              <span className="metric-sub">Cam kết pháp lý: Đã xác nhận ✓</span>
-            </div>
-
-            <div className="metric-tile">
-              <span className="metric-label">Mã Thiết Bị</span>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem' }}>
-                <span className="metric-value mono" style={{ fontSize: '0.83rem', color: '#7dd3fc' }}>
-                  {license?.hwid || '—'}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleCopyHwid}
-                  className="tag-pill"
-                  style={{ fontSize: '0.67rem', padding: '0.12rem 0.44rem' }}
-                >
-                  {copiedHwid ? <Check size={11} color="#10b981" /> : <Copy size={11} />}
-                  <span>{copiedHwid ? 'Đã chép' : 'Chép'}</span>
-                </button>
-              </div>
-              <span className="metric-sub">Định danh phần cứng cố định</span>
+              <span style={{ fontSize: '0.75rem', color: '#6ee7b7', lineHeight: 1.4 }}>
+                Cam kết pháp lý: Đã xác nhận ✓
+              </span>
+              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', lineHeight: 1.35 }}>
+                Định danh gắn cố định theo phần cứng
+              </span>
             </div>
           </div>
 

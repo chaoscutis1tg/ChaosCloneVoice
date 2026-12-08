@@ -371,7 +371,8 @@ export default function Settings() {
               <span
                 className="metric-value"
                 style={{
-                  fontSize: '0.88rem',
+                  fontFamily: 'inherit',
+                  fontSize: '0.9rem',
                   color: isModelReady ? '#6ee7b7' : isOnline ? '#fde68a' : '#fca5a5',
                 }}
               >
@@ -389,17 +390,17 @@ export default function Settings() {
 
           <div className="metric-tile">
             <span className="metric-label">Tăng tốc Phần cứng</span>
-            <span className="metric-value" style={{ fontSize: '0.86rem', color: '#7dd3fc', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            <span className="metric-value" style={{ fontFamily: 'inherit', fontSize: '0.9rem', color: '#7dd3fc' }}>
               {isOnline ? (status.hardware_accelerated ? 'Tăng tốc Đồ họa Rời' : 'Chế độ Tiêu chuẩn') : '—'}
             </span>
-            <span className="metric-sub" title={deviceLabel}>
+            <span className="metric-sub" style={{ whiteSpace: 'normal', lineHeight: 1.38 }} title={deviceLabel}>
               {deviceLabel}
             </span>
           </div>
 
           <div className="metric-tile">
             <span className="metric-label">Kho Giọng Nhân vật</span>
-            <span className="metric-value" style={{ fontSize: '0.88rem', color: '#e0f2fe' }}>
+            <span className="metric-value" style={{ fontFamily: 'inherit', fontSize: '0.92rem', color: '#e0f2fe' }}>
               {isOnline ? `${status.total_profiles ?? 0} nhân vật` : '—'}
             </span>
             <span className="metric-sub">

@@ -327,7 +327,7 @@ export default function DashboardLayout({ children }) {
                 title="Xem thử giao diện Bản Ứng Dụng Cá Nhân (Chỉ 1 Máy, ẩn chia sẻ LAN)"
               >
                 <Monitor size={11} />
-                <span>Xem Bản App (1 Máy)</span>
+                <span>Xem App (1 Máy)</span>
               </button>
 
               <button
@@ -336,7 +336,7 @@ export default function DashboardLayout({ children }) {
                 className="tag-pill"
                 style={{
                   fontSize: '0.68rem',
-                  padding: '0.17rem 0.52rem',
+                  padding: '0.17rem 0.5rem',
                   color: '#7dd3fc',
                   borderColor: 'rgba(56, 189, 248, 0.32)',
                   background: 'rgba(14, 165, 233, 0.08)',
@@ -344,7 +344,7 @@ export default function DashboardLayout({ children }) {
                 title="Xem thử giao diện Bản Web Phòng Thu (Dùng chung nhiều máy qua Mạng LAN)"
               >
                 <Globe size={11} />
-                <span>Xem Bản Web (LAN)</span>
+                <span>Xem Web (LAN)</span>
               </button>
             </div>
           )}
