@@ -20,10 +20,10 @@ set "PYTHONUTF8=1"
 set "PYTHONIOENCODING=utf-8"
 set "CHAOS_PORT=5173"
 
-REM Tu dong nhan dien moi truong Python (uu tien backend-omni\venv, du phong .venv)
+REM Tu dong nhan dien moi truong Python (uu tien backend\venv, du phong .venv)
 set "BACKEND_VENV="
-if exist "%~dp0backend-omni\venv\Scripts\python.exe" (
-    set "BACKEND_VENV=%~dp0backend-omni\venv"
+if exist "%~dp0backend\venv\Scripts\python.exe" (
+    set "BACKEND_VENV=%~dp0backend\venv"
     goto :check_uvicorn
 )
 if exist "%~dp0.venv\Scripts\python.exe" (
@@ -39,7 +39,7 @@ if not errorlevel 1 goto :venv_ok
 :need_install
 echo [!] Phat hien he thong chua cai dat day du. Dang chay install.bat...
 call "%~dp0install.bat" __CHAOS_SUBCALL__
-if exist "%~dp0backend-omni\venv\Scripts\python.exe" set "BACKEND_VENV=%~dp0backend-omni\venv"
+if exist "%~dp0backend\venv\Scripts\python.exe" set "BACKEND_VENV=%~dp0backend\venv"
 if "%BACKEND_VENV%"=="" if exist "%~dp0.venv\Scripts\python.exe" set "BACKEND_VENV=%~dp0.venv"
 
 if "%BACKEND_VENV%"=="" (
@@ -53,7 +53,7 @@ if "%BACKEND_VENV%"=="" (
 set "VENV_PY=%BACKEND_VENV%\Scripts\python.exe"
 
 REM Kiem tra tu dong: Neu may co Card GPU NVIDIA nhung PyTorch dang lech phien ban Driver (VD khi chuyen sang may khac)
-cd /d "%~dp0backend-omni"
+cd /d "%~dp0backend"
 "%VENV_PY%" -m app.network check-pytorch-mismatch
 if errorlevel 2 goto :auto_sync_gpu
 goto :gpu_checked
@@ -72,13 +72,13 @@ goto :gpu_checked
 echo [+] Dang khoi tao moi truong tieu chuan de bat tang toc Card do hoa cho may nay...
 cd /d "%~dp0"
 call "%~dp0install.bat" __CHAOS_SUBCALL__
-if exist "%~dp0backend-omni\venv\Scripts\python.exe" (
-    set "BACKEND_VENV=%~dp0backend-omni\venv"
-    set "VENV_PY=%~dp0backend-omni\venv\Scripts\python.exe"
+if exist "%~dp0backend\venv\Scripts\python.exe" (
+    set "BACKEND_VENV=%~dp0backend\venv"
+    set "VENV_PY=%~dp0backend\venv\Scripts\python.exe"
 )
 
 :gpu_checked
-cd /d "%~dp0backend-omni"
+cd /d "%~dp0backend"
 
 REM Tu dong kiem tra neu ma nguon giao dien moi vua duoc git pull ve thi bien dich lai ngay (<1s)
 "%VENV_PY%" -m app.network check-dist-fresh
@@ -88,15 +88,15 @@ echo [+] Phat hien cap nhat giao dien moi. Dang dong goi ban Production...
 cd /d "%~dp0frontend"
 if not exist "node_modules\" call npm install
 call npm run build
-cd /d "%~dp0backend-omni"
+cd /d "%~dp0backend"
 
 :dist_ok
 
 REM Nhan dien che do phien ban: Ban Ung Dung (Chi 1 May 127.0.0.1) vs Ban Web Mang LAN (0.0.0.0)
 set "BIND_HOST=0.0.0.0"
 set "CHAOS_RUNTIME_MODE=web_lan"
-if exist "%~dp0backend-omni\app\edition_mode.json" (
-    findstr /I /C:"desktop" "%~dp0backend-omni\app\edition_mode.json" >nul 2>&1
+if exist "%~dp0backend\app\edition_mode.json" (
+    findstr /I /C:"desktop" "%~dp0backend\app\edition_mode.json" >nul 2>&1
     if not errorlevel 1 (
         if exist "%~dp0ChaoStudio.exe" (
             echo [+] Dang khoi dong cua so Ung dung ChaoStudio ^(Che do 1 May doc lap^)...
@@ -146,7 +146,7 @@ start "" /b "%VENV_PY%" -c "from app.network import wait_and_open_browser; wait_
 
 set /a RESTART_COUNT=0
 :watchdog_loop
-"%VENV_PY%" -m uvicorn main_omni:app --host %BIND_HOST% --port %CHAOS_PORT% --proxy-headers --forwarded-allow-ips=* --timeout-keep-alive 65 --no-access-log
+"%VENV_PY%" -m uvicorn main:app --host %BIND_HOST% --port %CHAOS_PORT% --proxy-headers --forwarded-allow-ips=* --timeout-keep-alive 65 --no-access-log
 set "EXIT_CODE=%errorlevel%"
 if "%EXIT_CODE%"=="0" goto :server_stopped
 

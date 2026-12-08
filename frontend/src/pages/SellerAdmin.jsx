@@ -334,7 +334,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
               <span>1. Bản Ứng Dụng Cá Nhân (Chỉ 1 Máy)</span>
             </div>
             <span style={{ color: '#cbd5e1' }}>
-              Khách chỉ cần giải nén & bấm <code>ChaoStudio.exe</code> là dùng ngay (tự hiện giao diện cài đặt 1 lần đầu duy nhất, không dùng <code>.bat</code>). Khóa cứng <strong>chỉ 1 máy</strong>, ẩn & chặn mạng LAN.
+              Đóng gói kín 100% mã hóa nhị phân vào <strong>1 file duy nhất</strong> <code>ChaoStudio.exe</code> (không lộ bất kỳ thư mục <code>backend</code>, <code>frontend</code>, <code>.py</code> hay <code>.pyc</code> nào). Bấm là dùng ngay, khóa cứng <strong>chỉ 1 máy</strong>.
             </span>
           </div>
 
@@ -353,7 +353,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
               <span>2. Bản Web Phòng Thu (Dùng Chung Mạng LAN)</span>
             </div>
             <span style={{ color: '#cbd5e1' }}>
-              Chạy máy chủ Web qua <code>start.bat</code> trên trình duyệt. Mở kết nối <strong>Đa Dải Mạng LAN</strong> để nhiều máy tính & điện thoại trong phòng thu / công ty cùng truy cập sử dụng.
+              Đóng gói kín 100% mã hóa nhị phân vào <strong>1 file duy nhất</strong> <code>ChaoStudio_WebLAN.exe</code> (không lộ thư mục code). Bật Bảng Điều Khiển Máy Chủ Web chia sẻ <strong>Đa Dải Mạng LAN</strong> cho nhiều máy & điện thoại.
             </span>
           </div>
         </div>
@@ -754,7 +754,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                 <span>Gói 1: Bản Ứng Dụng (Chỉ 1 Máy)</span>
               </div>
               <p style={{ fontSize: '0.76rem', color: '#cbd5e1', lineHeight: 1.48, marginTop: '0.32rem' }}>
-                Chỉ có <code>ChaoStudio.exe</code> — khách bấm vào là tự hiện giao diện cài đặt 1 lần đầu duy nhất rồi vào dùng ngay. Khóa cứng <strong>chỉ 1 máy</strong>.
+                Chỉ gồm <strong>1 file thực thi mã hóa</strong> <code>ChaoStudio.exe</code> (ẩn 100% mã nguồn). Khách bấm vào tự hiện giao diện cài đặt 1 lần duy nhất rồi mở thẳng App. Khóa cứng <strong>chỉ 1 máy</strong>.
               </p>
               {prodPackages?.desktop?.exists && (
                 <p style={{ fontSize: '0.71rem', color: '#5eead4', marginTop: '0.28rem' }}>
@@ -807,7 +807,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                 <span>Gói 2: Bản Web (Mạng LAN Đa Máy)</span>
               </div>
               <p style={{ fontSize: '0.76rem', color: '#cbd5e1', lineHeight: 1.48, marginTop: '0.32rem' }}>
-                Máy chủ Web chạy qua <code>start.bat</code> trên trình duyệt. Mở kết nối <strong>Mạng LAN nội bộ</strong> cho phép nhiều máy tính & điện thoại cùng sử dụng.
+                Chỉ gồm <strong>1 file thực thi mã hóa</strong> <code>ChaoStudio_WebLAN.exe</code> (ẩn 100% mã nguồn). Bật cửa sổ điều khiển Máy chủ Web mở kết nối <strong>Mạng LAN nội bộ</strong> cho cả phòng thu.
               </p>
               {prodPackages?.web_lan?.exists && (
                 <p style={{ fontSize: '0.71rem', color: '#7dd3fc', marginTop: '0.28rem' }}>

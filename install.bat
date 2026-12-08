@@ -98,7 +98,7 @@ REM ===================================================================
 echo.
 echo [3/4] Cai dat Dong co Giong noi ChaoStudio AI va bo xu ly am hoc...
 
-set "TARGET_VENV=%~dp0backend-omni\venv"
+set "TARGET_VENV=%~dp0backend\venv"
 if not exist "%TARGET_VENV%\Scripts\python.exe" goto :create_venv
 
 "%TARGET_VENV%\Scripts\python.exe" --version 2>nul | findstr /C:"3.10" >nul
@@ -108,7 +108,7 @@ echo [!] Moi truong cu sai phien ban Python. Dang tao lai voi Python 3.10...
 rmdir /s /q "%TARGET_VENV%"
 
 :create_venv
-echo [+] Dang khoi tao moi truong ao Python 3.10 tai backend-omni\venv...
+echo [+] Dang khoi tao moi truong ao Python 3.10 tai backend\venv...
 %PY_CMD% -m venv "%TARGET_VENV%"
 if errorlevel 1 goto :err_venv
 
@@ -122,7 +122,7 @@ echo.
 "%VENV_PY%" -m pip install fastapi uvicorn python-multipart soundfile scipy librosa pywebview
 
 REM Tu dong nhan dien moi dong Card do hoa GPU/Driver (RTX 20/30/40/50, GTX hoac CPU) va cai PyTorch tuong thich
-cd /d "%~dp0backend-omni"
+cd /d "%~dp0backend"
 "%VENV_PY%" -m app.network install-pytorch
 if errorlevel 1 goto :err_pytorch
 
@@ -133,8 +133,8 @@ cd /d "%~dp0"
 REM ===================================================================
 REM  [4/4] CAU HINH MANG THEO PHIEN BAN (BAN APP 1 MAY vs BAN WEB MANG LAN)
 REM ===================================================================
-if exist "%~dp0backend-omni\app\edition_mode.json" (
-    findstr /I /C:"desktop" "%~dp0backend-omni\app\edition_mode.json" >nul 2>&1
+if exist "%~dp0backend\app\edition_mode.json" (
+    findstr /I /C:"desktop" "%~dp0backend\app\edition_mode.json" >nul 2>&1
     if not errorlevel 1 (
         echo.
         echo [4/4] Cau hinh che do Ung dung Ca nhan ^(1 May doc lap - Bao mat cuc bo 127.0.0.1^)...
@@ -162,7 +162,7 @@ echo     hay click chuot phai vao start.bat hoac install.bat chon "Run as admini
 echo.
 if exist "%~dp0ChaoStudio.exe" (
     echo [+] Dang tao bieu tuong Ung dung ChaoStudio tren Man hinh chinh ^(Desktop^)...
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "$dt=[Environment]::GetFolderPath('Desktop'); $w=New-Object -ComObject WScript.Shell; $s=$w.CreateShortcut((Join-Path $dt 'ChaoStudio.lnk')); $s.TargetPath='%~dp0ChaoStudio.exe'; $s.WorkingDirectory='%~dp0'; if(Test-Path '%~dp0backend-omni\app\assets\chaostudio.ico'){$s.IconLocation='%~dp0backend-omni\app\assets\chaostudio.ico'}; $s.Description='ChaoStudio - Phong Thu & San Xuat Giong Thoai AI'; $s.Save()" >nul 2>&1
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "$dt=[Environment]::GetFolderPath('Desktop'); $w=New-Object -ComObject WScript.Shell; $s=$w.CreateShortcut((Join-Path $dt 'ChaoStudio.lnk')); $s.TargetPath='%~dp0ChaoStudio.exe'; $s.WorkingDirectory='%~dp0'; if(Test-Path '%~dp0backend\app\assets\chaostudio.ico'){$s.IconLocation='%~dp0backend\app\assets\chaostudio.ico'}; $s.Description='ChaoStudio - Phong Thu & San Xuat Giong Thoai AI'; $s.Save()" >nul 2>&1
     echo ===================================================================
     echo   HOAN TAT CAI DAT UNG DUNG CHAOSTUDIO!
     echo   - Mo Ung dung Desktop ^(1 May^): Nhap dup vao ChaoStudio.exe ^(hoac icon tren Desktop^)

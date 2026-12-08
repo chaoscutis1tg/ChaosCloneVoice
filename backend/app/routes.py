@@ -61,11 +61,6 @@ from .licensing import (
     save_vendor_contact,
 )
 from .network import get_cached_network_and_firewall, get_lan_ipv4_list
-from .packager import (
-    build_both_production_packages,
-    build_commercial_package_zip,
-    get_production_packages_status,
-)
 from .text_processor import (
     load_pronunciation_dict,
     save_pronunciation_dict,
@@ -282,6 +277,8 @@ def deactivate_commercial_license(request: Request):
 @router.get("/seller/info")
 def seller_management_info(request: Request):
     _require_local_seller(request)
+    from .packager import get_production_packages_status
+
     return {
         "hwid": get_machine_hwid(),
         "voices": list(voice_engine.load_profiles().keys()),
@@ -319,6 +316,8 @@ def seller_issue_commercial_license(payload: LicenseIssuePayload, request: Reque
 @router.post("/license/prepare-package")
 def seller_prepare_commercial_package(payload: CommercialExportPayload, request: Request):
     _require_local_seller(request)
+    from .packager import build_commercial_package_zip, get_production_packages_status
+
     zip_path, zip_filename = build_commercial_package_zip(
         selected_demo_profiles=payload.demo_profiles,
         package_mode=payload.package_mode,
@@ -336,6 +335,8 @@ def seller_prepare_commercial_package(payload: CommercialExportPayload, request:
 @router.post("/license/build-production")
 def seller_build_both_production_folders(payload: CommercialExportPayload, request: Request):
     _require_local_seller(request)
+    from .packager import build_both_production_packages
+
     status_map = build_both_production_packages(selected_demo_profiles=payload.demo_profiles)
     return {
         "success": True,
@@ -367,6 +368,8 @@ def seller_download_prepared_package(filename: str, request: Request):
 @router.post("/license/export-package")
 def seller_export_commercial_package(payload: CommercialExportPayload, request: Request):
     _require_local_seller(request)
+    from .packager import build_commercial_package_zip
+
     zip_path, zip_filename = build_commercial_package_zip(
         selected_demo_profiles=payload.demo_profiles,
         package_mode=payload.package_mode,

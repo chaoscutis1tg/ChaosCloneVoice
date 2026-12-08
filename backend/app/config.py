@@ -13,10 +13,18 @@ HƯỚNG PHÁT TRIỂN TIẾP:
 
 import json
 import os
+import sys
 
-# Thư mục gốc của toàn bộ dự án (ChaosCloneVoice/)
-BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-PROJECT_ROOT = os.path.abspath(os.path.join(BACKEND_DIR, ".."))
+# Thư mục gốc của dự án (hỗ trợ cả chế độ phát triển lẫn chế độ nạp nhị phân mã hóa 100% trên RAM)
+_THIS_FILE = globals().get("__file__") or ""
+if _THIS_FILE and os.path.exists(_THIS_FILE):
+    BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(_THIS_FILE), ".."))
+    _DEFAULT_ROOT = os.path.abspath(os.path.join(BACKEND_DIR, ".."))
+else:
+    _DEFAULT_ROOT = os.path.abspath(os.environ.get("CHAOS_APP_ROOT") or os.getcwd())
+    BACKEND_DIR = os.path.join(_DEFAULT_ROOT, "backend")
+
+PROJECT_ROOT = os.path.abspath(os.environ.get("CHAOS_APP_ROOT") or _DEFAULT_ROOT)
 
 # Thương hiệu sản phẩm thương mại thống nhất
 BRAND_NAME = "ChaoStudio"
@@ -38,8 +46,18 @@ VENDOR_CONTACT_FILE = os.path.join(SAMPLES_DIR, "vendor_contact.json")
 LICENSE_FILE = os.path.join(SAMPLES_DIR, ".license.json")
 LEGAL_CONSENT_FILE = os.path.join(SAMPLES_DIR, ".legal_consent.json")
 SELLER_PRIVATE_KEY_FILE = os.path.join(PROJECT_ROOT, ".seller_private_key.json")
-APP_ICON_FILE = os.path.join(BACKEND_DIR, "app", "assets", "chaostudio.ico")
-DESKTOP_EXE_FILE = os.path.join(PROJECT_ROOT, "ChaoStudio.exe")
+_ENV_ICON = os.environ.get("CHAOS_ICON_PATH", "").strip()
+APP_ICON_FILE = (
+    _ENV_ICON
+    if (_ENV_ICON and os.path.isfile(_ENV_ICON))
+    else os.path.join(BACKEND_DIR, "app", "assets", "chaostudio.ico")
+)
+_ENV_EXE = os.environ.get("CHAOS_EXE_PATH", "").strip()
+DESKTOP_EXE_FILE = (
+    _ENV_EXE
+    if (_ENV_EXE and os.path.isfile(_ENV_EXE))
+    else os.path.join(PROJECT_ROOT, "ChaoStudio.exe")
+)
 EDITION_MODE_FILE = os.path.join(BACKEND_DIR, "app", "edition_mode.json")
 
 
@@ -49,6 +67,10 @@ def get_deployment_mode() -> str:
     - `'desktop'` : Bản Ứng Dụng Cá Nhân (Khóa cứng chỉ chạy cục bộ 1 máy `127.0.0.1`, không phát LAN).
     - `'web_lan'` : Bản Web Phòng Thu (Cho phép kết nối nhiều máy qua mạng nội bộ LAN `0.0.0.0`).
     """
+    mem_locked = str(getattr(sys, "_chaos_locked_edition", "") or "").strip().lower()
+    if mem_locked in ("desktop", "web_lan"):
+        return mem_locked
+
     if os.path.isfile(EDITION_MODE_FILE):
         try:
             with open(EDITION_MODE_FILE, "r", encoding="utf-8") as f:

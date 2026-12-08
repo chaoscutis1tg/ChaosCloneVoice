@@ -13,6 +13,7 @@ MODULE: main.py (Khởi tạo Ứng dụng FastAPI & Máy chủ Thương mại C
 
 import logging
 from logging.handlers import RotatingFileHandler
+import mimetypes
 import os
 import sys
 import warnings
@@ -31,7 +32,7 @@ if sys.stderr is not None and hasattr(sys.stderr, "reconfigure"):
 warnings.filterwarnings("ignore")
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .config import (
@@ -113,6 +114,48 @@ def create_app() -> FastAPI:
         if get_deployment_mode() != "desktop":
             ensure_multisubnet_firewall_rule(DEFAULT_APP_PORT)
         voice_engine.start_background_load()
+
+    # Chế độ Thương mại Đóng gói Kín (In-Memory Encrypted Vault): Phục vụ giao diện trực tiếp từ RAM, không lưu file ra đĩa
+    mem_assets = getattr(sys, "_chaos_mem_assets", None)
+    if isinstance(mem_assets, dict) and "index.html" in mem_assets:
+        _mime_map = {
+            ".html": "text/html; charset=utf-8",
+            ".js": "application/javascript; charset=utf-8",
+            ".mjs": "application/javascript; charset=utf-8",
+            ".css": "text/css; charset=utf-8",
+            ".svg": "image/svg+xml",
+            ".png": "image/png",
+            ".ico": "image/x-icon",
+            ".json": "application/json; charset=utf-8",
+            ".woff2": "font/woff2",
+            ".webp": "image/webp",
+        }
+
+        @application.get("/{full_path:path}", include_in_schema=False)
+        async def serve_mem_spa(full_path: str):
+            if full_path == "api" or full_path.startswith("api/"):
+                raise HTTPException(status_code=404, detail="Không tìm thấy đường dẫn yêu cầu.")
+            clean_key = full_path.strip("/").replace("\\", "/")
+            if clean_key and clean_key in mem_assets:
+                ext = os.path.splitext(clean_key)[1].lower()
+                mtype = _mime_map.get(ext) or mimetypes.guess_type(clean_key)[0] or "application/octet-stream"
+                hdrs = (
+                    {"Cache-Control": "public, max-age=31536000, immutable"}
+                    if clean_key.startswith("assets/")
+                    else {"Cache-Control": "public, max-age=3600"}
+                )
+                return Response(content=mem_assets[clean_key], media_type=mtype, headers=hdrs)
+            return Response(
+                content=mem_assets["index.html"],
+                media_type="text/html; charset=utf-8",
+                headers={
+                    "Cache-Control": "no-cache, no-store, must-revalidate",
+                    "Pragma": "no-cache",
+                    "Expires": "0",
+                },
+            )
+
+        return application
 
     assets_dir = os.path.join(FRONTEND_DIST_DIR, "assets")
     index_html = os.path.join(FRONTEND_DIST_DIR, "index.html")

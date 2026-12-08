@@ -1,6 +1,6 @@
 """
 ================================================================================
-PACKAGE: backend-omni/app
+PACKAGE: backend/app
 MÔ TẢ:
     Hệ thống lõi Backend của ứng dụng Chaos Studio (Lồng tiếng & Sao chép giọng AI).
     Được thiết kế theo kiến trúc phân tầng Module (Modular Architecture) giúp tách biệt

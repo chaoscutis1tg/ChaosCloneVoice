@@ -1,0 +1,1479 @@
+"""
+================================================================================
+MODULE: packager.py (Trình Biên Dịch & Mã Hóa Kín 100% Nhị Phân Vào 1 File .EXE Duy Nhất)
+ĐÂY LÀ MODULE GÌ:
+    Bảo vệ tuyệt đối tài sản trí tuệ & mã nguồn thương mại của Chủ sở hữu ChaoStudio:
+    1. KHÔNG xuất bất kỳ thư mục `backend/`, `frontend/`, file `.py`, `.pyc`, `.js`, `.css`,
+       `.html`, `.bat` hay `requirements.txt` nào ra gói giao cho khách hàng!
+    2. Toàn bộ Bytecode đã tối ưu (`optimize=2`, xóa sạch comment/docstring, loại bỏ hoàn toàn
+       module `packager`) cùng toàn bộ giao diện Web được nén `zlib` và MÃ HÓA 256-BIT
+       (`SHA-256 CTR Keystream + HMAC-SHA256` với khóa ngẫu nhiên riêng mỗi lần xuất), sau đó
+       NHÚNG THẲNG làm tài nguyên nhị phân bên trong file thực thi `.EXE`!
+    3. Khi khách chạy `.EXE`, dữ liệu giải mã trực tiếp trên RAM và truyền qua đường ống ẩn
+       (`Anonymous Stdin Pipe`) thẳng vào bộ nạp `In-Memory MetaPathFinder` trên RAM
+       (`sys.dont_write_bytecode = True`) -> 0% mã nguồn hay `.pyc` chạm xuống ổ cứng máy khách!
+    4. Tự động lưu riêng 2 bản thương mại vào thư mục `production/`:
+       - `production/Ban_Ung_Dung_1_May/ChaoStudio_Ban_Ung_Dung_1May.zip` -> Chỉ chứa `ChaoStudio.exe`
+       - `production/Ban_Web_Mang_LAN/ChaoStudio_Ban_Web_Mang_LAN.zip`  -> Chỉ chứa `ChaoStudio_WebLAN.exe`
+================================================================================
+"""
+
+import base64
+import hashlib
+import hmac
+import json
+import marshal
+import os
+import struct
+import subprocess
+import tempfile
+import time
+import zipfile
+import zlib
+from typing import Dict, List, Optional, Tuple
+
+from fastapi import HTTPException
+
+from .config import (
+    APP_ICON_FILE,
+    BACKEND_DIR,
+    BRAND_NAME,
+    FRONTEND_DIST_DIR,
+    PRODUCTION_DESKTOP_DIR,
+    PRODUCTION_WEB_LAN_DIR,
+    PROJECT_ROOT,
+    SAMPLES_DIR,
+)
+from .engine import voice_engine
+from .licensing import get_vendor_contact, is_seller_machine
+from .text_processor import DEFAULT_PRONUNCIATION_ENTRIES
+
+CSC_COMPILER_PATH = r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+
+CUSTOMER_README_DESKTOP = """# ChaoStudio — Bản Ứng Dụng Cá Nhân (Sử Dụng Trên 1 Máy Tính)
+
+Cảm ơn bạn đã sử dụng **ChaoStudio** — ứng dụng nhân bản giọng nói Tiếng Việt, dựng hội thoại đa nhân vật và đồng bộ phụ đề `.SRT` hoạt động độc lập, bảo mật 100% trên máy tính của bạn.
+
+---
+
+## Hướng Dẫn Sử Dụng (Chỉ Cần Bấm `ChaoStudio.exe`)
+
+1. Giải nén thư mục **ChaoStudio** ra ổ cứng máy tính (ví dụ: `D:\\ChaoStudio`).
+2. Nhấp đúp trực tiếp vào **`ChaoStudio.exe`**:
+   - **Lần mở đầu tiên (chỉ 1 lần duy nhất)**: Ứng dụng tự động hiển thị giao diện cài đặt môi trường & tối ưu phần cứng, tự tạo biểu tượng **ChaoStudio** trên Màn hình chính (Desktop) rồi mở thẳng vào ứng dụng.
+   - **Từ lần mở thứ 2 trở đi**: Nhấp đúp biểu tượng **ChaoStudio** là mở thẳng Phòng Thu ngay lập tức.
+3. **Kích hoạt hoặc Gia hạn Bản quyền**:
+   - Bấm **Sao chép Mã máy** (`CS-XXXX-XXXX-XXXX`) gửi cho Admin theo thông tin liên hệ trên màn hình để nhận **License Key (`CHAO1...`)**.
+   - Dán License Key, tích xác nhận cam kết pháp lý và bấm **Kích Hoạt** để sử dụng.
+   - *Lưu ý*: Đây là **Bản Ứng Dụng Cá Nhân (Chỉ 1 Máy)**; khi hết hạn gói cũ, toàn bộ Kho Giọng & dữ liệu trong thư mục `samples/` vẫn giữ nguyên 100%, chỉ cần dán Key mới từ Admin là dùng tiếp ngay.
+"""
+
+CUSTOMER_README_WEB_LAN = """# ChaoStudio — Bản Web Phòng Thu (Chia Sẻ Nhiều Máy Qua Mạng LAN)
+
+Cảm ơn bạn đã sử dụng **ChaoStudio (Bản Web Mạng LAN)** — hệ thống phòng thu nhân bản giọng nói Tiếng Việt, dựng hội thoại đa nhân vật và đồng bộ phụ đề `.SRT` cho phép **nhiều máy tính & điện thoại trong cùng mạng nội bộ (LAN / Wi-Fi)** truy cập sử dụng chung.
+
+---
+
+## Hướng Dẫn Khởi Chạy Máy Chủ Web Mạng LAN (`ChaoStudio_WebLAN.exe`)
+
+1. Giải nén thư mục **ChaoStudio** ra ổ cứng của máy chủ phòng thu (ví dụ: `D:\\ChaoStudio_LAN`).
+2. Nhấp đúp vào **`ChaoStudio_WebLAN.exe`**:
+   - **Lần mở đầu tiên (chỉ 1 lần duy nhất)**: Ứng dụng tự động hiển thị giao diện cài đặt môi trường & tối ưu phần cứng, sau đó tự bật **Bảng Điều Khiển Máy Chủ Web Mạng LAN** và mở trình duyệt tại `http://localhost:5173`.
+   - Nếu lần đầu mở trên mạng nhiều dải IP, bấm nút **Mở Tường Lửa LAN (Admin)** ngay trên cửa sổ máy chủ để cấp quyền kết nối nội bộ.
+3. **Kích hoạt & Chia sẻ cho các máy khác trong phòng thu**:
+   - Sao chép **Mã Thiết Bị** (`CS-XXXX-XXXX-XXXX`) gửi cho Admin để nhận **License Key gói Bản Web Mạng LAN** (`CHAO1...`) và kích hoạt trên trình duyệt.
+   - Sao chép đường dẫn mạng LAN hiển thị trên cửa sổ máy chủ (ví dụ `http://192.168.1.x:5173`) gửi cho các máy tính, laptop hoặc điện thoại khác trong cùng văn phòng mở trên trình duyệt để dùng chung Kho Giọng & Từ điển phát âm.
+"""
+
+# Trình nạp chạy 100% trên RAM (In-Memory Loader) truyền qua đường ống ẩn vào Python (-B: tắt ghi __pycache__)
+IN_MEMORY_PYTHON_BOOTSTRAP = r"""
+import base64
+import importlib.abc
+import importlib.machinery
+import json
+import marshal
+import os
+import sys
+import zlib
+
+sys.dont_write_bytecode = True
+
+_raw_compressed = sys.stdin.buffer.read()
+_vault = json.loads(zlib.decompress(_raw_compressed).decode("utf-8"))
+
+_MODULES = {}
+for _mname, _minfo in _vault["modules"].items():
+    _MODULES[_mname] = {
+        "is_pkg": bool(_minfo["is_pkg"]),
+        "code": base64.b64decode(_minfo["code"]),
+    }
+
+_ASSETS = {k: base64.b64decode(v) for k, v in _vault["assets"].items()}
+sys._chaos_mem_assets = _ASSETS
+sys._chaos_locked_edition = str(_vault.get("edition", "desktop"))
+
+
+class _ChaosMemLoader(importlib.abc.Loader):
+    def create_module(self, spec):
+        return None
+
+    def exec_module(self, module):
+        entry = _MODULES[module.__name__]
+        if entry["is_pkg"]:
+            module.__path__ = []
+            module.__package__ = module.__name__
+        else:
+            module.__package__ = module.__name__.rpartition(".")[0]
+        code_obj = marshal.loads(entry["code"])
+        exec(code_obj, module.__dict__)
+
+
+_LOADER = _ChaosMemLoader()
+
+
+class _ChaosMemFinder(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        entry = _MODULES.get(fullname)
+        if entry is None:
+            return None
+        return importlib.machinery.ModuleSpec(
+            fullname,
+            _LOADER,
+            origin=f"<chaostudio:{fullname}>",
+            is_package=entry["is_pkg"],
+        )
+
+
+sys.meta_path.insert(0, _ChaosMemFinder())
+
+# Khởi tạo dữ liệu mặc định ban đầu trong samples/ nếu chưa tồn tại (bảo toàn 100% dữ liệu cũ của khách)
+_app_root = os.path.abspath(os.environ.get("CHAOS_APP_ROOT") or os.getcwd())
+_samples_dir = os.path.join(_app_root, "samples")
+os.makedirs(_samples_dir, exist_ok=True)
+_defaults = _vault.get("defaults") or {}
+
+_prof_file = os.path.join(_samples_dir, "profiles.json")
+if not os.path.isfile(_prof_file):
+    with open(_prof_file, "w", encoding="utf-8") as _f:
+        json.dump(_defaults.get("demo_profiles") or {}, _f, ensure_ascii=False, indent=2)
+
+_dict_file = os.path.join(_samples_dir, "pronunciation_dict.json")
+if not os.path.isfile(_dict_file) and _defaults.get("pronunciation_dict"):
+    with open(_dict_file, "w", encoding="utf-8") as _f:
+        json.dump(_defaults["pronunciation_dict"], _f, ensure_ascii=False, indent=2)
+
+_vc_file = os.path.join(_samples_dir, "vendor_contact.json")
+if _defaults.get("vendor_contact"):
+    with open(_vc_file, "w", encoding="utf-8") as _f:
+        json.dump(_defaults["vendor_contact"], _f, ensure_ascii=False, indent=2)
+
+if sys._chaos_locked_edition == "desktop":
+    from app.desktop_app import launch_desktop_app
+    launch_desktop_app()
+else:
+    import uvicorn
+    from app.main import app as _fastapi_app
+    _port = int(os.environ.get("CHAOS_PORT", "5173"))
+    uvicorn.run(
+        _fastapi_app,
+        host="0.0.0.0",
+        port=_port,
+        proxy_headers=True,
+        forwarded_allow_ips="*",
+        timeout_keep_alive=65,
+        access_log=False,
+        log_level="warning",
+    )
+"""
+
+
+def _xor_sha256_ctr_stream(data: bytes, key32: bytes, nonce16: bytes) -> bytes:
+    """Mã hóa / giải mã dòng 256-bit bằng `SHA-256(key || nonce || counter_u32_le)`."""
+    out = bytearray(len(data))
+    total = len(data)
+    offset = 0
+    counter = 0
+    while offset < total:
+        ks = hashlib.sha256(key32 + nonce16 + struct.pack("<I", counter)).digest()
+        chunk_len = min(32, total - offset)
+        for i in range(chunk_len):
+            out[offset + i] = data[offset + i] ^ ks[i]
+        offset += chunk_len
+        counter += 1
+    return bytes(out)
+
+
+def _build_encrypted_core_pak(
+    mode_clean: str,
+    demo_profiles_out: Dict[str, Dict],
+) -> Tuple[bytes, bytes, bytes]:
+    """
+    Biên dịch toàn bộ Backend (`app/*.py`, loại bỏ `packager.py`) + Giao diện (`frontend/dist`)
+    thành gói nhị phân nén & mã hóa 256-bit `CSPK` kèm khóa ngẫu nhiên riêng mỗi lần đóng gói.
+    Trả về `(pak_bytes, key_masked_bytes, mask_bytes)`.
+    """
+    backend_app_dir = os.path.join(BACKEND_DIR, "app")
+    is_desktop_pkg = mode_clean == "desktop"
+
+    modules_payload: Dict[str, Dict] = {}
+    for fn in sorted(os.listdir(backend_app_dir)):
+        if not fn.endswith(".py") or fn == "packager.py":
+            continue
+        if not is_desktop_pkg and fn == "desktop_app.py":
+            continue
+        stem = fn[:-3]
+        is_pkg = stem == "__init__"
+        mod_name = "app" if is_pkg else f"app.{stem}"
+        src_path = os.path.join(backend_app_dir, fn)
+        with open(src_path, "r", encoding="utf-8") as f:
+            src_code = f.read()
+        code_obj = compile(src_code, filename=f"<chaostudio:{mod_name}>", mode="exec", optimize=2)
+        modules_payload[mod_name] = {
+            "is_pkg": is_pkg,
+            "code": base64.b64encode(marshal.dumps(code_obj)).decode("ascii"),
+        }
+
+    assets_payload: Dict[str, str] = {}
+    for walk_root, _, files in os.walk(FRONTEND_DIST_DIR):
+        for fn in files:
+            full_p = os.path.join(walk_root, fn)
+            rel_p = os.path.relpath(full_p, FRONTEND_DIST_DIR).replace("\\", "/")
+            with open(full_p, "rb") as f:
+                assets_payload[rel_p] = base64.b64encode(f.read()).decode("ascii")
+
+    vault_obj = {
+        "edition": mode_clean,
+        "modules": modules_payload,
+        "assets": assets_payload,
+        "defaults": {
+            "demo_profiles": demo_profiles_out,
+            "pronunciation_dict": {"entries": DEFAULT_PRONUNCIATION_ENTRIES},
+            "vendor_contact": get_vendor_contact(),
+        },
+    }
+    raw_json = json.dumps(vault_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    compressed = zlib.compress(raw_json, level=9)
+
+    key32 = os.urandom(32)
+    mask32 = os.urandom(32)
+    key_masked = bytes(a ^ b for a, b in zip(key32, mask32))
+    nonce16 = os.urandom(16)
+
+    ciphertext = _xor_sha256_ctr_stream(compressed, key32, nonce16)
+    mac32 = hmac.new(key32, nonce16 + ciphertext, hashlib.sha256).digest()
+    pak_bytes = b"CSPK" + nonce16 + mac32 + ciphertext
+    return pak_bytes, key_masked, mask32
+
+
+def _generate_standalone_csharp_source(
+    mode_clean: str,
+    key_masked: bytes,
+    mask32: bytes,
+    bootstrap_b64: str,
+) -> str:
+    """Sinh mã C# biên dịch ra file `.EXE` độc lập nhúng kín toàn bộ `core.pak` + Giao diện cài đặt."""
+    is_desktop = "true" if mode_clean == "desktop" else "false"
+    km_csv = ", ".join(f"0x{b:02X}" for b in key_masked)
+    mk_csv = ", ".join(f"0x{b:02X}" for b in mask32)
+    prod_title = (
+        "ChaoStudio Desktop Edition (Single PC)"
+        if mode_clean == "desktop"
+        else "ChaoStudio Web LAN Server Edition"
+    )
+    mutex_name = (
+        "Local\\\\ChaoStudioStandaloneDesktopMutex"
+        if mode_clean == "desktop"
+        else "Local\\\\ChaoStudioStandaloneWebLanMutex"
+    )
+
+    return rf"""
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+[assembly: AssemblyTitle("ChaoStudio")]
+[assembly: AssemblyDescription("ChaoStudio - Phong Thu & San Xuat Giong Thoai AI")]
+[assembly: AssemblyCompany("ChaoStudio Commercial")]
+[assembly: AssemblyProduct("{prod_title}")]
+[assembly: AssemblyCopyright("Copyright (c) 2026 ChaoStudio")]
+[assembly: AssemblyVersion("3.0.0.0")]
+[assembly: AssemblyFileVersion("3.0.0.0")]
+
+namespace ChaoStudioStandalone
+{{
+    internal static class NativeWin32
+    {{
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        public static extern int SetCurrentProcessExplicitAppUserModelID(string AppID);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+        public static void ApplyDarkTitleBar(IntPtr hwnd)
+        {{
+            if (hwnd == IntPtr.Zero) return;
+            try
+            {{
+                int dark = 1;
+                DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
+                DwmSetWindowAttribute(hwnd, 19, ref dark, sizeof(int));
+            }}
+            catch {{ }}
+        }}
+    }}
+
+    internal static class VaultCrypto
+    {{
+        private static readonly byte[] _KM = new byte[] {{ {km_csv} }};
+        private static readonly byte[] _MK = new byte[] {{ {mk_csv} }};
+        public const string BOOT_B64 = "{bootstrap_b64}";
+
+        public static byte[] DecryptEmbeddedCorePak()
+        {{
+            Assembly asm = Assembly.GetExecutingAssembly();
+            byte[] pak;
+            using (Stream s = asm.GetManifestResourceStream("ChaoStudio.CorePak"))
+            {{
+                if (s == null) throw new InvalidOperationException("Khong tim thay goi loi ung dung.");
+                pak = new byte[s.Length];
+                int read = 0;
+                while (read < pak.Length)
+                {{
+                    int r = s.Read(pak, read, pak.Length - read);
+                    if (r <= 0) break;
+                    read += r;
+                }}
+            }}
+
+            if (pak.Length < 52 || pak[0] != (byte)'C' || pak[1] != (byte)'S' || pak[2] != (byte)'P' || pak[3] != (byte)'K')
+                throw new InvalidOperationException("Goi du lieu ung dung khong hop le.");
+
+            byte[] key = new byte[32];
+            for (int i = 0; i < 32; i++) key[i] = (byte)(_KM[i] ^ _MK[i]);
+
+            byte[] nonce = new byte[16];
+            Buffer.BlockCopy(pak, 4, nonce, 0, 16);
+            byte[] expectedMac = new byte[32];
+            Buffer.BlockCopy(pak, 20, expectedMac, 0, 32);
+            int ctLen = pak.Length - 52;
+            byte[] ct = new byte[ctLen];
+            Buffer.BlockCopy(pak, 52, ct, 0, ctLen);
+
+            byte[] macInput = new byte[16 + ctLen];
+            Buffer.BlockCopy(nonce, 0, macInput, 0, 16);
+            Buffer.BlockCopy(ct, 0, macInput, 16, ctLen);
+            using (HMACSHA256 h = new HMACSHA256(key))
+            {{
+                byte[] actualMac = h.ComputeHash(macInput);
+                int diff = 0;
+                for (int i = 0; i < 32; i++) diff |= (actualMac[i] ^ expectedMac[i]);
+                if (diff != 0) throw new InvalidOperationException("Xac thuc chu ky toan ven ung dung that bai.");
+            }}
+
+            byte[] pt = new byte[ctLen];
+            using (SHA256 sha = SHA256.Create())
+            {{
+                byte[] blockIn = new byte[52];
+                Buffer.BlockCopy(key, 0, blockIn, 0, 32);
+                Buffer.BlockCopy(nonce, 0, blockIn, 32, 16);
+                int offset = 0;
+                uint counter = 0;
+                while (offset < ctLen)
+                {{
+                    byte[] cBytes = BitConverter.GetBytes(counter);
+                    Buffer.BlockCopy(cBytes, 0, blockIn, 48, 4);
+                    byte[] ks = sha.ComputeHash(blockIn);
+                    int chunk = Math.Min(32, ctLen - offset);
+                    for (int i = 0; i < chunk; i++)
+                        pt[offset + i] = (byte)(ct[offset + i] ^ ks[i]);
+                    offset += chunk;
+                    counter++;
+                }}
+            }}
+            Array.Clear(key, 0, key.Length);
+            return pt;
+        }}
+
+        public static Bitmap LoadEmbeddedLogoPng()
+        {{
+            try
+            {{
+                using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("ChaoStudio.LogoPng"))
+                {{
+                    if (s != null) return new Bitmap(Image.FromStream(s));
+                }}
+            }}
+            catch {{ }}
+            return null;
+        }}
+
+        public static string EnsureRuntimeIconExtracted(string runtimeDir)
+        {{
+            try
+            {{
+                Directory.CreateDirectory(runtimeDir);
+                string icoOut = Path.Combine(runtimeDir, "chaostudio.ico");
+                using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("ChaoStudio.AppIco"))
+                {{
+                    if (s != null)
+                    {{
+                        using (FileStream fs = new FileStream(icoOut, FileMode.Create, FileAccess.Write))
+                        {{
+                            s.CopyTo(fs);
+                        }}
+                        return icoOut;
+                    }}
+                }}
+            }}
+            catch {{ }}
+            return Application.ExecutablePath;
+        }}
+    }}
+
+    internal sealed class OceanProgressBar : Control
+    {{
+        private int _value = 0;
+        private float _shimmerPos = -0.35f;
+
+        public int Value
+        {{
+            get {{ return _value; }}
+            set
+            {{
+                int clamped = Math.Max(0, Math.Min(100, value));
+                if (_value != clamped) {{ _value = clamped; Invalidate(); }}
+            }}
+        }}
+
+        public OceanProgressBar()
+        {{
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Height = 12;
+        }}
+
+        public void AdvanceShimmer()
+        {{
+            _shimmerPos += 0.045f;
+            if (_shimmerPos > 1.35f) _shimmerPos = -0.35f;
+            Invalidate();
+        }}
+
+        protected override void OnPaint(PaintEventArgs e)
+        {{
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Rectangle rect = new Rectangle(0, 0, Width - 1, Height - 1);
+            if (rect.Width <= 2 || rect.Height <= 2) return;
+
+            using (GraphicsPath trackPath = BuildRoundRect(rect, Height / 2))
+            using (SolidBrush trackBrush = new SolidBrush(Color.FromArgb(18, 32, 52)))
+            using (Pen trackBorder = new Pen(Color.FromArgb(45, 56, 189, 248), 1f))
+            {{
+                g.FillPath(trackBrush, trackPath);
+                int fillW = (int)Math.Round((Width - 2) * (_value / 100.0));
+                if (fillW > 4)
+                {{
+                    Rectangle fillRect = new Rectangle(1, 1, Math.Max(6, fillW), Height - 2);
+                    using (GraphicsPath fillPath = BuildRoundRect(fillRect, (Height - 2) / 2))
+                    using (LinearGradientBrush grad = new LinearGradientBrush(
+                        new Rectangle(0, 0, Math.Max(20, Width), Height),
+                        Color.FromArgb(2, 132, 199),
+                        Color.FromArgb(45, 212, 191),
+                        LinearGradientMode.Horizontal))
+                    {{
+                        ColorBlend cb = new ColorBlend();
+                        cb.Colors = new Color[] {{ Color.FromArgb(2, 132, 199), Color.FromArgb(56, 189, 248), Color.FromArgb(45, 212, 191) }};
+                        cb.Positions = new float[] {{ 0f, 0.55f, 1f }};
+                        grad.InterpolationColors = cb;
+                        g.FillPath(grad, fillPath);
+                    }}
+                }}
+                g.DrawPath(trackBorder, trackPath);
+            }}
+        }}
+
+        private static GraphicsPath BuildRoundRect(Rectangle r, int radius)
+        {{
+            GraphicsPath gp = new GraphicsPath();
+            int d = Math.Max(2, Math.Min(Math.Min(r.Width, r.Height), radius * 2));
+            gp.AddArc(r.X, r.Y, d, d, 180, 90);
+            gp.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            gp.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            gp.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            gp.CloseFigure();
+            return gp;
+        }}
+    }}
+
+    internal sealed class FirstTimeSetupForm : Form
+    {{
+        private readonly string _runtimeDir;
+        private readonly string _icoPath;
+        private readonly bool _isDesktopEdition;
+        private readonly Label[] _stepBadges = new Label[4];
+        private readonly Label _lblStage;
+        private readonly Label _lblPercent;
+        private readonly OceanProgressBar _progressBar;
+        private readonly LinkLabel _lnkToggleLog;
+        private readonly Button _btnRetry;
+        private readonly TextBox _txtLog;
+        private readonly System.Windows.Forms.Timer _animTimer;
+        private volatile bool _isInstalling = false;
+        private volatile bool _installSucceeded = false;
+        private bool _logExpanded = false;
+
+        private static readonly string[] STEP_NAMES = new string[] {{
+            "1. N\u1ec1n t\u1ea3ng h\u1ec7 th\u1ed1ng",
+            "2. Kh\u00f4ng gian \u1ee9ng d\u1ee5ng",
+            "3. T\u0103ng t\u1ed1c ph\u1ea7n c\u1ee9ng",
+            "4. \u0110\u1ed9ng c\u01a1 Gi\u1ecdng AI"
+        }};
+
+        public FirstTimeSetupForm(string runtimeDir, string icoPath, bool isDesktopEdition)
+        {{
+            _runtimeDir = runtimeDir;
+            _icoPath = icoPath;
+            _isDesktopEdition = isDesktopEdition;
+
+            Text = "ChaoStudio \u2014 Thi\u1ebft l\u1eadp \u1ee9ng d\u1ee5ng l\u1ea7n \u0111\u1ea7u";
+            StartPosition = FormStartPosition.CenterScreen;
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+            MaximizeBox = false;
+            BackColor = Color.FromArgb(9, 17, 27);
+            ForeColor = Color.FromArgb(241, 245, 249);
+            Font = new Font("Segoe UI", 9.5f);
+            ClientSize = new Size(600, 305);
+
+            try
+            {{
+                if (File.Exists(_icoPath)) Icon = new Icon(_icoPath, new Size(48, 48));
+                else Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            }}
+            catch {{ }}
+
+            Panel card = new Panel();
+            card.Location = new Point(22, 20);
+            card.Size = new Size(556, 258);
+            card.BackColor = Color.FromArgb(14, 25, 41);
+            card.Paint += (s, e) =>
+            {{
+                using (Pen bp = new Pen(Color.FromArgb(75, 56, 189, 248), 1f))
+                    e.Graphics.DrawRectangle(bp, 0, 0, card.Width - 1, card.Height - 1);
+                using (LinearGradientBrush ta = new LinearGradientBrush(new Rectangle(0, 0, card.Width, 3), Color.FromArgb(2, 132, 199), Color.FromArgb(45, 212, 191), LinearGradientMode.Horizontal))
+                    e.Graphics.FillRectangle(ta, 0, 0, card.Width, 3);
+            }};
+            Controls.Add(card);
+
+            PictureBox pic = new PictureBox();
+            pic.Location = new Point(20, 20);
+            pic.Size = new Size(48, 48);
+            pic.SizeMode = PictureBoxSizeMode.Zoom;
+            pic.Image = VaultCrypto.LoadEmbeddedLogoPng();
+            card.Controls.Add(pic);
+
+            Label lblTitle = new Label();
+            lblTitle.UseMnemonic = false;
+            lblTitle.Location = new Point(80, 18);
+            lblTitle.Size = new Size(458, 28);
+            lblTitle.Font = new Font("Segoe UI", 13.0f, FontStyle.Bold);
+            lblTitle.ForeColor = Color.FromArgb(240, 249, 255);
+            lblTitle.Text = "\u0110ang C\u00e0i \u0110\u1eb7t ChaoStudio (Ch\u1ec9 1 L\u1ea7n Duy Nh\u1ea5t)";
+            card.Controls.Add(lblTitle);
+
+            Label lblSub = new Label();
+            lblSub.UseMnemonic = false;
+            lblSub.Location = new Point(82, 47);
+            lblSub.Size = new Size(458, 24);
+            lblSub.Font = new Font("Segoe UI", 8.5f);
+            lblSub.ForeColor = Color.FromArgb(148, 163, 184);
+            lblSub.Text = "T\u1ef1 \u0111\u1ed9ng thi\u1ebft l\u1eadp m\u00f4i tr\u01b0\u1eddng & t\u1ed1i \u01b0u ph\u1ea7n c\u1ee9ng \u2014 c\u00e1c l\u1ea7n sau m\u1edf th\u1eb3ng ngay.";
+            card.Controls.Add(lblSub);
+
+            for (int i = 0; i < 4; i++)
+            {{
+                Label chip = new Label();
+                chip.Location = new Point(20 + i * 131, 86);
+                chip.Size = new Size(124, 30);
+                chip.TextAlign = ContentAlignment.MiddleCenter;
+                chip.Font = new Font("Segoe UI", 7.8f, FontStyle.Bold);
+                chip.Text = STEP_NAMES[i];
+                chip.BackColor = Color.FromArgb(9, 17, 29);
+                chip.ForeColor = Color.FromArgb(148, 163, 184);
+                _stepBadges[i] = chip;
+                card.Controls.Add(chip);
+            }}
+
+            _lblStage = new Label();
+            _lblStage.UseMnemonic = false;
+            _lblStage.Location = new Point(20, 136);
+            _lblStage.Size = new Size(445, 22);
+            _lblStage.Font = new Font("Segoe UI", 9.3f);
+            _lblStage.ForeColor = Color.FromArgb(186, 230, 253);
+            _lblStage.Text = "\u0110ang chu\u1ea9n b\u1ecb tr\u00ecnh c\u00e0i \u0111\u1eb7t t\u1ef1 \u0111\u1ed9ng...";
+            card.Controls.Add(_lblStage);
+
+            _lblPercent = new Label();
+            _lblPercent.Location = new Point(470, 135);
+            _lblPercent.Size = new Size(66, 22);
+            _lblPercent.TextAlign = ContentAlignment.MiddleRight;
+            _lblPercent.Font = new Font("Consolas", 10.5f, FontStyle.Bold);
+            _lblPercent.ForeColor = Color.FromArgb(94, 234, 212);
+            _lblPercent.Text = "0%";
+            card.Controls.Add(_lblPercent);
+
+            _progressBar = new OceanProgressBar();
+            _progressBar.Location = new Point(20, 164);
+            _progressBar.Size = new Size(516, 13);
+            card.Controls.Add(_progressBar);
+
+            Label foot = new Label();
+            foot.Location = new Point(20, 194);
+            foot.Size = new Size(340, 42);
+            foot.Font = new Font("Segoe UI", 8.2f);
+            foot.ForeColor = Color.FromArgb(148, 163, 184);
+            foot.Text = "Vui l\u00f2ng gi\u1eef k\u1ebft n\u1ed1i Internet trong l\u1ea7n kh\u1edfi t\u1ea1o \u0111\u1ea7u ti\u00ean.\nBi\u1ec3u t\u01b0\u1ee3ng ChaoStudio s\u1ebd t\u1ef1 \u0111\u1ed9ng \u0111\u01b0\u1ee3c t\u1ea1o tr\u00ean M\u00e0n h\u00ecnh ch\u00ednh.";
+            card.Controls.Add(foot);
+
+            _lnkToggleLog = new LinkLabel();
+            _lnkToggleLog.Location = new Point(416, 204);
+            _lnkToggleLog.Size = new Size(120, 20);
+            _lnkToggleLog.TextAlign = ContentAlignment.MiddleRight;
+            _lnkToggleLog.Font = new Font("Segoe UI", 8.3f);
+            _lnkToggleLog.LinkColor = Color.FromArgb(125, 211, 252);
+            _lnkToggleLog.Text = "Xem chi ti\u1ebft \u25be";
+            _lnkToggleLog.Click += (s, e) => ToggleLog(!_logExpanded);
+            card.Controls.Add(_lnkToggleLog);
+
+            _btnRetry = new Button();
+            _btnRetry.Location = new Point(406, 200);
+            _btnRetry.Size = new Size(130, 32);
+            _btnRetry.FlatStyle = FlatStyle.Flat;
+            _btnRetry.BackColor = Color.FromArgb(2, 132, 199);
+            _btnRetry.ForeColor = Color.White;
+            _btnRetry.FlatAppearance.BorderColor = Color.FromArgb(56, 189, 248);
+            _btnRetry.Font = new Font("Segoe UI", 8.8f, FontStyle.Bold);
+            _btnRetry.Text = "Th\u1eed c\u00e0i \u0111\u1eb7t l\u1ea1i";
+            _btnRetry.Visible = false;
+            _btnRetry.Click += (s, e) => StartInstall();
+            card.Controls.Add(_btnRetry);
+
+            _txtLog = new TextBox();
+            _txtLog.Location = new Point(22, 290);
+            _txtLog.Size = new Size(556, 138);
+            _txtLog.Multiline = true;
+            _txtLog.ReadOnly = true;
+            _txtLog.ScrollBars = ScrollBars.Vertical;
+            _txtLog.BackColor = Color.FromArgb(6, 12, 22);
+            _txtLog.ForeColor = Color.FromArgb(186, 230, 253);
+            _txtLog.BorderStyle = BorderStyle.FixedSingle;
+            _txtLog.Font = new Font("Consolas", 8.3f);
+            _txtLog.Visible = false;
+            Controls.Add(_txtLog);
+
+            _animTimer = new System.Windows.Forms.Timer();
+            _animTimer.Interval = 45;
+            _animTimer.Tick += (s, e) => {{ if (_isInstalling) _progressBar.AdvanceShimmer(); }};
+
+            Shown += (s, e) => {{ NativeWin32.ApplyDarkTitleBar(Handle); _animTimer.Start(); StartInstall(); }};
+            FormClosing += (s, e) => {{ _animTimer.Stop(); }};
+        }}
+
+        private void ToggleLog(bool exp)
+        {{
+            _logExpanded = exp;
+            _txtLog.Visible = exp;
+            ClientSize = exp ? new Size(600, 444) : new Size(600, 305);
+            _lnkToggleLog.Text = exp ? "\u1ea8n chi ti\u1ebft \u25b4" : "Xem chi ti\u1ebft \u25be";
+        }}
+
+        private void SetStep(int idx, int pct, string msg)
+        {{
+            if (InvokeRequired) {{ BeginInvoke(new Action(() => SetStep(idx, pct, msg))); return; }}
+            for (int i = 0; i < 4; i++)
+            {{
+                if (i < idx) {{ _stepBadges[i].BackColor = Color.FromArgb(14, 48, 44); _stepBadges[i].ForeColor = Color.FromArgb(110, 231, 183); _stepBadges[i].Text = "\u2713 " + STEP_NAMES[i].Substring(3); }}
+                else if (i == idx) {{ _stepBadges[i].BackColor = Color.FromArgb(14, 52, 82); _stepBadges[i].ForeColor = Color.FromArgb(224, 242, 254); _stepBadges[i].Text = STEP_NAMES[i]; }}
+                else {{ _stepBadges[i].BackColor = Color.FromArgb(9, 17, 29); _stepBadges[i].ForeColor = Color.FromArgb(100, 116, 139); _stepBadges[i].Text = STEP_NAMES[i]; }}
+            }}
+            _progressBar.Value = pct;
+            _lblPercent.Text = pct.ToString() + "%";
+            _lblStage.ForeColor = Color.FromArgb(186, 230, 253);
+            _lblStage.Text = msg;
+        }}
+
+        private void AppendLog(string s)
+        {{
+            if (string.IsNullOrWhiteSpace(s)) return;
+            if (InvokeRequired) {{ BeginInvoke(new Action(() => AppendLog(s))); return; }}
+            if (_txtLog.TextLength > 18000) _txtLog.Text = _txtLog.Text.Substring(_txtLog.TextLength - 9000);
+            _txtLog.AppendText(s.Trim() + Environment.NewLine);
+        }}
+
+        private void Fail(string msg)
+        {{
+            if (InvokeRequired) {{ BeginInvoke(new Action(() => Fail(msg))); return; }}
+            _isInstalling = false;
+            _lblStage.ForeColor = Color.FromArgb(252, 165, 165);
+            _lblStage.Text = msg;
+            _lnkToggleLog.Visible = false;
+            _btnRetry.Visible = true;
+            ToggleLog(true);
+        }}
+
+        private void StartInstall()
+        {{
+            if (_isInstalling) return;
+            _isInstalling = true;
+            _btnRetry.Visible = false;
+            _lnkToggleLog.Visible = true;
+            Thread t = new Thread(DoInstall);
+            t.IsBackground = true;
+            t.Start();
+        }}
+
+        private int RunCmd(string exe, string args, string cwd, int p0, int p1, int step, string label)
+        {{
+            ProcessStartInfo psi = new ProcessStartInfo(exe, args);
+            psi.WorkingDirectory = cwd;
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.RedirectStandardOutput = true;
+            psi.RedirectStandardError = true;
+            psi.StandardOutputEncoding = Encoding.UTF8;
+            psi.StandardErrorEncoding = Encoding.UTF8;
+            psi.EnvironmentVariables["PYTHONUTF8"] = "1";
+            psi.EnvironmentVariables["PIP_DISABLE_PIP_VERSION_CHECK"] = "1";
+            int n = 0;
+            using (Process p = new Process())
+            {{
+                p.StartInfo = psi;
+                DataReceivedEventHandler h = (s, e) =>
+                {{
+                    if (!string.IsNullOrWhiteSpace(e.Data))
+                    {{
+                        AppendLog(e.Data);
+                        int c = Interlocked.Increment(ref n);
+                        int pct = Math.Min(p1, p0 + (int)Math.Round((p1 - p0) * (1.0 - Math.Exp(-c / 18.0))));
+                        SetStep(step, pct, label);
+                    }}
+                }};
+                p.OutputDataReceived += h;
+                p.ErrorDataReceived += h;
+                p.Start();
+                p.BeginOutputReadLine();
+                p.BeginErrorReadLine();
+                p.WaitForExit();
+                return p.ExitCode;
+            }}
+        }}
+
+        private static string DetectPyTorchIndexUrl()
+        {{
+            string smi = "nvidia-smi";
+            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            string pfSmi = Path.Combine(pf, "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe");
+            if (File.Exists(pfSmi)) smi = pfSmi;
+            try
+            {{
+                ProcessStartInfo psi = new ProcessStartInfo(smi, "--query-gpu=driver_version,compute_cap --format=csv,noheader");
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                using (Process p = Process.Start(psi))
+                {{
+                    string line = (p.StandardOutput.ReadLine() ?? "").Trim();
+                    p.WaitForExit(4000);
+                    if (p.ExitCode == 0 && !string.IsNullOrEmpty(line))
+                    {{
+                        string[] parts = line.Split(',');
+                        int drvMajor = 0;
+                        int.TryParse(parts[0].Trim().Split('.')[0], out drvMajor);
+                        double cc = 0.0;
+                        if (parts.Length > 1)
+                            double.TryParse(parts[1].Trim(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out cc);
+                        string tag = "cpu";
+                        if (cc >= 10.0) tag = drvMajor >= 580 ? "cu130" : "cu128";
+                        else if (drvMajor >= 580) tag = "cu130";
+                        else if (drvMajor >= 570) tag = "cu128";
+                        else if (drvMajor >= 560) tag = "cu126";
+                        else if (drvMajor >= 545) tag = "cu124";
+                        else if (drvMajor >= 525) tag = "cu121";
+                        return "https://download.pytorch.org/whl/" + tag;
+                    }}
+                }}
+            }}
+            catch {{ }}
+            return "https://download.pytorch.org/whl/cpu";
+        }}
+
+        private static string FindSystemPy310()
+        {{
+            string la = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            string[] cands = new string[] {{
+                Path.Combine(la, "Programs", "Python", "Python310", "python.exe"),
+                Path.Combine(pf, "Python310", "python.exe"),
+                @"C:\Python310\python.exe"
+            }};
+            foreach (string c in cands) if (File.Exists(c)) return c;
+            foreach (string cmd in new string[] {{ "py|-3.10 -c \"import sys; print(sys.executable)\"", "python3.10|-c \"import sys; print(sys.executable)\"" }})
+            {{
+                try
+                {{
+                    string[] kv = cmd.Split('|');
+                    ProcessStartInfo psi = new ProcessStartInfo(kv[0], kv[1]);
+                    psi.UseShellExecute = false; psi.CreateNoWindow = true; psi.RedirectStandardOutput = true;
+                    using (Process p = Process.Start(psi))
+                    {{
+                        string o = p.StandardOutput.ReadToEnd().Trim();
+                        p.WaitForExit(4000);
+                        if (p.ExitCode == 0 && File.Exists(o)) return o;
+                    }}
+                }}
+                catch {{ }}
+            }}
+            return null;
+        }}
+
+        private void CreateShortcut()
+        {{
+            try
+            {{
+                string exe = Application.ExecutablePath;
+                string root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+                string lnkName = _isDesktopEdition ? "ChaoStudio.lnk" : "ChaoStudio Web LAN.lnk";
+                string ps = "$dt=[Environment]::GetFolderPath('Desktop'); $w=New-Object -ComObject WScript.Shell; " +
+                            "$s=$w.CreateShortcut((Join-Path $dt '" + lnkName + "')); " +
+                            "$s.TargetPath='" + exe.Replace("'", "''") + "'; " +
+                            "$s.WorkingDirectory='" + root.Replace("'", "''") + "'; " +
+                            "$s.IconLocation='" + _icoPath.Replace("'", "''") + "'; " +
+                            "$s.Save()";
+                ProcessStartInfo psi = new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -Command \"" + ps + "\"");
+                psi.UseShellExecute = false; psi.CreateNoWindow = true;
+                using (Process p = Process.Start(psi)) {{ if (p != null) p.WaitForExit(8000); }}
+            }}
+            catch {{ }}
+        }}
+
+        private void DoInstall()
+        {{
+            try
+            {{
+                Directory.CreateDirectory(_runtimeDir);
+                SetStep(0, 6, "\u0110ang ki\u1ec3m tra n\u1ec1n t\u1ea3ng h\u1ec7 th\u1ed1ng (Python 3.10)...");
+                string py310 = FindSystemPy310();
+                if (py310 == null)
+                {{
+                    SetStep(0, 10, "\u0110ang t\u1ea3i & c\u00e0i \u0111\u1eb7t t\u1ef1 \u0111\u1ed9ng n\u1ec1n t\u1ea3ng Python 3.10...");
+                    RunCmd("winget", "install --id Python.Python.3.10 -e --source winget --accept-package-agreements --accept-source-agreements --silent", _runtimeDir, 10, 20, 0, "\u0110ang c\u00e0i \u0111\u1eb7t Python 3.10...");
+                    py310 = FindSystemPy310();
+                    if (py310 == null) {{ Fail("Kh\u00f4ng th\u1ec3 t\u1ea3i Python 3.10. Vui l\u00f2ng ki\u1ec3m tra m\u1ea1ng & th\u1eed l\u1ea1i."); return; }}
+                }}
+
+                string venvDir = Path.Combine(_runtimeDir, "venv");
+                string venvPy = Path.Combine(venvDir, "Scripts", "python.exe");
+                SetStep(1, 22, "\u0110ang kh\u1edfi t\u1ea1o kh\u00f4ng gian \u1ee9ng d\u1ee5ng \u0111\u1ed9c l\u1eadp...");
+                if (!File.Exists(venvPy))
+                {{
+                    if (RunCmd(py310, "-m venv \"" + venvDir + "\"", _runtimeDir, 22, 28, 1, "\u0110ang t\u1ea1o kh\u00f4ng gian \u1ee9ng d\u1ee5ng...") != 0 || !File.Exists(venvPy))
+                    {{ Fail("Kh\u00f4ng th\u1ec3 kh\u1edfi t\u1ea1o m\u00f4i tr\u01b0\u1eddng \u1ee9ng d\u1ee5ng."); return; }}
+                }}
+
+                RunCmd(venvPy, "-m pip install --upgrade pip", _runtimeDir, 28, 32, 1, "\u0110ang c\u1eadp nh\u1eadt tr\u00ecnh qu\u1ea3n l\u00fd g\u00f3i...");
+                if (RunCmd(venvPy, "-m pip install fastapi uvicorn python-multipart soundfile scipy librosa pywebview", _runtimeDir, 32, 48, 1, "\u0110ang c\u00e0i \u0111\u1eb7t th\u01b0 vi\u1ec7n giao di\u1ec7n & x\u1eed l\u00fd \u00e2m h\u1ecdc...") != 0)
+                {{ Fail("C\u00e0i \u0111\u1eb7t th\u01b0 vi\u1ec7n gi\u00e1n \u0111o\u1ea1n. H\u00e3y ki\u1ec3m tra Internet & th\u1eed l\u1ea1i."); return; }}
+
+                string idxUrl = DetectPyTorchIndexUrl();
+                SetStep(2, 50, "\u0110ang c\u00e0i \u0111\u1eb7t b\u1ed9 t\u0103ng t\u1ed1c ph\u1ea7n c\u1ee9ng (" + idxUrl.Substring(idxUrl.LastIndexOf('/') + 1).ToUpper() + ")...");
+                if (RunCmd(venvPy, "-m pip install --upgrade torch torchaudio --index-url " + idxUrl, _runtimeDir, 50, 78, 2, "\u0110ang t\u1ea3i b\u1ed9 t\u0103ng t\u1ed1c ph\u1ea7n c\u1ee9ng t\u01b0\u01a1ng th\u00edch m\u00e1y...") != 0)
+                {{ Fail("T\u1ea3i b\u1ed9 t\u0103ng t\u1ed1c ph\u1ea7n c\u1ee9ng gi\u00e1n \u0111o\u1ea1n. Vui l\u00f2ng th\u1eed l\u1ea1i."); return; }}
+
+                SetStep(3, 80, "\u0110ang c\u00e0i \u0111\u1eb7t \u0110\u1ed9ng c\u01a1 Gi\u1ecdng n\u00f3i ChaoStudio AI...");
+                if (RunCmd(venvPy, "-m pip install --upgrade --no-build-isolation --index-url https://pypi.org/simple omnivoice", _runtimeDir, 80, 96, 3, "\u0110ang c\u00e0i \u0111\u1eb7t \u0110\u1ed9ng c\u01a1 Gi\u1ecdng n\u00f3i ChaoStudio AI...") != 0)
+                {{
+                    if (RunCmd(venvPy, "-m pip install omnivoice", _runtimeDir, 85, 96, 3, "\u0110ang ho\u00e0n t\u1ea5t \u0110\u1ed9ng c\u01a1 Gi\u1ecdng n\u00f3i AI...") != 0)
+                    {{ Fail("C\u00e0i \u0111\u1eb7t \u0110\u1ed9ng c\u01a1 Gi\u1ecdng AI gi\u00e1n \u0111o\u1ea1n. Vui l\u00f2ng th\u1eed l\u1ea1i."); return; }}
+                }}
+
+                File.WriteAllText(Path.Combine(venvDir, ".chaostudio_ready"), DateTime.UtcNow.ToString("o"));
+                CreateShortcut();
+                SetStep(4, 100, "C\u00e0i \u0111\u1eb7t ho\u00e0n t\u1ea5t 100%! \u0110ang m\u1edf ChaoStudio...");
+                _installSucceeded = true;
+                _isInstalling = false;
+                Thread.Sleep(650);
+                BeginInvoke(new Action(() => {{ DialogResult = DialogResult.OK; Close(); }}));
+            }}
+            catch (Exception ex)
+            {{
+                AppendLog(ex.ToString());
+                Fail("G\u1eb7p l\u1ed7i khi thi\u1ebft l\u1eadp. Vui l\u00f2ng b\u1ea5m Th\u1eed c\u00e0i \u0111\u1eb7t l\u1ea1i.");
+            }}
+        }}
+    }}
+
+    internal sealed class WebLanServerForm : Form
+    {{
+        private readonly Process _serverProc;
+        private readonly string _lanUrl;
+        private readonly string _localUrl;
+        private readonly Label _lblStatus;
+
+        public WebLanServerForm(Process serverProc, int port, string icoPath, string venvPy)
+        {{
+            _serverProc = serverProc;
+            _localUrl = "http://localhost:" + port;
+            _lanUrl = "http://" + DetectPrimaryLanIp() + ":" + port;
+
+            Text = "ChaoStudio \u2014 M\u00e1y Ch\u1ee7 Web Ph\u00f2ng Thu (M\u1ea1ng LAN)";
+            StartPosition = FormStartPosition.CenterScreen;
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+            MaximizeBox = false;
+            BackColor = Color.FromArgb(9, 17, 27);
+            ForeColor = Color.FromArgb(241, 245, 249);
+            Font = new Font("Segoe UI", 9.5f);
+            ClientSize = new Size(560, 275);
+
+            try {{ if (File.Exists(icoPath)) Icon = new Icon(icoPath, new Size(48, 48)); }} catch {{ }}
+
+            Panel card = new Panel();
+            card.Location = new Point(20, 18);
+            card.Size = new Size(520, 238);
+            card.BackColor = Color.FromArgb(14, 25, 41);
+            card.Paint += (s, e) =>
+            {{
+                using (Pen bp = new Pen(Color.FromArgb(75, 56, 189, 248), 1f))
+                    e.Graphics.DrawRectangle(bp, 0, 0, card.Width - 1, card.Height - 1);
+                using (LinearGradientBrush ta = new LinearGradientBrush(new Rectangle(0, 0, card.Width, 3), Color.FromArgb(2, 132, 199), Color.FromArgb(45, 212, 191), LinearGradientMode.Horizontal))
+                    e.Graphics.FillRectangle(ta, 0, 0, card.Width, 3);
+            }};
+            Controls.Add(card);
+
+            PictureBox pic = new PictureBox();
+            pic.Location = new Point(18, 18);
+            pic.Size = new Size(44, 44);
+            pic.SizeMode = PictureBoxSizeMode.Zoom;
+            pic.Image = VaultCrypto.LoadEmbeddedLogoPng();
+            card.Controls.Add(pic);
+
+            Label title = new Label();
+            title.UseMnemonic = false;
+            title.Location = new Point(74, 16);
+            title.Size = new Size(430, 25);
+            title.Font = new Font("Segoe UI", 12.2f, FontStyle.Bold);
+            title.ForeColor = Color.FromArgb(240, 249, 255);
+            title.Text = "ChaoStudio \u2014 M\u00e1y Ch\u1ee7 Web M\u1ea1ng LAN";
+            card.Controls.Add(title);
+
+            _lblStatus = new Label();
+            _lblStatus.UseMnemonic = false;
+            _lblStatus.Location = new Point(75, 43);
+            _lblStatus.Size = new Size(430, 22);
+            _lblStatus.Font = new Font("Segoe UI", 8.8f, FontStyle.Bold);
+            _lblStatus.ForeColor = Color.FromArgb(253, 230, 138);
+            _lblStatus.Text = "\u25cf \u0110ang kh\u1edfi \u0111\u1ed9ng m\u00e1y ch\u1ee7 Web n\u1ed9i b\u1ed9...";
+            card.Controls.Add(_lblStatus);
+
+            Label lblLocal = new Label();
+            lblLocal.Location = new Point(20, 82);
+            lblLocal.Size = new Size(480, 24);
+            lblLocal.Font = new Font("Consolas", 9.8f);
+            lblLocal.ForeColor = Color.FromArgb(186, 230, 253);
+            lblLocal.Text = "Tr\u00ean m\u00e1y ch\u1ee7 n\u00e0y : " + _localUrl;
+            card.Controls.Add(lblLocal);
+
+            Label lblLan = new Label();
+            lblLan.Location = new Point(20, 110);
+            lblLan.Size = new Size(480, 24);
+            lblLan.Font = new Font("Consolas", 10.2f, FontStyle.Bold);
+            lblLan.ForeColor = Color.FromArgb(94, 234, 212);
+            lblLan.Text = "Chia s\u1ebb M\u1ea1ng LAN : " + _lanUrl;
+            card.Controls.Add(lblLan);
+
+            Label note = new Label();
+            note.Location = new Point(20, 140);
+            note.Size = new Size(480, 32);
+            note.Font = new Font("Segoe UI", 8.1f);
+            note.ForeColor = Color.FromArgb(148, 163, 184);
+            note.Text = "Gi\u1eef c\u1eeda s\u1ed5 n\u00e0y m\u1edf (ho\u1eb7c thu nh\u1ecf xu\u1ed1ng Taskbar) trong su\u1ed1t th\u1eddi gian ph\u00f2ng thu l\u00e0m vi\u1ec7c. \u0110\u00f3ng [X] khi ng\u1eebng s\u1eed d\u1ee5ng.";
+            card.Controls.Add(note);
+
+            Button btnOpen = MakeBtn("M\u1edf Tr\u00ecnh Duy\u1ec7t", new Point(20, 186), new Size(148, 34), Color.FromArgb(2, 132, 199));
+            btnOpen.Click += (s, e) => {{ try {{ Process.Start(_localUrl); }} catch {{ }} }};
+            card.Controls.Add(btnOpen);
+
+            Button btnCopy = MakeBtn("Ch\u00e9p Link LAN", new Point(178, 186), new Size(145, 34), Color.FromArgb(15, 42, 66));
+            btnCopy.Click += (s, e) =>
+            {{
+                try {{ Clipboard.SetText(_lanUrl); btnCopy.Text = "\u2713 \u0110\u00e3 ch\u00e9p Link!"; }} catch {{ }}
+            }};
+            card.Controls.Add(btnCopy);
+
+            Button btnFw = MakeBtn("M\u1edf T\u01b0\u1eddng L\u1eeda LAN", new Point(333, 186), new Size(167, 34), Color.FromArgb(16, 52, 58));
+            btnFw.Click += (s, e) =>
+            {{
+                try
+                {{
+                    string cmd = "/c netsh advfirewall firewall delete rule name=\"Chaos Studio Production LAN " + port + "\" >nul 2>&1 & " +
+                                 "netsh advfirewall firewall add rule name=\"Chaos Studio Production LAN " + port + "\" dir=in action=allow protocol=TCP localport=" + port + " remoteip=any edge=yes profile=any & " +
+                                 "netsh advfirewall firewall delete rule name=\"Chaos Studio Python MultiSubnet\" >nul 2>&1 & " +
+                                 "netsh advfirewall firewall add rule name=\"Chaos Studio Python MultiSubnet\" dir=in action=allow program=\"" + venvPy + "\" remoteip=any edge=yes profile=any";
+                    ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", cmd);
+                    psi.Verb = "runas";
+                    psi.UseShellExecute = true;
+                    psi.WindowStyle = ProcessWindowStyle.Hidden;
+                    Process.Start(psi);
+                    btnFw.Text = "\u2713 \u0110\u00e3 m\u1edf Firewall";
+                }}
+                catch {{ }}
+            }};
+            card.Controls.Add(btnFw);
+
+            Shown += (s, e) =>
+            {{
+                NativeWin32.ApplyDarkTitleBar(Handle);
+                Thread waiter = new Thread(() =>
+                {{
+                    for (int i = 0; i < 90; i++)
+                    {{
+                        Thread.Sleep(800);
+                        try
+                        {{
+                            HttpWebRequest req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + "/api/status");
+                            req.Proxy = null;
+                            req.Timeout = 1500;
+                            using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                            {{
+                                if ((int)resp.StatusCode == 200)
+                                {{
+                                    BeginInvoke(new Action(() =>
+                                    {{
+                                        _lblStatus.ForeColor = Color.FromArgb(110, 231, 183);
+                                        _lblStatus.Text = "\u25cf M\u00e1y ch\u1ee7 Web M\u1ea1ng LAN \u0111ang ho\u1ea1t \u0111\u1ed9ng \u1ed5n \u0111\u1ecbnh (C\u1ed5ng " + port + ")";
+                                    }}));
+                                    if (Environment.GetEnvironmentVariable("CHAOS_NO_AUTO_BROWSER") != "1")
+                                    {{
+                                        try {{ Process.Start(_localUrl); }} catch {{ }}
+                                    }}
+                                    return;
+                                }}
+                            }}
+                        }}
+                        catch {{ }}
+                    }}
+                }});
+                waiter.IsBackground = true;
+                waiter.Start();
+            }};
+
+            FormClosing += (s, e) =>
+            {{
+                try {{ if (_serverProc != null && !_serverProc.HasExited) _serverProc.Kill(); }} catch {{ }}
+            }};
+        }}
+
+        private static Button MakeBtn(string text, Point loc, Size sz, Color bg)
+        {{
+            Button b = new Button();
+            b.Location = loc;
+            b.Size = sz;
+            b.FlatStyle = FlatStyle.Flat;
+            b.BackColor = bg;
+            b.ForeColor = Color.White;
+            b.FlatAppearance.BorderColor = Color.FromArgb(56, 189, 248);
+            b.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            b.Text = text;
+            b.Cursor = Cursors.Hand;
+            return b;
+        }}
+
+        private static string DetectPrimaryLanIp()
+        {{
+            try
+            {{
+                using (Socket sock = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, 0))
+                {{
+                    sock.Connect("10.255.255.255", 65530);
+                    IPEndPoint ep = sock.LocalEndPoint as IPEndPoint;
+                    if (ep != null) return ep.Address.ToString();
+                }}
+            }}
+            catch {{ }}
+            return "localhost";
+        }}
+    }}
+
+    static class Program
+    {{
+        private const bool IS_DESKTOP_EDITION = {is_desktop};
+
+        private static bool FocusExisting()
+        {{
+            string[] titles = new string[] {{
+                "ChaoStudio \u2014 Ph\u00f2ng Thu & S\u1ea3n Xu\u1ea5t Gi\u1ecdng Tho\u1ea1i AI",
+                "ChaoStudio \u2014 Ph\u00f2ng Thu & S\u1ea3n Xu\u1ea5t Gi\u1ecdng Tho\u1ea1i AI (B\u1ea3n Qu\u1ea3n Tr\u1ecb)",
+                "ChaoStudio \u2014 M\u00e1y Ch\u1ee7 Web Ph\u00f2ng Thu (M\u1ea1ng LAN)",
+                "ChaoStudio \u2014 Thi\u1ebft l\u1eadp \u1ee9ng d\u1ee5ng l\u1ea7n \u0111\u1ea7u"
+            }};
+            foreach (string t in titles)
+            {{
+                IntPtr h = NativeWin32.FindWindow(null, t);
+                if (h != IntPtr.Zero)
+                {{
+                    NativeWin32.ShowWindow(h, 9);
+                    NativeWin32.SetForegroundWindow(h);
+                    return true;
+                }}
+            }}
+            return false;
+        }}
+
+        private static bool IsVenvReady(string venvDir)
+        {{
+            if (string.IsNullOrEmpty(venvDir) || !Directory.Exists(venvDir)) return false;
+            if (!File.Exists(Path.Combine(venvDir, "Scripts", "python.exe"))) return false;
+            if (File.Exists(Path.Combine(venvDir, ".chaostudio_ready"))) return true;
+            string sp = Path.Combine(venvDir, "Lib", "site-packages");
+            return Directory.Exists(Path.Combine(sp, "omnivoice"))
+                && Directory.Exists(Path.Combine(sp, "uvicorn"))
+                && Directory.Exists(Path.Combine(sp, "webview"));
+        }}
+
+        private static string ResolvePythonExe(string runtimeDir, string appRoot, bool guiSubsystem)
+        {{
+            string binName = guiSubsystem ? "pythonw.exe" : "python.exe";
+            string envVenv = Environment.GetEnvironmentVariable("CHAOS_SHARED_VENV");
+            string[] cands = new string[] {{
+                envVenv ?? "",
+                Path.Combine(runtimeDir, "venv"),
+                Path.Combine(appRoot, "backend", "venv")
+            }};
+            foreach (string vd in cands)
+            {{
+                if (IsVenvReady(vd))
+                {{
+                    string p = Path.Combine(vd, "Scripts", binName);
+                    if (File.Exists(p)) return p;
+                    string fb = Path.Combine(vd, "Scripts", "python.exe");
+                    if (File.Exists(fb)) return fb;
+                }}
+            }}
+            return null;
+        }}
+
+        private static Process SpawnInMemoryVaultProcess(string pyExe, string appRoot, string icoPath, int port)
+        {{
+            byte[] compressedVault = VaultCrypto.DecryptEmbeddedCorePak();
+            string pyCmd =
+                "-B -c \"import base64,zlib; exec(zlib.decompress(base64.b64decode('" +
+                VaultCrypto.BOOT_B64 +
+                "')).decode('utf-8'))\"";
+
+            ProcessStartInfo psi = new ProcessStartInfo();
+            psi.FileName = pyExe;
+            psi.Arguments = pyCmd;
+            psi.WorkingDirectory = appRoot;
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.RedirectStandardInput = true;
+            psi.EnvironmentVariables["PYTHONUTF8"] = "1";
+            psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+            psi.EnvironmentVariables["PYTHONDONTWRITEBYTECODE"] = "1";
+            psi.EnvironmentVariables["CHAOS_APP_ROOT"] = appRoot;
+            psi.EnvironmentVariables["CHAOS_ICON_PATH"] = icoPath;
+            psi.EnvironmentVariables["CHAOS_EXE_PATH"] = Application.ExecutablePath;
+            psi.EnvironmentVariables["CHAOS_PORT"] = port.ToString();
+            psi.EnvironmentVariables["CHAOS_RUNTIME_MODE"] = IS_DESKTOP_EDITION ? "desktop" : "web_lan";
+
+            Process proc = Process.Start(psi);
+            proc.StandardInput.BaseStream.Write(compressedVault, 0, compressedVault.Length);
+            proc.StandardInput.BaseStream.Flush();
+            proc.StandardInput.BaseStream.Close();
+            Array.Clear(compressedVault, 0, compressedVault.Length);
+            return proc;
+        }}
+
+        [STAThread]
+        static void Main(string[] args)
+        {{
+            try {{ NativeWin32.SetCurrentProcessExplicitAppUserModelID("ChaoStudio.CommercialApp.3.0"); }} catch {{ }}
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            string appRoot = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+            string runtimeDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "ChaoStudio",
+                "runtime"
+            );
+            string icoPath = VaultCrypto.EnsureRuntimeIconExtracted(runtimeDir);
+
+            int port = 5173;
+            string envPort = Environment.GetEnvironmentVariable("CHAOS_PORT");
+            if (!string.IsNullOrEmpty(envPort)) int.TryParse(envPort, out port);
+
+            // Headless verification mode for automated testing of the encrypted RAM server
+            if (args != null && args.Length > 0 && args[0] == "--headless-server-check")
+            {{
+                string pyCheck = ResolvePythonExe(runtimeDir, appRoot, false);
+                if (pyCheck == null) Environment.Exit(2);
+                using (Process p = SpawnInMemoryVaultProcess(pyCheck, appRoot, icoPath, port))
+                {{
+                    p.WaitForExit();
+                }}
+                return;
+            }}
+
+            if (FocusExisting()) return;
+
+            bool createdNew = false;
+            using (Mutex mutex = new Mutex(true, "{mutex_name}", out createdNew))
+            {{
+                if (!createdNew) {{ FocusExisting(); return; }}
+
+                string pyExe = ResolvePythonExe(runtimeDir, appRoot, IS_DESKTOP_EDITION);
+                if (pyExe == null)
+                {{
+                    using (FirstTimeSetupForm setup = new FirstTimeSetupForm(runtimeDir, icoPath, IS_DESKTOP_EDITION))
+                    {{
+                        if (setup.ShowDialog() != DialogResult.OK) return;
+                    }}
+                    pyExe = ResolvePythonExe(runtimeDir, appRoot, IS_DESKTOP_EDITION);
+                    if (pyExe == null)
+                    {{
+                        MessageBox.Show("Kh\u00f4ng t\u00ecm th\u1ea5y m\u00f4i tr\u01b0\u1eddng kh\u1edfi ch\u1ea1y ChaoStudio. Vui l\u00f2ng m\u1edf l\u1ea1i \u1ee9ng d\u1ee5ng.", "ChaoStudio", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }}
+                }}
+
+                try
+                {{
+                    Process proc = SpawnInMemoryVaultProcess(pyExe, appRoot, icoPath, port);
+                    if (IS_DESKTOP_EDITION)
+                    {{
+                        if (proc != null) proc.WaitForExit(2500);
+                    }}
+                    else
+                    {{
+                        string venvPy = ResolvePythonExe(runtimeDir, appRoot, false) ?? pyExe;
+                        using (WebLanServerForm srvForm = new WebLanServerForm(proc, port, icoPath, venvPy))
+                        {{
+                            Application.Run(srvForm);
+                        }}
+                    }}
+                }}
+                catch (Exception ex)
+                {{
+                    MessageBox.Show("Kh\u00f4ng th\u1ec3 kh\u1edfi \u0111\u1ed9ng ChaoStudio:\n" + ex.Message, "ChaoStudio", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }}
+            }}
+        }}
+    }}
+}}
+"""
+
+
+def _compile_standalone_customer_exe(
+    mode_clean: str,
+    demo_profiles_out: Dict[str, Dict],
+    out_exe_path: str,
+) -> None:
+    """Biên dịch file `.EXE` độc lập nhúng toàn bộ gói lõi đã mã hóa 256-bit `core.pak`."""
+    if not os.path.isfile(CSC_COMPILER_PATH):
+        raise HTTPException(
+            status_code=500,
+            detail="Không tìm thấy trình biên dịch hệ thống Windows (.NET Framework csc.exe).",
+        )
+
+    pak_bytes, key_masked, mask32 = _build_encrypted_core_pak(mode_clean, demo_profiles_out)
+    boot_compressed = zlib.compress(IN_MEMORY_PYTHON_BOOTSTRAP.encode("utf-8"), level=9)
+    bootstrap_b64 = base64.b64encode(boot_compressed).decode("ascii")
+
+    cs_source = _generate_standalone_csharp_source(
+        mode_clean=mode_clean,
+        key_masked=key_masked,
+        mask32=mask32,
+        bootstrap_b64=bootstrap_b64,
+    )
+
+    logo_png = os.path.join(FRONTEND_DIST_DIR, "logo-icon.png")
+    if not os.path.isfile(logo_png):
+        logo_png = os.path.join(PROJECT_ROOT, "frontend", "public", "logo-icon.png")
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        pak_file = os.path.join(tmp_dir, "core.pak")
+        with open(pak_file, "wb") as f:
+            f.write(pak_bytes)
+
+        cs_file = os.path.join(tmp_dir, "StandaloneLauncher.cs")
+        with open(cs_file, "w", encoding="utf-8-sig") as f:
+            f.write(cs_source)
+
+        cmd = [
+            CSC_COMPILER_PATH,
+            "/nologo",
+            "/target:winexe",
+            "/optimize+",
+            "/platform:anycpu",
+            f"/out:{out_exe_path}",
+            "/r:System.Windows.Forms.dll",
+            "/r:System.Drawing.dll",
+            f"/resource:{pak_file},ChaoStudio.CorePak",
+        ]
+        if os.path.isfile(APP_ICON_FILE):
+            cmd.append(f"/win32icon:{APP_ICON_FILE}")
+            cmd.append(f"/resource:{APP_ICON_FILE},ChaoStudio.AppIco")
+        if os.path.isfile(logo_png):
+            cmd.append(f"/resource:{logo_png},ChaoStudio.LogoPng")
+
+        cmd.append(cs_file)
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        if res.returncode != 0:
+            raise RuntimeError(f"Lỗi biên dịch nhị phân thương mại:\n{res.stdout}\n{res.stderr}")
+
+
+def get_production_packages_status() -> Dict[str, Dict]:
+    """Đọc trạng thái hiện có của 2 gói `.ZIP` thương mại không lộ mã nguồn trong `production/`."""
+    os.makedirs(PRODUCTION_DESKTOP_DIR, exist_ok=True)
+    os.makedirs(PRODUCTION_WEB_LAN_DIR, exist_ok=True)
+
+    desktop_zip = os.path.join(PRODUCTION_DESKTOP_DIR, f"{BRAND_NAME}_Ban_Ung_Dung_1May.zip")
+    web_zip = os.path.join(PRODUCTION_WEB_LAN_DIR, f"{BRAND_NAME}_Ban_Web_Mang_LAN.zip")
+
+    def _stat_zip(p: str, rel_folder: str) -> Dict:
+        exists = os.path.isfile(p)
+        return {
+            "exists": exists,
+            "filename": os.path.basename(p),
+            "folder": rel_folder,
+            "relative_path": f"{rel_folder}/{os.path.basename(p)}",
+            "full_path": p,
+            "size_kb": round(os.path.getsize(p) / 1024, 1) if exists else 0,
+            "updated_at": time.strftime("%d/%m/%Y %H:%M", time.localtime(os.path.getmtime(p))) if exists else "",
+        }
+
+    return {
+        "desktop": _stat_zip(desktop_zip, "production/Ban_Ung_Dung_1_May"),
+        "web_lan": _stat_zip(web_zip, "production/Ban_Web_Mang_LAN"),
+    }
+
+
+def build_commercial_package_zip(
+    selected_demo_profiles: Optional[List[str]] = None,
+    package_mode: str = "desktop",
+) -> Tuple[str, str]:
+    """
+    Biên dịch bộ cài `.ZIP` thương mại KHÉP KÍN 100% (0% thư mục `backend`/`frontend`/`.py`/`.pyc`/`.js` trên đĩa):
+    - `package_mode == 'desktop'` -> `production/Ban_Ung_Dung_1_May/ChaoStudio_Ban_Ung_Dung_1May.zip`
+      (Chỉ gồm `ChaoStudio.exe` + `README.md` [+ `samples/*.wav` nếu tặng kèm giọng Demo]).
+    - `package_mode == 'web_lan'` -> `production/Ban_Web_Mang_LAN/ChaoStudio_Ban_Web_Mang_LAN.zip`
+      (Chỉ gồm `ChaoStudio_WebLAN.exe` + `README.md` [+ `samples/*.wav` nếu tặng kèm giọng Demo]).
+    """
+    if not is_seller_machine():
+        raise HTTPException(
+            status_code=403,
+            detail="Chức năng xuất bộ cài thương mại chỉ khả dụng trên máy Chủ sở hữu phần mềm.",
+        )
+
+    dist_index = os.path.join(FRONTEND_DIST_DIR, "index.html")
+    if not os.path.isfile(dist_index):
+        raise HTTPException(
+            status_code=400,
+            detail="Chưa tìm thấy bản biên dịch giao diện (frontend/dist). Hãy chạy npm run build trước.",
+        )
+
+    mode_clean = "web_lan" if (package_mode or "").strip().lower() == "web_lan" else "desktop"
+    is_desktop_pkg = mode_clean == "desktop"
+
+    target_dir = PRODUCTION_DESKTOP_DIR if is_desktop_pkg else PRODUCTION_WEB_LAN_DIR
+    os.makedirs(target_dir, exist_ok=True)
+    for old_f in os.listdir(target_dir):
+        if old_f.lower().endswith(".zip"):
+            try:
+                os.remove(os.path.join(target_dir, old_f))
+            except OSError:
+                pass
+
+    mode_slug = "Ban_Ung_Dung_1May" if is_desktop_pkg else "Ban_Web_Mang_LAN"
+    zip_filename = f"{BRAND_NAME}_{mode_slug}.zip"
+    out_zip_path = os.path.join(target_dir, zip_filename)
+    tmp_zip_path = f"{out_zip_path}.tmp"
+    root_arc = BRAND_NAME
+
+    all_profiles = voice_engine.load_profiles()
+    wanted_names = set(selected_demo_profiles or [])
+    demo_profiles_out: Dict[str, Dict] = {}
+    demo_wav_files: set[str] = set()
+
+    for pname, pdata in all_profiles.items():
+        if pname not in wanted_names or not isinstance(pdata, dict):
+            continue
+        clean_emotions: Dict[str, str] = {}
+        for emo_k, wav_fn in (pdata.get("emotions") or {}).items():
+            if wav_fn and os.path.isfile(os.path.join(SAMPLES_DIR, wav_fn)):
+                clean_emotions[emo_k] = wav_fn
+                demo_wav_files.add(wav_fn)
+        if clean_emotions:
+            demo_profiles_out[pname] = {
+                "emotions": clean_emotions,
+                "transcripts": dict(pdata.get("transcripts") or {}),
+                "category": pdata.get("category", ""),
+            }
+
+    exe_arc_name = "ChaoStudio.exe" if is_desktop_pkg else "ChaoStudio_WebLAN.exe"
+    readme_text = CUSTOMER_README_DESKTOP if is_desktop_pkg else CUSTOMER_README_WEB_LAN
+
+    with tempfile.TemporaryDirectory() as tmp_build_dir:
+        compiled_exe_path = os.path.join(tmp_build_dir, exe_arc_name)
+        _compile_standalone_customer_exe(
+            mode_clean=mode_clean,
+            demo_profiles_out=demo_profiles_out,
+            out_exe_path=compiled_exe_path,
+        )
+
+        with zipfile.ZipFile(tmp_zip_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+            # CHỈ đóng gói duy nhất file thực thi .EXE độc lập đã mã hóa kín + Hướng dẫn ngắn gọn
+            zf.write(compiled_exe_path, arcname=f"{root_arc}/{exe_arc_name}")
+            zf.writestr(f"{root_arc}/README.md", readme_text.encode("utf-8"))
+
+            # Chỉ đính kèm file âm thanh mẫu Demo nếu Chủ sở hữu chủ động tích chọn tặng khách
+            if demo_wav_files:
+                zf.writestr(
+                    f"{root_arc}/samples/profiles.json",
+                    json.dumps(demo_profiles_out, ensure_ascii=False, indent=2).encode("utf-8"),
+                )
+                for wav_fn in sorted(demo_wav_files):
+                    zf.write(
+                        os.path.join(SAMPLES_DIR, wav_fn),
+                        arcname=f"{root_arc}/samples/{wav_fn}",
+                    )
+
+    os.replace(tmp_zip_path, out_zip_path)
+    return out_zip_path, zip_filename
+
+
+def build_both_production_packages(
+    selected_demo_profiles: Optional[List[str]] = None,
+) -> Dict[str, Dict]:
+    """Đóng gói và lưu đồng thời cả 2 bản (`Bản App 1 Máy` & `Bản Web Mạng LAN`) vào thư mục `production/`."""
+    build_commercial_package_zip(selected_demo_profiles=selected_demo_profiles, package_mode="desktop")
+    build_commercial_package_zip(selected_demo_profiles=selected_demo_profiles, package_mode="web_lan")
+    return get_production_packages_status()
