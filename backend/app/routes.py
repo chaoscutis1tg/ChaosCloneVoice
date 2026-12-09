@@ -280,9 +280,13 @@ def seller_management_info(request: Request):
     _require_local_seller(request)
     from .packager import get_production_packages_status
 
+    profs = voice_engine.load_profiles()
     return {
         "hwid": get_machine_hwid(),
-        "voices": list(voice_engine.load_profiles().keys()),
+        "voices": list(profs.keys()),
+        "royalty_free_voices": [
+            k for k, v in profs.items() if isinstance(v, dict) and v.get("royalty_free")
+        ],
         "vendor_contact": get_vendor_contact(),
         "production_packages": get_production_packages_status(),
     }

@@ -1678,6 +1678,33 @@ def build_ci_release_assets(version_tag: str, out_dir: str) -> Dict[str, str]:
     os.makedirs(out_dir, exist_ok=True)
     root_arc = BRAND_NAME
 
+    # Tự động đính kèm duy nhất các giọng mẫu Miễn Bản Quyền (`royalty_free: true`), tuyệt đối loại trừ giọng cá nhân
+    ci_demo_profiles: Dict[str, Dict] = {}
+    ci_demo_wavs: set[str] = set()
+    prof_json_path = os.path.join(SAMPLES_DIR, "profiles.json")
+    if os.path.isfile(prof_json_path):
+        try:
+            with open(prof_json_path, "r", encoding="utf-8") as pf:
+                raw_profs = json.load(pf)
+            if isinstance(raw_profs, dict):
+                for pname, pdata in raw_profs.items():
+                    if not isinstance(pdata, dict) or not pdata.get("royalty_free"):
+                        continue
+                    clean_emos: Dict[str, str] = {}
+                    for ek, wfn in (pdata.get("emotions") or {}).items():
+                        if wfn and os.path.isfile(os.path.join(SAMPLES_DIR, wfn)):
+                            clean_emos[ek] = wfn
+                            ci_demo_wavs.add(wfn)
+                    if clean_emos:
+                        ci_demo_profiles[pname] = {
+                            "emotions": clean_emos,
+                            "transcripts": dict(pdata.get("transcripts") or {}),
+                            "category": pdata.get("category", ""),
+                            "royalty_free": True,
+                        }
+        except Exception:
+            pass
+
     specs = [
         ("desktop", "ChaoStudio.exe", f"{BRAND_NAME}-Ban-Ung-Dung-1May-{clean_ver}.zip", CUSTOMER_README_DESKTOP),
         ("web_lan", "ChaoStudio_WebLAN.exe", f"{BRAND_NAME}-Ban-Web-Mang-LAN-{clean_ver}.zip", CUSTOMER_README_WEB_LAN),
@@ -1689,13 +1716,23 @@ def build_ci_release_assets(version_tag: str, out_dir: str) -> Dict[str, str]:
             exe_out = os.path.join(tmp_dir, exe_name)
             _compile_standalone_customer_exe(
                 mode_clean=mode_clean,
-                demo_profiles_out={},
+                demo_profiles_out=ci_demo_profiles,
                 out_exe_path=exe_out,
             )
             zip_out = os.path.join(out_dir, zip_name)
             with zipfile.ZipFile(zip_out, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
                 zf.write(exe_out, arcname=f"{root_arc}/{exe_name}")
                 zf.writestr(f"{root_arc}/README.md", readme_txt.encode("utf-8"))
+                if ci_demo_wavs:
+                    zf.writestr(
+                        f"{root_arc}/samples/profiles.json",
+                        json.dumps(ci_demo_profiles, ensure_ascii=False, indent=2).encode("utf-8"),
+                    )
+                    for wav_fn in sorted(ci_demo_wavs):
+                        zf.write(
+                            os.path.join(SAMPLES_DIR, wav_fn),
+                            arcname=f"{root_arc}/samples/{wav_fn}",
+                        )
 
             with open(zip_out, "rb") as f:
                 sha256_hex = hashlib.sha256(f.read()).hexdigest()

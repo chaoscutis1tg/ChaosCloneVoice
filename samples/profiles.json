@@ -21,7 +21,10 @@
     "emotions": {
       "normal": "NPC_trọng_tài_normal.wav"
     },
-    "category": "npc"
+    "category": "npc",
+    "transcripts": {
+      "normal": "Thủy Tinh là người giành chiến thắng trong phần thi này."
+    }
   },
   "Hồ Chí Minh": {
     "emotions": {
@@ -172,5 +175,82 @@
       "normal": "Ce_Thắm_normal.wav"
     },
     "category": ""
+  },
+  "Adam - Trầm Ấm (Nam Bắc)": {
+    "emotions": {
+      "normal": "Adam_Tram_Am_Nam_Bac_normal.wav"
+    },
+    "transcripts": {
+      "normal": "Xin chào quý vị và các bạn, hôm nay chúng ta sẽ cùng khám phá một câu chuyện vô cùng đặc biệt và đầy ý nghĩa."
+    },
+    "category": "narrator",
+    "royalty_free": true,
+    "license_note": "100% Synthetic AI Voice Design (Apache-2.0, Zero Human Sample, Commercial Safe)"
+  },
+  "Minh Khôi - Podcast (Nam Bắc)": {
+    "emotions": {
+      "normal": "Minh_Khoi_Podcast_Nam_Bac_normal.wav"
+    },
+    "transcripts": {
+      "normal": "Chào mừng các bạn đã quay trở lại với chuyên mục tâm sự buổi tối tại Hà Nội, chúc mọi người những phút giây thật bình yên."
+    },
+    "category": "male",
+    "royalty_free": true,
+    "license_note": "100% Synthetic AI Voice Design (Apache-2.0, Zero Human Sample, Commercial Safe)"
+  },
+  "Hoàng Nam - Thuyết Minh Phim (Nam Bắc)": {
+    "emotions": {
+      "normal": "Hoang_Nam_Thuyet_Minh_Phim_Nam_Bac_normal.wav"
+    },
+    "transcripts": {
+      "normal": "Ngay khoảnh khắc cánh cửa bí mật mở ra, nhân vật chính lập tức nhận ra toàn bộ sự thật phía sau vụ án năm xưa."
+    },
+    "category": "narrator",
+    "royalty_free": true,
+    "license_note": "100% Synthetic AI Voice Design (Apache-2.0, Zero Human Sample, Commercial Safe)"
+  },
+  "Tuấn Anh - Đời Thường (Nam Bắc)": {
+    "emotions": {
+      "normal": "Tuan_Anh_Doi_Thuong_Nam_Bac_normal.wav"
+    },
+    "transcripts": {
+      "normal": "Chào anh em nhé, sáng nay thời tiết Hà Nội mát mẻ dễ chịu thật đấy, mình cùng bắt đầu công việc ngày mới thôi nào."
+    },
+    "category": "male",
+    "royalty_free": true,
+    "license_note": "100% Synthetic AI Voice Design (Apache-2.0, Zero Human Sample, Commercial Safe)"
+  },
+  "Mai Anh - Podcast (Nữ Bắc)": {
+    "emotions": {
+      "normal": "Mai_Anh_Podcast_Nu_Bac_normal.wav"
+    },
+    "transcripts": {
+      "normal": "Chào bạn thân mến, giữa những bộn bề của cuộc sống thường nhật, hãy dành cho riêng mình một khoảng lặng thật dịu dàng nhé."
+    },
+    "category": "female",
+    "royalty_free": true,
+    "license_note": "100% Synthetic AI Voice Design (Apache-2.0, Zero Human Sample, Commercial Safe)"
+  },
+  "Thu Hà - Thuyết Minh Phim (Nữ Bắc)": {
+    "emotions": {
+      "normal": "Thu_Ha_Thuyet_Minh_Phim_Nu_Bac_normal.wav"
+    },
+    "transcripts": {
+      "normal": "Bộ phim mở đầu tại một thị trấn nhỏ miền Bắc, nơi cô gái trẻ vô tình phát hiện chiếc hộp gỗ chứa đựng bí mật gia tộc."
+    },
+    "category": "narrator",
+    "royalty_free": true,
+    "license_note": "100% Synthetic AI Voice Design (Apache-2.0, Zero Human Sample, Commercial Safe)"
+  },
+  "Ngọc Linh - Đời Thường (Nữ Bắc)": {
+    "emotions": {
+      "normal": "Ngoc_Linh_Doi_Thuong_Nu_Bac_normal.wav"
+    },
+    "transcripts": {
+      "normal": "Xin chào mọi người ạ, hôm nay ở Hà Nội nắng đẹp quá, mình chia sẻ nhanh vài mẹo nhỏ cực kỳ hữu ích cho cả nhà nhé."
+    },
+    "category": "female",
+    "royalty_free": true,
+    "license_note": "100% Synthetic AI Voice Design (Apache-2.0, Zero Human Sample, Commercial Safe)"
   }
 }

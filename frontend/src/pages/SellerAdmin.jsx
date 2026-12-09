@@ -36,6 +36,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
   const navigate = useNavigate();
   const [myHwid, setMyHwid] = useState(licenseInfo?.hwid || '');
   const [allVoices, setAllVoices] = useState([]);
+  const [royaltyFreeVoices, setRoyaltyFreeVoices] = useState([]);
 
   // Form cấp / gia hạn License Key
   const [buyerHwid, setBuyerHwid] = useState('');
@@ -73,6 +74,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         if (active) {
           if (data.hwid) setMyHwid(data.hwid);
           if (Array.isArray(data.voices)) setAllVoices(data.voices);
+          if (Array.isArray(data.royalty_free_voices)) setRoyaltyFreeVoices(data.royalty_free_voices);
           if (data.vendor_contact) {
             setAdminName(data.vendor_contact.admin_name || 'Admin ChaoStudio');
             setPhoneZalo(data.vendor_contact.phone_zalo || '');
@@ -638,16 +640,35 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
             <PackageCheck size={16} color="#2dd4bf" />
             <span>3. Xuất Bộ Cài Phát Hành Giao Khách (.ZIP — Tách riêng Bản App 1 Máy & Bản Web LAN)</span>
           </div>
-          {selectedDemoVoices.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setSelectedDemoVoices([])}
-              className="tag-pill"
-              style={{ fontSize: '0.7rem' }}
-            >
-              Bỏ chọn tất cả ({selectedDemoVoices.length})
-            </button>
-          )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+            {royaltyFreeVoices.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedDemoVoices(royaltyFreeVoices)}
+                className="tag-pill"
+                style={{
+                  fontSize: '0.7rem',
+                  borderColor: 'rgba(45, 212, 191, 0.48)',
+                  background: 'rgba(45, 212, 191, 0.14)',
+                  color: '#99f6e4',
+                  fontWeight: 600,
+                }}
+                title="Chỉ chọn các giọng tổng hợp thuần AI không bản quyền (an toàn pháp lý 100% khi gửi khách)"
+              >
+                Chọn Giọng Miễn Bản Quyền ({royaltyFreeVoices.length})
+              </button>
+            )}
+            {selectedDemoVoices.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedDemoVoices([])}
+                className="tag-pill"
+                style={{ fontSize: '0.7rem' }}
+              >
+                Bỏ chọn tất cả ({selectedDemoVoices.length})
+              </button>
+            )}
+          </div>
         </div>
 
         {allVoices.length > 0 && (
@@ -670,6 +691,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
             >
               {allVoices.map((vName) => {
                 const picked = selectedDemoVoices.includes(vName);
+                const isSafeFree = royaltyFreeVoices.includes(vName);
                 return (
                   <button
                     key={vName}
@@ -678,11 +700,20 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                     className="tag-pill"
                     style={{
                       fontSize: '0.72rem',
-                      background: picked ? 'rgba(16, 185, 129, 0.22)' : 'rgba(14, 165, 233, 0.08)',
-                      borderColor: picked ? 'rgba(16, 185, 129, 0.55)' : 'rgba(148, 163, 184, 0.2)',
-                      color: picked ? '#6ee7b7' : '#94a3b8',
-                      fontWeight: picked ? 600 : 400,
+                      background: picked
+                        ? 'rgba(16, 185, 129, 0.22)'
+                        : isSafeFree
+                          ? 'rgba(45, 212, 191, 0.10)'
+                          : 'rgba(14, 165, 233, 0.08)',
+                      borderColor: picked
+                        ? 'rgba(16, 185, 129, 0.55)'
+                        : isSafeFree
+                          ? 'rgba(45, 212, 191, 0.36)'
+                          : 'rgba(148, 163, 184, 0.2)',
+                      color: picked ? '#6ee7b7' : isSafeFree ? '#99f6e4' : '#94a3b8',
+                      fontWeight: picked || isSafeFree ? 600 : 400,
                     }}
+                    title={isSafeFree ? 'Giọng tổng hợp thuần AI — Không bản quyền, an toàn thương mại 100%' : undefined}
                   >
                     {picked ? '✓ ' : '+ '}
                     {vName}
