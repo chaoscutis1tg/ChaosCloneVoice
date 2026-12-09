@@ -38,6 +38,7 @@ from .config import (
     DEFAULT_SAMPLE_RATE,
     DESKTOP_EXE_FILE,
     EXPORTS_DIR,
+    MAX_TRANSCRIBE_UPLOAD_BYTES,
     MAX_UPLOAD_BYTES,
     PRODUCTION_DESKTOP_DIR,
     PRODUCTION_WEB_LAN_DIR,
@@ -599,6 +600,42 @@ def get_reference_audio_preview(
 async def list_recent_jobs():
     require_commercial_access()
     return {"jobs": job_manager.list_jobs_history()}
+
+
+@router.post("/audio/transcribe")
+def transcribe_uploaded_audio_to_script(
+    file: UploadFile = File(...),
+    pause_split_sec: Optional[float] = Form(0.32),
+):
+    """Bóc băng file âm thanh/video có sẵn thành từng dòng thoại & phụ đề .SRT khớp mốc giây CapCut."""
+    require_commercial_access()
+    raw_bytes = file.file.read(MAX_TRANSCRIBE_UPLOAD_BYTES + 1)
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Tệp âm thanh tải lên đang trống.")
+    if len(raw_bytes) > MAX_TRANSCRIBE_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Tệp âm thanh/video vượt quá dung lượng tối đa cho phép (120 MB).",
+        )
+
+    ext = os.path.splitext(file.filename or ".wav")[1].lower() or ".wav"
+    tmp_path = ""
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp_in:
+            tmp_in.write(raw_bytes)
+            tmp_path = tmp_in.name
+        result = voice_engine.transcribe_audio_to_script(
+            audio_path=tmp_path,
+            pause_split_sec=pause_split_sec if pause_split_sec is not None else 0.32,
+        )
+        result["source_filename"] = file.filename or f"audio{ext}"
+        return result
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 @router.post("/jobs")

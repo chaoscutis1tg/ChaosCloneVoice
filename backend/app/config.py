@@ -89,7 +89,8 @@ def get_deployment_mode() -> str:
 # Giới hạn an toàn Production chống quá tải RAM / VRAM khi chạy thương mại dài ngày
 MAX_SCRIPT_CHARS = 45000
 MAX_SCRIPT_LINES = 300
-MAX_UPLOAD_BYTES = 30 * 1024 * 1024  # 30 MB
+MAX_UPLOAD_BYTES = 30 * 1024 * 1024  # 30 MB (giọng mẫu tham chiếu)
+MAX_TRANSCRIBE_UPLOAD_BYTES = 120 * 1024 * 1024  # 120 MB (file âm thanh/video dài cần tách lời)
 
 # Đường dẫn thư mục giao diện tĩnh sau khi chạy `npm run build` (phục vụ bản Production)
 FRONTEND_DIST_DIR = os.path.join(PROJECT_ROOT, "frontend", "dist")

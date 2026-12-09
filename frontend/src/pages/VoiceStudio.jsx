@@ -126,6 +126,12 @@ export default function VoiceStudio() {
   const [text, setText] = useState('');
   const scriptTextareaRef = useRef(null);
   const scriptFileInputRef = useRef(null);
+  const transcribeAudioInputRef = useRef(null);
+  const [showAudioTranscriber, setShowAudioTranscriber] = useState(false);
+  const [transcribeFormat, setTranscribeFormat] = useState('lines'); // 'lines' | 'srt' | 'merged'
+  const [isTranscribingAudio, setIsTranscribingAudio] = useState(false);
+  const [transcribeError, setTranscribeError] = useState('');
+  const [transcribedResult, setTranscribedResult] = useState(null);
   const [currentJob, setCurrentJob] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
@@ -716,6 +722,77 @@ export default function VoiceStudio() {
     });
   };
 
+  // Áp dụng kết quả bóc băng theo định dạng người dùng chọn (Từng dòng / Khớp .SRT CapCut / Gộp đoạn)
+  const applyTranscriptFormat = useCallback((resultObj, fmt) => {
+    if (!resultObj) return;
+    if (fmt === 'srt') {
+      setText(resultObj.srt_text || '');
+      setScriptMode('srt');
+    } else if (fmt === 'merged') {
+      setText(resultObj.merged_text || '');
+      setScriptMode('single');
+    } else {
+      setText(resultObj.lines_text || '');
+      setScriptMode((resultObj.segment_count || 0) > 1 ? 'batch' : 'single');
+    }
+  }, []);
+
+  const handleSelectTranscribeFormat = (nextFmt) => {
+    setTranscribeFormat(nextFmt);
+    if (transcribedResult) {
+      applyTranscriptFormat(transcribedResult, nextFmt);
+    }
+  };
+
+  // Tách lời thoại Tiếng Việt từng dòng hoặc kèm mốc giây .SRT từ file âm thanh/video có sẵn
+  const handleTranscribeAudioFile = async (e) => {
+    const chosen = e.target.files?.[0];
+    e.target.value = '';
+    if (!chosen || isTranscribingAudio) return;
+
+    setShowAudioTranscriber(true);
+    setIsTranscribingAudio(true);
+    setTranscribeError('');
+
+    try {
+      const formData = new FormData();
+      formData.append('file', chosen);
+      formData.append('pause_split_sec', '0.32');
+
+      const res = await apiFetch('/api/audio/transcribe', {
+        method: 'POST',
+        body: formData,
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'Không thể tách lời từ tệp âm thanh vừa chọn.');
+      }
+      const data = await res.json();
+      setTranscribedResult(data);
+      applyTranscriptFormat(data, transcribeFormat);
+    } catch (err) {
+      setTranscribeError(err.message || 'Lỗi khi nhận diện lời thoại từ tệp âm thanh.');
+    } finally {
+      setIsTranscribingAudio(false);
+    }
+  };
+
+  const handleDownloadExtractedSrt = () => {
+    if (!transcribedResult?.srt_text) return;
+    const blob = new Blob([transcribedResult.srt_text], { type: 'text/plain;charset=utf-8' });
+    const dlUrl = URL.createObjectURL(blob);
+    const baseName = (transcribedResult.source_filename || 'tach_loi')
+      .replace(/\.[^.]+$/, '')
+      .replace(/[^a-zA-Z0-9_-]/g, '_');
+    const a = document.createElement('a');
+    a.href = dlUrl;
+    a.download = `ChaoStudio_${baseName || 'PhuDe'}.srt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(dlUrl), 1000);
+  };
+
   // Nhập trực tiếp file kịch bản `.SRT` (phụ đề video) hoặc `.TXT` (truyện / lời bình)
   const handleImportScriptFile = async (e) => {
     const chosen = e.target.files?.[0];
@@ -1104,9 +1181,39 @@ export default function VoiceStudio() {
               </div>
             </div>
 
-            {/* Thanh công cụ Nhập file .SRT / .TXT & Tự tách đoạn truyện dài */}
+            {/* Thanh công cụ Tách lời từ Audio, Nhập file .SRT / .TXT & Tự tách đoạn truyện dài */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '0.52rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.38rem', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowAudioTranscriber((v) => !v)}
+                  disabled={isJobRunning}
+                  className="btn-secondary"
+                  style={{
+                    padding: '0.26rem 0.64rem',
+                    fontSize: '0.73rem',
+                    background: showAudioTranscriber ? 'rgba(45, 212, 191, 0.18)' : 'rgba(14, 165, 233, 0.14)',
+                    borderColor: showAudioTranscriber ? 'rgba(45, 212, 191, 0.55)' : 'rgba(56, 189, 248, 0.38)',
+                    color: showAudioTranscriber ? '#99f6e4' : '#e0f2fe',
+                  }}
+                  title="Tách lời thoại từng dòng hoặc kèm mốc thời gian .SRT từ file âm thanh/video CapCut để đổi sang giọng mới"
+                >
+                  {isTranscribingAudio ? (
+                    <Loader2 size={12} className="loader" color="#2dd4bf" />
+                  ) : (
+                    <Headphones size={12} color="#2dd4bf" />
+                  )}
+                  <span>{isTranscribingAudio ? 'Đang tách lời...' : 'Tách lời từ Audio'}</span>
+                </button>
+
+                <input
+                  ref={transcribeAudioInputRef}
+                  type="file"
+                  accept=".wav,.mp3,.m4a,.ogg,.flac,.aac,.wma,.mp4,.mov,.mkv,.webm,audio/*,video/*"
+                  style={{ display: 'none' }}
+                  onChange={handleTranscribeAudioFile}
+                />
+
                 <button
                   type="button"
                   onClick={() => scriptFileInputRef.current?.click()}
@@ -1154,6 +1261,135 @@ export default function VoiceStudio() {
                 </span>
               )}
             </div>
+
+            {/* Ngăn Tách Lời Thoại Từ File Âm Thanh / Video CapCut Để Đổi Giọng Mới */}
+            {showAudioTranscriber && (
+              <div
+                className="sub-drawer"
+                style={{
+                  marginBottom: '0.58rem',
+                  padding: '0.68rem 0.78rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.5rem',
+                  borderColor: 'rgba(45, 212, 191, 0.34)',
+                  background: 'rgba(7, 16, 29, 0.88)',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '0.76rem', fontWeight: 600, color: '#99f6e4', display: 'inline-flex', alignItems: 'center', gap: '0.36rem' }}>
+                    <Headphones size={13} color="#2dd4bf" />
+                    <span>Bóc băng File Audio / Video sang Kịch bản để đổi giọng khác</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowAudioTranscriber(false)}
+                    className="tag-pill"
+                    style={{ padding: '0.12rem 0.38rem' }}
+                    title="Thu gọn bảng tách lời"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  <div className="segmented-tabs" style={{ flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className={`segmented-btn ${transcribeFormat === 'lines' ? 'active' : ''}`}
+                      onClick={() => handleSelectTranscribeFormat('lines')}
+                      title="Xuất từng câu thoại ra từng dòng riêng biệt để sửa chữ và tạo lại hàng loạt"
+                    >
+                      Từng dòng thoại
+                    </button>
+                    <button
+                      type="button"
+                      className={`segmented-btn ${transcribeFormat === 'srt' ? 'active' : ''}`}
+                      onClick={() => handleSelectTranscribeFormat('srt')}
+                      title="Giữ nguyên mốc giây từng câu của file cũ — Tạo ra file Master khớp đúng timeline CapCut"
+                    >
+                      Khớp giây CapCut (.SRT)
+                    </button>
+                    <button
+                      type="button"
+                      className={`segmented-btn ${transcribeFormat === 'merged' ? 'active' : ''}`}
+                      onClick={() => handleSelectTranscribeFormat('merged')}
+                      title="Gộp toàn bộ lời nói thành 1 đoạn văn liền mạch"
+                    >
+                      Gộp 1 đoạn
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => transcribeAudioInputRef.current?.click()}
+                    disabled={isTranscribingAudio || isJobRunning}
+                    className="btn-secondary"
+                    style={{
+                      padding: '0.34rem 0.72rem',
+                      fontSize: '0.74rem',
+                      background: 'rgba(14, 165, 233, 0.22)',
+                      borderColor: 'rgba(56, 189, 248, 0.5)',
+                      color: '#f0f9ff',
+                    }}
+                  >
+                    {isTranscribingAudio ? (
+                      <>
+                        <Loader2 size={13} className="loader" color="#38bdf8" />
+                        <span>Đang nhận diện từng câu...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Upload size={13} color="#38bdf8" />
+                        <span>{transcribedResult ? 'Chọn file Audio khác' : 'Chọn file Audio / Video (.MP3, .WAV, .MP4...)'}</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {transcribedResult && !isTranscribingAudio && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.45rem',
+                      flexWrap: 'wrap',
+                      padding: '0.38rem 0.58rem',
+                      borderRadius: '7px',
+                      background: 'rgba(16, 185, 129, 0.10)',
+                      border: '1px solid rgba(52, 211, 153, 0.28)',
+                      fontSize: '0.72rem',
+                      color: '#a7f3d0',
+                    }}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.32rem', minWidth: 0 }}>
+                      <Check size={13} color="#34d399" style={{ flexShrink: 0 }} />
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        Đã tách <strong>{transcribedResult.segment_count} câu thoại</strong> ({transcribedResult.duration_sec}s) từ{' '}
+                        <em>{transcribedResult.source_filename}</em> — Sửa chữ nếu cần rồi chọn giọng mới ở Bước 1 & bấm Tạo Giọng!
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleDownloadExtractedSrt}
+                      className="tag-pill"
+                      style={{ fontSize: '0.68rem', padding: '0.14rem 0.48rem', whiteSpace: 'nowrap' }}
+                      title="Lưu file phụ đề .SRT vừa tách về máy"
+                    >
+                      <Download size={11} color="#2dd4bf" style={{ marginRight: '3px', verticalAlign: 'middle' }} />
+                      Lưu .SRT
+                    </button>
+                  </div>
+                )}
+
+                {transcribeError && (
+                  <div style={{ fontSize: '0.73rem', color: '#fca5a5', lineHeight: 1.4 }}>
+                    {transcribeError}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Gợi ý thông minh khi người dùng dán nội dung .SRT hoặc nhiều dòng vào tab Gộp 1 file */}
             {scriptMode === 'single' && srtCueCount > 0 && (

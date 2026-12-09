@@ -30,6 +30,7 @@ from fastapi import HTTPException
 from .audio_dsp import (
     apply_emotion_contour_dsp,
     clean_and_trim_reference,
+    detect_speech_segments_vad,
     load_mono_waveform,
     postprocess_generated_audio,
     synthesize_acoustic_cue,
@@ -44,6 +45,7 @@ from .config import (
     PROMPT_CACHE_VERSION,
     SAMPLES_DIR,
     VOICE_CATEGORIES,
+    WHISPER_HALLUCINATION_PATTERNS,
 )
 from .network import detect_gpu_info
 from .text_processor import (
@@ -573,6 +575,218 @@ class VoiceCloneEngine:
             audio_duration_sec=len(wav_1d) / float(sr),
             weight_calculator=self.model.duration_estimator.calculate_total_weight,
         )
+
+    @staticmethod
+    def _clean_asr_dialogue_line(raw_text: str) -> str:
+        """Làm sạch câu thoại bóc băng từ file âm thanh và loại bỏ các câu ảo giác trên khoảng lặng."""
+        txt = re.sub(r"\s+", " ", (raw_text or "").strip())
+        if not txt:
+            return ""
+        for pat in WHISPER_HALLUCINATION_PATTERNS:
+            if re.search(pat, txt, flags=re.IGNORECASE):
+                return ""
+        # Bỏ các chuỗi chỉ toàn ký tự đặc biệt hoặc lặp 1 âm vô nghĩa do tiếng ồn nền
+        if not re.search(r"[0-9A-Za-zÀ-ỹ]", txt):
+            return ""
+        words = txt.split()
+        if len(words) >= 5 and len({w.lower().strip(".,!?…") for w in words}) == 1:
+            return ""
+        return txt
+
+    @staticmethod
+    def _format_srt_time(seconds: float) -> str:
+        total_ms = max(0, int(round(float(seconds) * 1000.0)))
+        hh = total_ms // 3_600_000
+        rem = total_ms % 3_600_000
+        mm = rem // 60_000
+        rem %= 60_000
+        ss = rem // 1000
+        ms = rem % 1000
+        return f"{hh:02d}:{mm:02d}:{ss:02d},{ms:03d}"
+
+    def transcribe_audio_to_script(
+        self,
+        audio_path: str,
+        pause_split_sec: float = 0.32,
+        max_segment_sec: float = 10.5,
+    ) -> Dict:
+        """
+        Tách lời thoại Tiếng Việt từng câu từ file âm thanh/video có sẵn (VD: bản dựng CapCut):
+        - Chia phân đoạn chính xác theo khoảng ngắt hơi âm học (VAD) ở 16 kHz.
+        - Nhận diện Tiếng Việt từng câu trên GPU và tự chia nhỏ nếu 1 hơi đọc ghép nhiều câu dài.
+        - Trả về đồng thời cả 3 định dạng: Từng dòng (`lines_text`), Phụ đề khớp mốc giây (`srt_text`)
+          và Đoạn gộp (`merged_text`) để người dùng đổi sang giọng khác ngay lập tức.
+        """
+        if self.loading:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Động cơ âm thanh {BRAND_NAME} AI đang khởi động, vui lòng đợi vài giây rồi thử lại.",
+            )
+        if self.model is None:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Động cơ âm thanh {BRAND_NAME} AI chưa sẵn sàng. Vui lòng kiểm tra cửa sổ máy chủ.",
+            )
+
+        asr_sr = 16000
+        try:
+            wav_16k = load_mono_waveform(audio_path, target_sr=asr_sr)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=400,
+                detail="Không thể giải mã tệp âm thanh này. Vui lòng chọn tệp .WAV, .MP3, .M4A, .OGG hoặc .MP4 hợp lệ.",
+            ) from exc
+
+        total_dur = len(wav_16k) / float(asr_sr) if len(wav_16k) > 0 else 0.0
+        if total_dur < 0.30:
+            raise HTTPException(
+                status_code=400,
+                detail="Tệp âm thanh quá ngắn hoặc không chứa dữ liệu tiếng nói.",
+            )
+        if total_dur > 2400.0:
+            raise HTTPException(
+                status_code=400,
+                detail="Tệp âm thanh dài quá 40 phút. Vui lòng cắt thành các phần ngắn hơn để đạt độ chính xác cao nhất.",
+            )
+
+        clamped_pause = float(np.clip(float(pause_split_sec), 0.16, 1.50))
+        clamped_max_seg = float(np.clip(float(max_segment_sec), 5.0, 18.0))
+        vad_spans = detect_speech_segments_vad(
+            wav_16k,
+            sr=asr_sr,
+            min_silence_sec=clamped_pause,
+            max_segment_sec=clamped_max_seg,
+        )
+        if not vad_spans:
+            raise HTTPException(
+                status_code=400,
+                detail="Không phát hiện thấy tiếng nói trong tệp âm thanh vừa chọn.",
+            )
+
+        pad_zeros = np.zeros(int(0.12 * asr_sr), dtype=np.float32)
+        raw_segments: List[Dict] = []
+
+        with self.inference_lock:
+            try:
+                if self.model._asr_pipe is None:
+                    self.model.load_asr_model()
+
+                for s_sec, e_sec in vad_spans:
+                    i0 = max(0, int(round(s_sec * asr_sr)))
+                    i1 = min(len(wav_16k), int(round(e_sec * asr_sr)))
+                    if (i1 - i0) < int(0.15 * asr_sr):
+                        continue
+                    clip = wav_16k[i0:i1]
+                    peak = float(np.max(np.abs(clip)))
+                    if peak < 1e-4:
+                        continue
+                    # Chuẩn hóa biên độ nhẹ cho câu nói nhỏ để nhận diện rõ chữ hơn
+                    if peak < 0.15:
+                        clip = np.clip(clip * min(4.0, 0.35 / peak), -0.95, 0.95).astype(np.float32)
+                    padded_clip = np.concatenate([pad_zeros, clip, pad_zeros])
+
+                    res = self.model._asr_pipe(
+                        {"array": padded_clip, "sampling_rate": asr_sr},
+                        generate_kwargs={"language": "vi", "task": "transcribe"},
+                    )
+                    cleaned_txt = self._clean_asr_dialogue_line(
+                        res.get("text", "") if isinstance(res, dict) else str(res or "")
+                    )
+                    if cleaned_txt:
+                        raw_segments.append(
+                            {
+                                "start_sec": float(s_sec),
+                                "end_sec": float(e_sec),
+                                "text": cleaned_txt,
+                            }
+                        )
+            except RuntimeError as exc:
+                if "out of memory" in str(exc).lower():
+                    gc.collect()
+                    if torch.cuda.is_available():
+                        torch.cuda.empty_cache()
+                    raise HTTPException(
+                        status_code=507,
+                        detail="Bộ nhớ Card đồ họa (VRAM) tạm đầy khi nhận diện âm thanh. Hệ thống đã tự giải phóng bộ đệm — vui lòng thử lại.",
+                    ) from exc
+                raise
+
+            if len(vad_spans) >= 6 and torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+        if not raw_segments:
+            raise HTTPException(
+                status_code=400,
+                detail="Không nhận diện được lời thoại rõ ràng từ tệp âm thanh này.",
+            )
+
+        # Nếu 1 hơi đọc dài (> 72 ký tự) chứa từ 2 câu hoàn chỉnh trở lên (. / ! / ?),
+        # tự chia thành các dòng thoại riêng và phân bổ mốc thời gian tỷ lệ theo độ dài câu
+        refined_segments: List[Dict] = []
+        for seg in raw_segments:
+            txt = seg["text"]
+            s_t = seg["start_sec"]
+            e_t = seg["end_sec"]
+            span_dur = max(0.20, e_t - s_t)
+            sub_sents = (
+                [p.strip() for p in re.split(r"(?<=[.!?…])\s+", txt) if len(p.strip()) >= 12]
+                if len(txt) > 72
+                else []
+            )
+            if len(sub_sents) > 1:
+                weights = [max(4, len(s)) for s in sub_sents]
+                total_w = float(sum(weights))
+                cursor = s_t
+                for sub_i, sub_txt in enumerate(sub_sents):
+                    sub_dur = span_dur * (weights[sub_i] / total_w)
+                    sub_end = e_t if sub_i == len(sub_sents) - 1 else min(e_t, cursor + sub_dur)
+                    refined_segments.append(
+                        {
+                            "start_sec": round(cursor, 2),
+                            "end_sec": round(max(cursor + 0.18, sub_end), 2),
+                            "text": sub_txt,
+                        }
+                    )
+                    cursor = sub_end
+            else:
+                refined_segments.append(
+                    {
+                        "start_sec": round(s_t, 2),
+                        "end_sec": round(e_t, 2),
+                        "text": txt,
+                    }
+                )
+
+        final_items: List[Dict] = []
+        srt_blocks: List[str] = []
+        lines_list: List[str] = []
+
+        for idx, item in enumerate(refined_segments):
+            st_val = item["start_sec"]
+            en_val = max(st_val + 0.18, item["end_sec"])
+            line_txt = item["text"]
+            final_items.append(
+                {
+                    "index": idx,
+                    "start_sec": round(st_val, 2),
+                    "end_sec": round(en_val, 2),
+                    "duration_sec": round(en_val - st_val, 2),
+                    "text": line_txt,
+                }
+            )
+            lines_list.append(line_txt)
+            srt_blocks.append(
+                f"{idx + 1}\n{self._format_srt_time(st_val)} --> {self._format_srt_time(en_val)}\n{line_txt}\n"
+            )
+
+        return {
+            "duration_sec": round(total_dur, 2),
+            "segment_count": len(final_items),
+            "segments": final_items,
+            "lines_text": "\n".join(lines_list),
+            "merged_text": " ".join(lines_list),
+            "srt_text": "\n".join(srt_blocks).strip(),
+        }
 
     def _store_prompt_in_lru_cache(self, cache_key: str, prompt: object, cleaned_wav: np.ndarray) -> None:
         """Lưu đặc trưng giọng vào bộ đệm RAM theo cơ chế LRU để giữ mức RAM cố định khi chạy dài ngày."""

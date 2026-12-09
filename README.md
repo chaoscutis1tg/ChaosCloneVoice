@@ -90,8 +90,9 @@ ChaosCloneVoice/
 
 ### 2. Luồng Xử Lý Tổng Hợp Âm Thanh (End-to-End Pipeline)
 
-1. **Tiếp nhận & Điều phối (`routes.py` -> `job_manager.py`)**:
-   - Mọi yêu cầu tạo giọng (`POST /api/jobs`) được ghi nhận vào hàng đợi luồng nền `BackgroundJobManager` (`samples/.jobs/`), đảm bảo tiến trình vẫn chạy an toàn ngay cả khi người dùng tải lại trang hoặc đóng trình duyệt.
+1. **Tiếp nhận, Bóc băng Audio & Điều phối (`routes.py` -> `engine.py` / `job_manager.py`)**:
+   - **Tách lời từ File Audio/Video (`POST /api/audio/transcribe`)**: Phân đoạn khoảng ngắt hơi bằng bộ lọc VAD dải giọng nói (`detect_speech_segments_vad` ở 16 kHz) và nhận diện Tiếng Việt từng câu trên GPU, xuất đồng thời 3 dạng (`Từng dòng thoại`, `Khớp mốc giây CapCut .SRT`, `Đoạn văn gộp`) để đổi giọng mới giữ nguyên nội dung & nhịp hình.
+   - **Điều phối tạo giọng (`POST /api/jobs`)**: Ghi nhận vào hàng đợi luồng nền `BackgroundJobManager` (`samples/.jobs/`), đảm bảo tiến trình vẫn chạy an toàn ngay cả khi người dùng tải lại trang hoặc đóng trình duyệt.
 2. **Tiền xử lý Ngôn ngữ & Kịch bản (`text_processor.py`)**:
    - Áp dụng từ điển phát âm tùy chỉnh (`pronunciation_dict.json`), chuyển đổi số đếm, ngày tháng, phần trăm, tiền tệ sang chữ Tiếng Việt tự nhiên.
    - Tự động chia đoạn văn/chương truyện dài thành các câu vừa hơi thở, nhận diện cú pháp hội thoại đa vai `[Nhân vật | Cảm xúc]: Lời thoại`, thẻ diễn xuất (`[thở dài]`, `[cười]`, `[sụt sịt]`, `[nghỉ 0.5s]`) và mốc thời gian phụ đề `.SRT`.

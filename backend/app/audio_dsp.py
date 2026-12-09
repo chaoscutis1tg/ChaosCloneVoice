@@ -42,21 +42,177 @@ from .config import (
 
 
 def load_mono_waveform(audio_path: str, target_sr: int = DEFAULT_SAMPLE_RATE) -> np.ndarray:
-    """Đọc mọi định dạng âm thanh (.wav, .mp3, .m4a, .ogg, stereo) về chuẩn Mono Float32."""
+    """Đọc mọi định dạng âm thanh/video (.wav, .mp3, .m4a, .ogg, .mp4, .mov...) về chuẩn Mono Float32."""
+    mono: Optional[np.ndarray] = None
+    sr: int = target_sr
+
     try:
         data, sr = sf.read(audio_path, dtype="float32", always_2d=True)
-        mono = np.mean(data, axis=1)
+        mono = np.mean(data, axis=1).astype(np.float32)
     except Exception:
+        # Ưu tiên giải mã nhanh bằng ffmpeg (hỗ trợ cả .m4a, .aac, .mp4, .mov xuất trực tiếp từ CapCut)
+        import shutil
+        import subprocess
+
+        ffmpeg_bin = shutil.which("ffmpeg")
+        if ffmpeg_bin:
+            try:
+                proc = subprocess.run(
+                    [
+                        ffmpeg_bin,
+                        "-nostdin",
+                        "-v",
+                        "error",
+                        "-i",
+                        audio_path,
+                        "-vn",
+                        "-ac",
+                        "1",
+                        "-ar",
+                        str(int(target_sr)),
+                        "-f",
+                        "f32le",
+                        "pipe:1",
+                    ],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=90,
+                    check=False,
+                )
+                if proc.returncode == 0 and len(proc.stdout) >= 4:
+                    return np.frombuffer(proc.stdout, dtype=np.float32).copy()
+            except Exception:
+                pass
+
         import librosa
 
-        mono, sr = librosa.load(audio_path, sr=None, mono=True)
-        mono = mono.astype(np.float32)
+        raw_mono, sr = librosa.load(audio_path, sr=None, mono=True)
+        mono = raw_mono.astype(np.float32)
+
+    if mono is None:
+        return np.zeros(0, dtype=np.float32)
 
     if sr != target_sr and len(mono) > 0:
         mono = torchaudio.functional.resample(
             torch.from_numpy(mono), orig_freq=sr, new_freq=target_sr
         ).numpy()
     return mono.astype(np.float32)
+
+
+def detect_speech_segments_vad(
+    wav_1d: np.ndarray,
+    sr: int = 16000,
+    min_silence_sec: float = 0.32,
+    max_segment_sec: float = 10.5,
+    min_segment_sec: float = 0.28,
+) -> List[Tuple[float, float]]:
+    """
+    Phát hiện các phân đoạn lời thoại theo năng lượng dải tần giọng người (110 Hz – 3800 Hz):
+    - Tự động thích nghi với nền ồn/nhạc nền nhẹ và cắt câu tại đúng khoảng ngắt hơi tự nhiên.
+    - Với các đoạn đọc liền mạch quá dài (> `max_segment_sec`), tự tìm điểm lấy hơi (cực tiểu năng lượng)
+      để tách gọn từng câu vừa vặn với phụ đề CapCut và khung tổng hợp AI.
+    """
+    total_samples = len(wav_1d)
+    if total_samples == 0 or sr <= 0:
+        return []
+    total_dur = total_samples / float(sr)
+    if total_dur <= 0.45:
+        return [(0.0, round(total_dur, 3))] if float(np.max(np.abs(wav_1d))) > 1e-4 else []
+
+    nyq = 0.5 * sr
+    low_hz = min(110.0, nyq * 0.25)
+    high_hz = min(3800.0, nyq * 0.92)
+    if high_hz > low_hz + 50.0 and total_samples > 512:
+        sos = signal.butter(2, [low_hz / nyq, high_hz / nyq], btype="bandpass", output="sos")
+        speech_band = signal.sosfiltfilt(sos, wav_1d - float(np.mean(wav_1d))).astype(np.float32)
+    else:
+        speech_band = wav_1d.astype(np.float32)
+
+    frame_len = max(64, int(round(0.020 * sr)))
+    hop_len = max(32, int(round(0.010 * sr)))
+    hop_sec = hop_len / float(sr)
+
+    if total_samples <= frame_len:
+        return [(0.0, round(total_dur, 3))]
+
+    sq = speech_band * speech_band
+    csum = np.concatenate(([0.0], np.cumsum(sq, dtype=np.float64)))
+    starts = np.arange(0, total_samples - frame_len + 1, hop_len)
+    frame_rms = np.sqrt(np.maximum(0.0, (csum[starts + frame_len] - csum[starts]) / float(frame_len)))
+    if len(frame_rms) >= 5:
+        frame_rms = gaussian_filter1d(frame_rms, sigma=1.8)
+
+    rms_db = 20.0 * np.log10(frame_rms + 1e-8)
+    p15 = float(np.percentile(rms_db, 15))
+    p92 = float(np.percentile(rms_db, 92))
+
+    if p92 < -54.0:
+        return []
+
+    if (p92 - p15) < 5.0:
+        raw_runs = [(0, len(rms_db))]
+    else:
+        thresh_db = max(p15 + 7.2, p92 - 26.5, -51.0)
+        active = rms_db >= thresh_db
+        padded = np.concatenate(([False], active, [False]))
+        diffs = np.diff(padded.astype(np.int8))
+        run_starts = np.where(diffs == 1)[0]
+        run_ends = np.where(diffs == -1)[0]
+        raw_runs = list(zip(run_starts.tolist(), run_ends.tolist()))
+
+    if not raw_runs:
+        return [(0.0, round(total_dur, 3))] if p92 > -46.0 else []
+
+    # Gộp các khoảng ngắt âm tiết siêu ngắn (< min_silence_sec) trong cùng 1 câu nói
+    min_gap_frames = max(2, int(round(float(min_silence_sec) / hop_sec)))
+    merged_runs: List[List[int]] = [[raw_runs[0][0], raw_runs[0][1]]]
+    for s_idx, e_idx in raw_runs[1:]:
+        if (s_idx - merged_runs[-1][1]) < min_gap_frames:
+            merged_runs[-1][1] = e_idx
+        else:
+            merged_runs.append([s_idx, e_idx])
+
+    # Lọc bỏ tiếng gõ / nhiễu cực ngắn và tách mềm các đoạn đọc dài không nghỉ tại điểm lấy hơi
+    max_frames = max(120, int(round(float(max_segment_sec) / hop_sec)))
+    min_split_frames = max(60, int(round(min(3.8, float(max_segment_sec) * 0.42) / hop_sec)))
+    min_seg_frames = max(8, int(round(float(min_segment_sec) / hop_sec)))
+
+    split_runs: List[Tuple[int, int]] = []
+    for s_idx, e_idx in merged_runs:
+        if (e_idx - s_idx) < min_seg_frames and len(merged_runs) > 1:
+            continue
+        cur_s = s_idx
+        while (e_idx - cur_s) > max_frames:
+            search_lo = cur_s + min_split_frames
+            search_hi = min(e_idx - min_seg_frames, cur_s + max_frames)
+            if search_hi <= search_lo:
+                cut_idx = cur_s + max_frames
+            else:
+                valley_offset = int(np.argmin(rms_db[search_lo:search_hi]))
+                cut_idx = search_lo + valley_offset
+            split_runs.append((cur_s, cut_idx))
+            cur_s = cut_idx
+        if (e_idx - cur_s) >= max(5, min_seg_frames // 2):
+            split_runs.append((cur_s, e_idx))
+
+    if not split_runs:
+        return [(0.0, round(total_dur, 3))]
+
+    # Mở biên nhẹ trước/sau mỗi câu (100ms đầu, 140ms cuối) để giữ trọn phụ âm bật & thanh điệu cuối câu
+    pad_head = 0.10
+    pad_tail = 0.14
+    final_segments: List[Tuple[float, float]] = []
+    for idx, (s_f, e_f) in enumerate(split_runs):
+        raw_s = s_f * hop_sec - pad_head
+        raw_e = e_f * hop_sec + pad_tail
+        lower_bound = 0.0 if idx == 0 else (final_segments[-1][1] + 0.01)
+        upper_bound = total_dur if idx == len(split_runs) - 1 else max(raw_s + 0.15, split_runs[idx + 1][0] * hop_sec - 0.01)
+        seg_s = max(lower_bound, min(raw_s, upper_bound))
+        seg_e = min(total_dur, max(seg_s + 0.12, min(raw_e, upper_bound)))
+        if (seg_e - seg_s) >= 0.18:
+            final_segments.append((round(seg_s, 3), round(seg_e, 3)))
+
+    return final_segments or [(0.0, round(total_dur, 3))]
 
 
 def _crossfade_concat(segments: List[np.ndarray], crossfade_samples: int = 360) -> np.ndarray:
