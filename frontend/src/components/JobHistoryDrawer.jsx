@@ -1,16 +1,12 @@
 /**
  * ============================================================================
- * MODULE: components/JobHistoryDrawer.jsx (Ngăn Lịch Sử 20 Phiên Tạo Giọng)
- * ĐÂY LÀ MODULE GÌ:
- *   Ngăn trượt bên phải lưu giữ tới 20 phiên tạo giọng gần nhất trên máy chủ:
- *   - Cho phép xem lại kịch bản, thời lượng, nhân vật tham gia và mở khôi phục
- *     nguyên vẹn biểu đồ Sóng âm / Phổ FFT / từng câu thoại chỉ với 1 cú nhấp.
- *   - Hỗ trợ tải nhanh file Master `.WAV`, `.MP3`, phụ đề `.SRT` hoặc xóa phiên cũ.
+ * MODULE: components/JobHistoryDrawer.jsx
+ * Ngăn Lịch Sử 20 Phiên Tạo Giọng Gần Nhất (Pastel Fox v2)
  * ============================================================================
  */
 
+import { useEffect } from 'react';
 import {
-  History,
   X,
   RefreshCw,
   FolderOpen,
@@ -22,7 +18,9 @@ import {
   Mic,
   Film,
 } from 'lucide-react';
+import { ChaoMascot, ChaoIcon } from './brand';
 import { buildApiUrl } from '../services/api';
+import { useChaoTheme } from '../utils/theme';
 
 function formatTimestampVi(unixSec) {
   if (!unixSec) return '';
@@ -48,6 +46,17 @@ export default function JobHistoryDrawer({
   onOpenJob,
   onDeleteJob,
 }) {
+  const { theme } = useChaoTheme();
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   return (
@@ -57,16 +66,28 @@ export default function JobHistoryDrawer({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="history-drawer" role="dialog" aria-label="Lịch sử bản thu">
+      <div className="history-drawer" role="dialog" aria-modal="true" aria-label="Lịch sử bản thu">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.6rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <History size={18} color="#38bdf8" />
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+            <div
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 10,
+                display: 'grid',
+                placeItems: 'center',
+                background: 'var(--cs-primary-soft)',
+                color: 'var(--cs-primary-ink)',
+              }}
+            >
+              <ChaoIcon name="history" width={19} decorative />
+            </div>
             <div>
-              <h2 style={{ fontSize: '0.96rem', fontWeight: 700, color: '#f0f9ff' }}>
+              <h2 style={{ fontSize: '0.98rem', fontWeight: 700, color: 'var(--cs-text)' }}>
                 Lịch Sử Bản Thu ({jobs.length}/20)
               </h2>
-              <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                Lưu bền vững trên máy chủ — mở lại không cần tạo lại
+              <p style={{ fontSize: '0.74rem', color: 'var(--cs-text-muted)' }}>
+                Lưu bền vững trên máy — mở lại không cần tạo lại
               </p>
             </div>
           </div>
@@ -76,19 +97,21 @@ export default function JobHistoryDrawer({
               type="button"
               onClick={onRefresh}
               className="btn-secondary"
-              style={{ padding: '0.32rem 0.55rem' }}
+              style={{ padding: '0.34rem 0.56rem', minHeight: '34px' }}
+              aria-label="Làm mới lịch sử"
               title="Làm mới danh sách lịch sử"
             >
-              <RefreshCw size={13} className={isLoading ? 'loader' : ''} />
+              <RefreshCw size={14} className={isLoading ? 'loader' : ''} />
             </button>
             <button
               type="button"
               onClick={onClose}
               className="btn-secondary"
-              style={{ padding: '0.32rem 0.55rem' }}
+              style={{ padding: '0.34rem 0.56rem', minHeight: '34px' }}
+              aria-label="Đóng ngăn lịch sử"
               title="Đóng ngăn lịch sử"
             >
-              <X size={14} />
+              <X size={15} />
             </button>
           </div>
         </div>
@@ -99,7 +122,7 @@ export default function JobHistoryDrawer({
             overflowY: 'auto',
             display: 'flex',
             flexDirection: 'column',
-            gap: '0.58rem',
+            gap: '0.6rem',
             paddingRight: '0.2rem',
           }}
         >
@@ -118,14 +141,17 @@ export default function JobHistoryDrawer({
                 alignItems: 'center',
                 justifyContent: 'center',
                 textAlign: 'center',
-                color: 'var(--text-muted)',
-                fontSize: '0.82rem',
-                gap: '0.5rem',
+                color: 'var(--cs-text-muted)',
+                fontSize: '0.84rem',
+                gap: '0.65rem',
                 padding: '2rem 1rem',
               }}
             >
-              <History size={34} color="rgba(56, 189, 248, 0.45)" />
-              <span>Chưa có phiên tạo giọng nào được lưu trong lịch sử.</span>
+              <ChaoMascot state="sleeping" theme={theme} width={132} height={132} />
+              <strong style={{ color: 'var(--cs-text)', fontSize: '0.94rem' }}>
+                Chưa có bản thu nào trong lịch sử
+              </strong>
+              <span>Các phiên tạo giọng hoàn tất sẽ tự động lưu tại đây để bạn nghe và tải lại bất cứ lúc nào.</span>
             </div>
           ) : (
             jobs.map((jb) => {
@@ -152,29 +178,18 @@ export default function JobHistoryDrawer({
                 <div
                   key={jb.job_id}
                   className={`batch-item-card ${isCurrent ? 'selected' : ''}`}
-                  style={{ padding: '0.7rem 0.85rem', gap: '0.45rem' }}
+                  style={{ padding: '0.75rem 0.9rem', gap: '0.48rem' }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.38rem', minWidth: 0 }}>
-                      <span
-                        className="readonly-badge"
-                        style={{
-                          fontSize: '0.62rem',
-                          textTransform: 'none',
-                          color: jb.mode === 'dialogue' ? '#5eead4' : '#7dd3fc',
-                          borderColor:
-                            jb.mode === 'dialogue'
-                              ? 'rgba(45, 212, 191, 0.36)'
-                              : 'rgba(56, 189, 248, 0.28)',
-                        }}
-                      >
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', minWidth: 0 }}>
+                      <span className="readonly-badge" style={{ fontSize: '0.65rem', textTransform: 'none' }}>
                         <ModeIcon size={11} />
                         <span>{modeLabel}</span>
                       </span>
                       <strong
                         style={{
-                          fontSize: '0.8rem',
-                          color: '#e0f2fe',
+                          fontSize: '0.82rem',
+                          color: 'var(--cs-text)',
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
@@ -184,7 +199,7 @@ export default function JobHistoryDrawer({
                       </strong>
                     </div>
 
-                    <span className="mono" style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                    <span className="mono" style={{ fontSize: '0.7rem', color: 'var(--cs-text-muted)' }}>
                       {jb.duration_sec > 0 ? `${jb.duration_sec}s • ` : ''}
                       {formatTimestampVi(jb.created_at)}
                     </span>
@@ -193,34 +208,34 @@ export default function JobHistoryDrawer({
                   {jb.preview_text && (
                     <p
                       style={{
-                        fontSize: '0.76rem',
-                        color: '#cbd5e1',
-                        lineHeight: 1.4,
+                        fontSize: '0.78rem',
+                        color: 'var(--cs-text-muted)',
+                        lineHeight: 1.45,
                         display: '-webkit-box',
                         WebkitLineClamp: 2,
                         WebkitBoxOrient: 'vertical',
                         overflow: 'hidden',
                       }}
                     >
-                      "{jb.preview_text}"
+                      &ldquo;{jb.preview_text}&rdquo;
                     </p>
                   )}
 
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.38rem', flexWrap: 'wrap', marginTop: '0.1rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.38rem', flexWrap: 'wrap', marginTop: '0.12rem' }}>
                     <button
                       type="button"
                       onClick={() => onOpenJob(jb.job_id)}
                       className="btn-secondary"
                       style={{
-                        padding: '0.26rem 0.62rem',
-                        fontSize: '0.73rem',
-                        background: isCurrent ? 'rgba(45, 212, 191, 0.18)' : 'rgba(14, 165, 233, 0.18)',
-                        borderColor: isCurrent ? 'rgba(45, 212, 191, 0.48)' : 'rgba(56, 189, 248, 0.40)',
-                        color: '#f0f9ff',
+                        padding: '0.28rem 0.65rem',
+                        minHeight: '32px',
+                        fontSize: '0.74rem',
+                        borderColor: isCurrent ? 'var(--cs-primary)' : undefined,
+                        color: isCurrent ? 'var(--cs-primary-ink)' : undefined,
                       }}
                     >
                       <FolderOpen size={12} />
-                      <span>{isCurrent ? 'Đang mở trên bàn dựng' : 'Mở & Xem Sóng/Phổ'}</span>
+                      <span>{isCurrent ? 'Đang mở trên bàn dựng' : 'Khôi phục bản thu'}</span>
                     </button>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
@@ -229,7 +244,7 @@ export default function JobHistoryDrawer({
                           <a
                             href={buildApiUrl(`/api/jobs/${jb.job_id}/master-audio?format=wav&download=true`)}
                             className="btn-secondary"
-                            style={{ padding: '0.24rem 0.45rem', fontSize: '0.69rem' }}
+                            style={{ padding: '0.24rem 0.46rem', minHeight: '30px', fontSize: '0.7rem' }}
                             title="Tải file Master WAV"
                           >
                             <Download size={11} />
@@ -238,19 +253,19 @@ export default function JobHistoryDrawer({
                           <a
                             href={buildApiUrl(`/api/jobs/${jb.job_id}/master-audio?format=mp3&download=true`)}
                             className="btn-secondary"
-                            style={{ padding: '0.24rem 0.45rem', fontSize: '0.69rem' }}
+                            style={{ padding: '0.24rem 0.46rem', minHeight: '30px', fontSize: '0.7rem' }}
                             title="Tải file Master MP3 nhẹ"
                           >
-                            <Download size={11} color="#2dd4bf" />
+                            <Download size={11} />
                             <span>MP3</span>
                           </a>
                           <a
                             href={buildApiUrl(`/api/jobs/${jb.job_id}/srt`)}
                             className="btn-secondary"
-                            style={{ padding: '0.24rem 0.45rem', fontSize: '0.69rem' }}
+                            style={{ padding: '0.24rem 0.46rem', minHeight: '30px', fontSize: '0.7rem' }}
                             title="Tải file phụ đề chuẩn .SRT"
                           >
-                            <FileText size={11} color="#7dd3fc" />
+                            <FileText size={11} />
                             <span>SRT</span>
                           </a>
                         </>
@@ -261,11 +276,13 @@ export default function JobHistoryDrawer({
                           onClick={() => onDeleteJob(jb.job_id)}
                           className="btn-secondary"
                           style={{
-                            padding: '0.24rem 0.42rem',
-                            fontSize: '0.69rem',
-                            color: '#fca5a5',
-                            borderColor: 'rgba(248, 113, 113, 0.25)',
+                            padding: '0.24rem 0.44rem',
+                            minHeight: '30px',
+                            fontSize: '0.7rem',
+                            color: 'var(--cs-error)',
+                            borderColor: 'color-mix(in srgb, var(--cs-error) 32%, var(--cs-border))',
                           }}
+                          aria-label="Xóa bản thu"
                           title="Xóa bản thu này khỏi lịch sử"
                         >
                           <Trash2 size={11} />
@@ -282,4 +299,3 @@ export default function JobHistoryDrawer({
     </div>
   );
 }
-

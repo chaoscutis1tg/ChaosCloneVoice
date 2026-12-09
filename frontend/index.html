@@ -1,13 +1,26 @@
 <!doctype html>
-<html lang="vi">
+<html lang="vi" data-theme="light">
 
 <head>
   <meta charset="UTF-8" />
-  <link rel="icon" type="image/png" href="/logo-icon.png" />
-  <link rel="alternate icon" href="/favicon.ico" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#09111b" />
+  <meta name="theme-color" content="#F7F8FA" />
   <title>ChaoStudio — Phòng Thu & Sản Xuất Giọng Thoại AI</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('chaostudio_theme_v2');
+        var theme = saved === 'dark' ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', theme);
+        document.documentElement.style.colorScheme = theme;
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', theme === 'dark' ? '#121A29' : '#F7F8FA');
+      } catch (e) {}
+    })();
+  </script>
 </head>
 
 <body>

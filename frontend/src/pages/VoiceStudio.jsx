@@ -1,20 +1,14 @@
 /**
  * ============================================================================
- * MODULE: pages/VoiceStudio.jsx (Phòng Thu Giọng AI, Hội Thoại Đa Vai & Lịch Sử)
- * ĐÂY LÀ MODULE GÌ:
- *   Trang làm việc trung tâm chuyên sâu 100% cho Sao chép & Sản xuất Giọng Thoại AI:
- *   1. 3 Chế độ Kịch bản: `Gộp 1 file` | `Tách dòng` | `Hội thoại Đa Vai` (chèn nhanh
- *      `[Tên Nhân Vật | Cảm xúc]: Lời thoại`, tự động ghép 1 file Master hội thoại hoàn chỉnh
- *      kèm xuất phụ đề `.SRT` chuẩn mili-giây).
- *   2. Hỗ trợ tải song song cả `.WAV` (16-bit PCM phòng thu) lẫn `.MP3` gọn nhẹ và `.ZIP`
- *      đầy đủ (Master + SRT + từng câu thoại).
- *   3. Ngăn Lịch sử 20 Bản thu lưu bền vững trên máy chủ — mở lại Sóng âm & Phổ FFT tức thì.
+ * MODULE: pages/VoiceStudio.jsx
+ * Phòng Thu Giọng AI 3 Bước Tinh Gọn (Pastel Fox v2):
+ *   01 Chọn Giọng & Sắc Thái -> 02 Kịch Bản & Tạo Giọng -> 03 Bản Nghe & Kết Quả
+ *   (Thu gọn thông minh các công cụ nâng cao: Tách lời Audio, Tinh chỉnh sâu, Phổ FFT)
  * ============================================================================
  */
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import {
-  Mic,
   LayoutList,
   Users,
   UserPlus,
@@ -28,7 +22,6 @@ import {
   BarChart2,
   Waves,
   Headphones,
-  Radio,
   Trash2,
   Check,
   ChevronDown,
@@ -42,6 +35,8 @@ import {
   Keyboard,
 } from 'lucide-react';
 
+import { ChaoMascot, ChaoIcon } from '../components/brand';
+import { chaoAsset } from '../components/brand/assetPaths';
 import {
   apiFetch,
   buildApiUrl,
@@ -51,6 +46,7 @@ import {
 } from '../services/api';
 import { analyzeAudioBlobForCharts } from '../utils/audioMetrics';
 import { loadSavedVnImeMode, saveVnImeMode } from '../utils/vietnameseIme';
+import { useChaoTheme } from '../utils/theme';
 import StudioHeader from '../components/StudioHeader';
 import VoiceSelector from '../components/VoiceSelector';
 import TuningPanel from '../components/TuningPanel';
@@ -81,13 +77,14 @@ const PRESET_CONFIG_MAP = {
 };
 
 export default function VoiceStudio() {
+  const { theme } = useChaoTheme();
   const initialPrefs = loadStudioPreferences();
   const basePresetCfg = PRESET_CONFIG_MAP[initialPrefs.defaultPreset] || PRESET_CONFIG_MAP.natural;
 
-  // Cấu hình thiết bị, Bộ gõ Tiếng Việt tích hợp ('telex' | 'vni' | 'off') & 4 chế độ kịch bản
   const [renderDevice, setRenderDevice] = useState(initialPrefs.defaultDevice || 'auto');
   const [scriptMode, setScriptMode] = useState('single');
   const [vnImeMode, setVnImeMode] = useState(() => loadSavedVnImeMode());
+  const [studioNotice, setStudioNotice] = useState('');
 
   useEffect(() => {
     const onImeChanged = (ev) => {
@@ -117,7 +114,7 @@ export default function VoiceStudio() {
   const [file, setFile] = useState(null);
   const [isSavingSample, setIsSavingSample] = useState(false);
 
-  // Tham số tinh chỉnh giọng, Preset chống Robot, -16 LUFS & Voice FX
+  // Tham số tinh chỉnh giọng
   const [presetId, setPresetId] = useState(initialPrefs.defaultPreset || 'natural');
   const [speed, setSpeed] = useState(initialPrefs.defaultSpeed ?? 1.0);
   const [temperature, setTemperature] = useState(basePresetCfg.temperature);
@@ -133,13 +130,13 @@ export default function VoiceStudio() {
   const [seedValue, setSeedValue] = useState(initialPrefs.defaultSeed ?? 42);
   const autoPlaySingleRef = useRef(initialPrefs.autoPlaySingle ?? true);
 
-  // Kịch bản & Tiến trình chạy ngầm bền vững
+  // Kịch bản & Tiến trình
   const [text, setText] = useState('');
   const scriptTextareaRef = useRef(null);
   const scriptFileInputRef = useRef(null);
   const transcribeAudioInputRef = useRef(null);
   const [showAudioTranscriber, setShowAudioTranscriber] = useState(false);
-  const [transcribeFormat, setTranscribeFormat] = useState('lines'); // 'lines' | 'srt' | 'merged'
+  const [transcribeFormat, setTranscribeFormat] = useState('lines');
   const [isTranscribingAudio, setIsTranscribingAudio] = useState(false);
   const [transcribeError, setTranscribeError] = useState('');
   const [transcribedResult, setTranscribedResult] = useState(null);
@@ -153,15 +150,16 @@ export default function VoiceStudio() {
   const [jobsHistory, setJobsHistory] = useState([]);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
 
-  // Dữ liệu hiển thị trên Trạm Giám Sát Âm Học cột phải
-  const [activeTab, setActiveTab] = useState('cloned'); // 'cloned' | 'reference'
+  // Dữ liệu hiển thị trên Trạm Kết quả & Phân tích cột phải
+  // Mặc định thu gọn đồ thị Phổ FFT (chartsCollapsed = true) để giao diện gọn thoáng; bấm 1 chạm mở ngay
+  const [activeTab, setActiveTab] = useState('cloned');
   const [clonedInspect, setClonedInspect] = useState(null);
   const [masterInspect, setMasterInspect] = useState(null);
   const [referenceInspect, setReferenceInspect] = useState(null);
   const [isLoadingRef, setIsLoadingRef] = useState(false);
   const [batchItemsView, setBatchItemsView] = useState([]);
   const [playProgress, setPlayProgress] = useState(0);
-  const [chartsCollapsed, setChartsCollapsed] = useState(false);
+  const [chartsCollapsed, setChartsCollapsed] = useState(true);
   const [autoPlayBatchIdx, setAutoPlayBatchIdx] = useState(-1);
   const [playSeqTick, setPlaySeqTick] = useState(0);
 
@@ -170,7 +168,6 @@ export default function VoiceStudio() {
   const userInitiatedJobIdRef = useRef(null);
   const restoredFormOnceRef = useRef(false);
 
-  // Giải phóng toàn bộ Blob URL âm thanh khi rời trang để không rò rỉ RAM trình duyệt
   useEffect(() => {
     const cacheMap = analyzedCacheRef.current;
     return () => {
@@ -211,7 +208,6 @@ export default function VoiceStudio() {
   const activeRoleSpeaker =
     roleSpeaker && profiles[roleSpeaker] ? roleSpeaker : selectedProfile || profileKeys[0] || '';
 
-  // Tải & phân tích Sóng/Phổ 1 lần duy nhất cho mỗi đường dẫn âm thanh kết quả (có giới hạn LRU chống rò rỉ Blob URL)
   const loadItemAnalysisOnce = useCallback(async (audioUrl, fallbackMetrics) => {
     if (!audioUrl) return null;
     const cache = analyzedCacheRef.current;
@@ -295,6 +291,16 @@ export default function VoiceStudio() {
     }
   }, []);
 
+  // Mở nhanh ngăn Lịch sử khi người dùng bấm từ Sidebar bên trái
+  useEffect(() => {
+    const onOpenHistoryEvent = () => {
+      setIsHistoryOpen(true);
+      fetchHistory();
+    };
+    window.addEventListener('chaostudio-open-history', onOpenHistoryEvent);
+    return () => window.removeEventListener('chaostudio-open-history', onOpenHistoryEvent);
+  }, [fetchHistory]);
+
   const hydrateFromJob = useCallback(
     async (job, forceRestoreParams = false) => {
       if (!job) return;
@@ -335,7 +341,7 @@ export default function VoiceStudio() {
               setActiveTab('cloned');
             }
           } catch {
-            // Sẽ thử lại ở chu kỳ kế tiếp nếu mạng LAN chập chờn
+            // Thử lại ở chu kỳ tiếp theo
           }
         }
       } else {
@@ -364,7 +370,6 @@ export default function VoiceStudio() {
 
         setBatchItemsView(enriched);
 
-        // Giải mã file Master ghép toàn bộ nếu phiên đã hoàn tất
         if (job.master_audio_url) {
           try {
             const masterDecoded = await loadItemAnalysisOnce(
@@ -558,7 +563,7 @@ export default function VoiceStudio() {
             fetchHistory();
           }
           if (job.status === 'failed' && job.error) {
-            alert('Lỗi tạo giọng: ' + job.error);
+            setStudioNotice('Lỗi tạo giọng: ' + job.error);
           }
         }
       } catch {
@@ -576,6 +581,7 @@ export default function VoiceStudio() {
   const handleInspectReference = async () => {
     if (!selectedProfile) return;
     setIsLoadingRef(true);
+    setStudioNotice('');
     try {
       const qs = new URLSearchParams({
         sample_name: selectedProfile,
@@ -605,7 +611,7 @@ export default function VoiceStudio() {
       setPlayProgress(0);
       setActiveTab('reference');
     } catch (err) {
-      alert('Lỗi xem giọng mẫu: ' + err.message);
+      setStudioNotice('Lỗi xem giọng mẫu: ' + err.message);
     } finally {
       setIsLoadingRef(false);
     }
@@ -624,14 +630,15 @@ export default function VoiceStudio() {
 
   const handleSaveNewProfile = async () => {
     if (!file || !newProfileName.trim()) {
-      alert('Vui lòng chọn file ghi âm (hoặc thu Micro) và nhập tên nhân vật!');
+      setStudioNotice('Vui lòng chọn file ghi âm (hoặc thu Micro) và nhập tên nhân vật.');
       return;
     }
     if (!voiceConsent) {
-      alert('Vui lòng tích xác nhận bạn có quyền sử dụng hợp pháp giọng mẫu này trước khi lưu!');
+      setStudioNotice('Vui lòng tích xác nhận bạn có quyền sử dụng hợp pháp giọng mẫu này trước khi lưu.');
       return;
     }
     setIsSavingSample(true);
+    setStudioNotice('');
     const formData = new FormData();
     formData.append('name', newProfileName.trim());
     formData.append('emotion', newProfileEmotion);
@@ -658,10 +665,10 @@ export default function VoiceStudio() {
         fetchStatus();
       } else {
         const err = await res.json().catch(() => ({}));
-        alert('Lỗi lưu nhân vật: ' + (err.detail || res.statusText));
+        setStudioNotice('Lỗi lưu nhân vật: ' + (err.detail || res.statusText));
       }
     } catch {
-      alert('Không thể kết nối máy chủ để lưu nhân vật.');
+      setStudioNotice('Không thể kết nối máy chủ để lưu nhân vật.');
     } finally {
       setIsSavingSample(false);
     }
@@ -670,6 +677,7 @@ export default function VoiceStudio() {
   const handleClearVoiceCache = async () => {
     if (isClearingCache) return;
     setIsClearingCache(true);
+    setStudioNotice('');
     try {
       const res = await apiFetch('/api/cache/clear', { method: 'POST' });
       if (!res.ok) throw new Error('Không thể xóa cache trên máy chủ');
@@ -699,7 +707,7 @@ export default function VoiceStudio() {
       setCacheClearedDone(true);
       setTimeout(() => setCacheClearedDone(false), 2500);
     } catch (err) {
-      alert('Lỗi khi xóa Cache: ' + err.message);
+      setStudioNotice('Lỗi khi xóa bộ đệm: ' + err.message);
     } finally {
       setIsClearingCache(false);
     }
@@ -728,7 +736,6 @@ export default function VoiceStudio() {
     });
   };
 
-  // Chèn nhanh 1 dòng Vai Thoại `[Tên Nhân Vật | Cảm xúc]: ` cho chế độ Hội thoại Đa Vai
   const handleInsertDialogueRole = () => {
     if (!activeRoleSpeaker) return;
     const emoObj = EMOTION_OPTIONS.find((e) => e.id === roleEmotion);
@@ -769,7 +776,6 @@ export default function VoiceStudio() {
     });
   };
 
-  // Áp dụng kết quả bóc băng theo định dạng người dùng chọn (Từng dòng / Khớp .SRT CapCut / Gộp đoạn)
   const applyTranscriptFormat = useCallback((resultObj, fmt) => {
     if (!resultObj) return;
     if (fmt === 'srt') {
@@ -791,7 +797,6 @@ export default function VoiceStudio() {
     }
   };
 
-  // Tách lời thoại Tiếng Việt từng dòng hoặc kèm mốc giây .SRT từ file âm thanh/video có sẵn
   const handleTranscribeAudioFile = async (e) => {
     const chosen = e.target.files?.[0];
     e.target.value = '';
@@ -840,7 +845,6 @@ export default function VoiceStudio() {
     setTimeout(() => URL.revokeObjectURL(dlUrl), 1000);
   };
 
-  // Nhập trực tiếp file kịch bản `.SRT` (phụ đề video) hoặc `.TXT` (truyện / lời bình)
   const handleImportScriptFile = async (e) => {
     const chosen = e.target.files?.[0];
     e.target.value = '';
@@ -860,11 +864,10 @@ export default function VoiceStudio() {
         setScriptMode('batch');
       }
     } catch {
-      alert('Không thể đọc nội dung tệp văn bản vừa chọn.');
+      setStudioNotice('Không thể đọc nội dung tệp văn bản vừa chọn.');
     }
   };
 
-  // Tự động chia kịch bản / chương truyện dài hàng nghìn chữ thành các đoạn ngắn vừa hơi
   const handleAutoSplitLongStory = async () => {
     if (!text.trim() || isSplittingStory) return;
     setIsSplittingStory(true);
@@ -890,7 +893,6 @@ export default function VoiceStudio() {
     }
   };
 
-  // Dừng / Hủy tức thì tiến trình đang chạy (giữ nguyên toàn bộ các câu đã tạo xong)
   const handleCancelRunningJob = async () => {
     if (!currentJob?.job_id || isCancelling) return;
     setIsCancelling(true);
@@ -919,6 +921,7 @@ export default function VoiceStudio() {
     }
 
     setIsSubmitting(true);
+    setStudioNotice('');
     setPlayProgress(0);
     setAutoPlayBatchIdx(-1);
     restoredFormOnceRef.current = true;
@@ -968,7 +971,7 @@ export default function VoiceStudio() {
       await hydrateFromJob(job);
       fetchHistory();
     } catch (err) {
-      alert('Lỗi: ' + (err.message || 'Vui lòng kiểm tra cửa sổ máy chủ start.bat!'));
+      setStudioNotice(err.message || 'Không thể kết nối máy chủ tạo giọng.');
     } finally {
       setIsSubmitting(false);
     }
@@ -976,6 +979,7 @@ export default function VoiceStudio() {
 
   const handleRetrySingleItem = async (itemIndex) => {
     if (!currentJob?.job_id || isJobRunning) return;
+    setStudioNotice('');
     try {
       for (const k of Array.from(analyzedCacheRef.current.keys())) {
         if (k.includes(`/items/${itemIndex}/audio`) || k.includes('/master-audio')) {
@@ -992,7 +996,7 @@ export default function VoiceStudio() {
       const { job } = await res.json();
       await hydrateFromJob(job);
     } catch (err) {
-      alert('Lỗi tạo lại câu: ' + err.message);
+      setStudioNotice('Lỗi tạo lại câu: ' + err.message);
     }
   };
 
@@ -1011,7 +1015,7 @@ export default function VoiceStudio() {
       setActiveTab('cloned');
       setIsHistoryOpen(false);
     } catch (err) {
-      alert(err.message || 'Không thể mở lại phiên bản thu');
+      setStudioNotice(err.message || 'Không thể mở lại phiên bản thu');
     }
   };
 
@@ -1030,7 +1034,7 @@ export default function VoiceStudio() {
         setBatchItemsView([]);
       }
     } catch (err) {
-      alert(err.message || 'Lỗi xóa bản thu');
+      setStudioNotice(err.message || 'Lỗi xóa bản thu');
     }
   };
 
@@ -1127,6 +1131,30 @@ export default function VoiceStudio() {
         isRetryingEngine={isRetryingEngine}
       />
 
+      {studioNotice && (
+        <div
+          className="license-alert-error"
+          style={{ marginBottom: '1rem', alignItems: 'center', justifyContent: 'space-between' }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+            <ChaoMascot state="error" theme={theme} width={44} height={44} decorative />
+            <div>
+              <strong style={{ display: 'block', fontSize: '0.82rem' }}>Thông báo Phòng thu</strong>
+              <span>{studioNotice}</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setStudioNotice('')}
+            className="btn-secondary"
+            style={{ padding: '0.28rem 0.52rem', minHeight: '32px' }}
+            aria-label="Đóng thông báo"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
       <JobHistoryDrawer
         isOpen={isHistoryOpen}
         onClose={() => setIsHistoryOpen(false)}
@@ -1139,9 +1167,8 @@ export default function VoiceStudio() {
       />
 
       <div className="studio-grid">
-        {/* ==================== CỘT TRÁI (STICKY 1 TẦM MẮT): GIỌNG -> KỊCH BẢN -> TINH CHỈNH ==================== */}
+        {/* ==================== CỘT TRÁI: 01 CHỌN GIỌNG -> 02 KỊCH BẢN -> NGĂN TINH CHỈNH ==================== */}
         <div className="studio-left-panel">
-          {/* BƯỚC 1: Chọn Giọng, Quản lý Kho Giọng & Thu Micro */}
           <VoiceSelector
             profiles={profiles}
             selectedProfile={selectedProfile}
@@ -1178,29 +1205,34 @@ export default function VoiceStudio() {
             licenseInfo={serverStatus.license}
           />
 
-          {/* BƯỚC 2: Soạn Kịch Bản (Gộp 1 file / Tách dòng / Hội thoại Đa Vai / Khớp Phụ đề .SRT) */}
-          <div className={`studio-card ${isJobRunning ? 'generating-glow' : ''}`} style={{ padding: '0.98rem 1.1rem' }}>
-            <div className="section-header" style={{ marginBottom: '0.58rem', flexWrap: 'wrap' }}>
+          {/* BƯỚC 02: KỊCH BẢN & TẠO GIỌNG */}
+          <div className={`studio-card ${isJobRunning ? 'generating-glow' : ''}`}>
+            <div className="section-header" style={{ marginBottom: '0.7rem', flexWrap: 'wrap' }}>
               <div className="section-title">
-                <span className="step-badge">2</span>
-                {scriptMode === 'srt' ? (
-                  <Film key="sr" size={15} color="#2dd4bf" />
-                ) : scriptMode === 'dialogue' ? (
-                  <Users key="dg" size={15} color="#2dd4bf" />
-                ) : scriptMode === 'batch' ? (
-                  <LayoutList key="bt" size={15} color="#38bdf8" />
-                ) : (
-                  <Mic key="mc" size={15} color="#38bdf8" />
-                )}
+                <span className="step-badge">02</span>
+                <ChaoIcon
+                  name={
+                    scriptMode === 'srt'
+                      ? 'subtitles'
+                      : scriptMode === 'dialogue'
+                        ? 'multi-speaker'
+                        : scriptMode === 'batch'
+                          ? 'split'
+                          : 'script'
+                  }
+                  width={18}
+                  style={{ color: 'var(--cs-primary-ink)' }}
+                  decorative
+                />
                 <span>Kịch bản & Tạo Giọng</span>
               </div>
 
-              <div className="segmented-tabs">
+              <div className="segmented-tabs" style={{ flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className={`segmented-btn ${scriptMode === 'single' ? 'active' : ''}`}
                   onClick={() => setScriptMode('single')}
-                  title="Đọc toàn bộ nội dung thành 1 file âm thanh (tự động chia nhịp nếu truyện dài)"
+                  title="Đọc toàn bộ nội dung thành 1 file âm thanh"
                 >
                   Gộp 1 file
                 </button>
@@ -1208,7 +1240,7 @@ export default function VoiceStudio() {
                   type="button"
                   className={`segmented-btn ${scriptMode === 'batch' ? 'active' : ''}`}
                   onClick={() => setScriptMode('batch')}
-                  title="Mỗi dòng xuống hàng sẽ xuất ra 1 file âm thanh riêng biệt"
+                  title="Mỗi dòng xuống hàng xuất ra 1 file riêng + file Master + phụ đề .SRT"
                 >
                   Tách dòng
                 </button>
@@ -1216,7 +1248,7 @@ export default function VoiceStudio() {
                   type="button"
                   className={`segmented-btn ${scriptMode === 'dialogue' ? 'active' : ''}`}
                   onClick={() => setScriptMode('dialogue')}
-                  title="Nhiều nhân vật đối thoại với nhau + tự ghép 1 file Master + xuất phụ đề .SRT"
+                  title="Nhiều nhân vật đối thoại với nhau + tự ghép 1 file Master + phụ đề .SRT"
                 >
                   Đa Vai
                 </button>
@@ -1224,34 +1256,64 @@ export default function VoiceStudio() {
                   type="button"
                   className={`segmented-btn ${scriptMode === 'srt' ? 'active' : ''}`}
                   onClick={() => setScriptMode('srt')}
-                  title="Nhập phụ đề .SRT để tự căn tốc độ đọc & ghép Master khớp đúng khung hình video"
+                  title="Nhập phụ đề .SRT để tự căn tốc độ đọc khớp đúng khung hình video"
                 >
                   Khớp .SRT
                 </button>
               </div>
             </div>
 
-            {/* Thanh công cụ Tách lời từ Audio, Nhập file .SRT / .TXT & Tự tách đoạn truyện dài */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '0.52rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.38rem', flexWrap: 'wrap' }}>
+            {/* Thanh công cụ gọn: Nhập file, Tách lời từ Audio (bấm mở khi cần), Chia truyện & Bộ gõ TV */}
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '0.42rem',
+                marginBottom: '0.6rem',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => scriptFileInputRef.current?.click()}
+                  disabled={isJobRunning}
+                  className="btn-secondary"
+                  style={{ padding: '0.3rem 0.65rem', minHeight: '34px', fontSize: '0.76rem' }}
+                  title="Tải file phụ đề .SRT hoặc file văn bản .TXT"
+                >
+                  <ChaoIcon name="text-import" width={15} decorative />
+                  <span>Nhập .SRT / .TXT</span>
+                </button>
+
+                <input
+                  ref={scriptFileInputRef}
+                  type="file"
+                  accept=".srt,.txt,.vtt"
+                  style={{ display: 'none' }}
+                  onChange={handleImportScriptFile}
+                />
+
                 <button
                   type="button"
                   onClick={() => setShowAudioTranscriber((v) => !v)}
                   disabled={isJobRunning}
                   className="btn-secondary"
                   style={{
-                    padding: '0.26rem 0.64rem',
-                    fontSize: '0.73rem',
-                    background: showAudioTranscriber ? 'rgba(45, 212, 191, 0.18)' : 'rgba(14, 165, 233, 0.14)',
-                    borderColor: showAudioTranscriber ? 'rgba(45, 212, 191, 0.55)' : 'rgba(56, 189, 248, 0.38)',
-                    color: showAudioTranscriber ? '#99f6e4' : '#e0f2fe',
+                    padding: '0.3rem 0.68rem',
+                    minHeight: '34px',
+                    fontSize: '0.76rem',
+                    borderColor: showAudioTranscriber ? 'var(--cs-primary)' : undefined,
+                    background: showAudioTranscriber ? 'var(--cs-primary-soft)' : undefined,
+                    color: showAudioTranscriber ? 'var(--cs-primary-ink)' : undefined,
                   }}
-                  title="Tách lời thoại từng dòng hoặc kèm mốc thời gian .SRT từ file âm thanh/video CapCut để đổi sang giọng mới"
+                  title="Tách lời thoại từ file âm thanh/video CapCut để đổi sang giọng mới"
                 >
                   {isTranscribingAudio ? (
-                    <Loader2 size={12} className="loader" color="#2dd4bf" />
+                    <Loader2 size={13} className="loader" />
                   ) : (
-                    <Headphones size={12} color="#2dd4bf" />
+                    <ChaoIcon name="audio-import" width={15} decorative />
                   )}
                   <span>{isTranscribingAudio ? 'Đang tách lời...' : 'Tách lời từ Audio'}</span>
                 </button>
@@ -1264,26 +1326,6 @@ export default function VoiceStudio() {
                   onChange={handleTranscribeAudioFile}
                 />
 
-                <button
-                  type="button"
-                  onClick={() => scriptFileInputRef.current?.click()}
-                  disabled={isJobRunning}
-                  className="btn-secondary"
-                  style={{ padding: '0.26rem 0.62rem', fontSize: '0.73rem' }}
-                  title="Tải file phụ đề .SRT (lồng tiếng khớp video) hoặc file văn bản .TXT"
-                >
-                  <Upload size={12} color="#38bdf8" />
-                  <span>Nhập file .SRT / .TXT</span>
-                </button>
-
-                <input
-                  ref={scriptFileInputRef}
-                  type="file"
-                  accept=".srt,.txt,.vtt"
-                  style={{ display: 'none' }}
-                  onChange={handleImportScriptFile}
-                />
-
                 {scriptMode !== 'srt' && text.length > 260 && (
                   <button
                     type="button"
@@ -1291,38 +1333,40 @@ export default function VoiceStudio() {
                     disabled={isSplittingStory || isJobRunning}
                     className="btn-secondary"
                     style={{
-                      padding: '0.26rem 0.62rem',
-                      fontSize: '0.73rem',
-                      borderColor: 'rgba(45, 212, 191, 0.38)',
-                      color: '#99f6e4',
+                      padding: '0.3rem 0.65rem',
+                      minHeight: '34px',
+                      fontSize: '0.76rem',
+                      color: 'var(--cs-primary-ink)',
                     }}
                     title="Tự động ngắt kịch bản/chương truyện dài thành từng đoạn vừa hơi tự nhiên"
                   >
-                    {isSplittingStory ? <Loader2 size={12} className="loader" /> : <Scissors size={12} color="#2dd4bf" />}
-                    <span>Tự tách đoạn truyện dài</span>
+                    {isSplittingStory ? <Loader2 size={13} className="loader" /> : <Scissors size={13} />}
+                    <span>Chia đoạn truyện</span>
                   </button>
                 )}
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.38rem', flexWrap: 'wrap' }}>
-                {/* Bộ gõ Tiếng Việt tích hợp trực tiếp trong App (Telex / VNI / Tắt — phím tắt Alt + Z) */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
                 <div
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
-                    gap: '0.28rem',
-                    padding: '0.16rem 0.46rem',
+                    gap: '0.3rem',
+                    padding: '0.2rem 0.55rem',
                     borderRadius: '999px',
-                    background:
-                      vnImeMode !== 'off' ? 'rgba(16, 185, 129, 0.12)' : 'rgba(15, 23, 42, 0.72)',
-                    border:
+                    background: vnImeMode !== 'off' ? 'var(--cs-success-surface)' : 'var(--cs-well-bg)',
+                    border: `1px solid ${
                       vnImeMode !== 'off'
-                        ? '1px solid rgba(52, 211, 153, 0.42)'
-                        : '1px solid rgba(148, 163, 184, 0.24)',
+                        ? 'color-mix(in srgb, var(--cs-success) 40%, var(--cs-border))'
+                        : 'var(--cs-border)'
+                    }`,
                   }}
-                  title="Bộ gõ Tiếng Việt tích hợp sẵn trong ứng dụng (tự động chống xung đột với UniKey ngoài • Nhấn Alt + Z để đổi nhanh)"
+                  title="Bộ gõ Tiếng Việt tích hợp sẵn (Alt + Z để đổi nhanh)"
                 >
-                  <Keyboard size={12} color={vnImeMode !== 'off' ? '#34d399' : '#94a3b8'} />
+                  <Keyboard
+                    size={13}
+                    style={{ color: vnImeMode !== 'off' ? 'var(--cs-success)' : 'var(--cs-text-subtle)' }}
+                  />
                   <select
                     value={vnImeMode}
                     onChange={(e) => {
@@ -1335,71 +1379,70 @@ export default function VoiceStudio() {
                       background: 'transparent',
                       border: 'none',
                       outline: 'none',
-                      color: vnImeMode !== 'off' ? '#a7f3d0' : '#94a3b8',
-                      fontSize: '0.71rem',
-                      fontWeight: 600,
+                      color: vnImeMode !== 'off' ? 'var(--cs-success)' : 'var(--cs-text-muted)',
+                      fontSize: '0.74rem',
+                      fontWeight: 700,
                       cursor: 'pointer',
                       padding: 0,
                     }}
                   >
-                    <option value="telex" style={{ background: '#09111b', color: '#e2e8f0' }}>
-                      Gõ TV: Telex
-                    </option>
-                    <option value="vni" style={{ background: '#09111b', color: '#e2e8f0' }}>
-                      Gõ TV: VNI
-                    </option>
-                    <option value="off" style={{ background: '#09111b', color: '#94a3b8' }}>
-                      Gõ TV: Tắt
-                    </option>
+                    <option value="telex">Gõ TV: Telex</option>
+                    <option value="vni">Gõ TV: VNI</option>
+                    <option value="off">Gõ TV: Tắt</option>
                   </select>
                 </div>
 
                 {scriptMode === 'srt' && srtCueCount > 0 && (
-                  <span className="readonly-badge" style={{ textTransform: 'none', color: '#5eead4', borderColor: 'rgba(45, 212, 191, 0.4)' }}>
+                  <span className="readonly-badge" style={{ textTransform: 'none' }}>
                     <Film size={11} />
-                    <span>{srtCueCount} mốc phụ đề khớp Video</span>
+                    <span>{srtCueCount} mốc .SRT</span>
                   </span>
                 )}
               </div>
             </div>
 
-            {/* Ngăn Tách Lời Thoại Từ File Âm Thanh / Video CapCut Để Đổi Giọng Mới */}
+            {/* Ngăn Tách Lời Từ Audio / Video (Thu gọn mặc định, mở khi bấm nút) */}
             {showAudioTranscriber && (
               <div
                 className="sub-drawer"
                 style={{
-                  marginBottom: '0.58rem',
-                  padding: '0.68rem 0.78rem',
+                  marginBottom: '0.65rem',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '0.5rem',
-                  borderColor: 'rgba(45, 212, 191, 0.34)',
-                  background: 'rgba(7, 16, 29, 0.88)',
+                  gap: '0.55rem',
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                  <span style={{ fontSize: '0.76rem', fontWeight: 600, color: '#99f6e4', display: 'inline-flex', alignItems: 'center', gap: '0.36rem' }}>
-                    <Headphones size={13} color="#2dd4bf" />
-                    <span>Bóc băng File Audio / Video sang Kịch bản để đổi giọng khác</span>
-                  </span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <img
+                      src={chaoAsset(`illustrations/upload-audio-${theme}.svg`)}
+                      alt=""
+                      width="42"
+                      height="32"
+                      style={{ objectFit: 'contain' }}
+                    />
+                    <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--cs-text)' }}>
+                      Bóc băng File Audio / Video sang kịch bản để đổi giọng mới
+                    </span>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setShowAudioTranscriber(false)}
                     className="tag-pill"
-                    style={{ padding: '0.12rem 0.38rem' }}
+                    style={{ padding: '0.18rem 0.42rem' }}
+                    aria-label="Đóng bảng tách lời"
                     title="Thu gọn bảng tách lời"
                   >
-                    <X size={12} />
+                    <X size={13} />
                   </button>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.45rem', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
                   <div className="segmented-tabs" style={{ flexWrap: 'wrap' }}>
                     <button
                       type="button"
                       className={`segmented-btn ${transcribeFormat === 'lines' ? 'active' : ''}`}
                       onClick={() => handleSelectTranscribeFormat('lines')}
-                      title="Xuất từng câu thoại ra từng dòng riêng biệt để sửa chữ và tạo lại hàng loạt"
                     >
                       Từng dòng thoại
                     </button>
@@ -1407,7 +1450,6 @@ export default function VoiceStudio() {
                       type="button"
                       className={`segmented-btn ${transcribeFormat === 'srt' ? 'active' : ''}`}
                       onClick={() => handleSelectTranscribeFormat('srt')}
-                      title="Giữ nguyên mốc giây từng câu của file cũ — Tạo ra file Master khớp đúng timeline CapCut"
                     >
                       Khớp giây CapCut (.SRT)
                     </button>
@@ -1415,7 +1457,6 @@ export default function VoiceStudio() {
                       type="button"
                       className={`segmented-btn ${transcribeFormat === 'merged' ? 'active' : ''}`}
                       onClick={() => handleSelectTranscribeFormat('merged')}
-                      title="Gộp toàn bộ lời nói thành 1 đoạn văn liền mạch"
                     >
                       Gộp 1 đoạn
                     </button>
@@ -1426,23 +1467,17 @@ export default function VoiceStudio() {
                     onClick={() => transcribeAudioInputRef.current?.click()}
                     disabled={isTranscribingAudio || isJobRunning}
                     className="btn-secondary"
-                    style={{
-                      padding: '0.34rem 0.72rem',
-                      fontSize: '0.74rem',
-                      background: 'rgba(14, 165, 233, 0.22)',
-                      borderColor: 'rgba(56, 189, 248, 0.5)',
-                      color: '#f0f9ff',
-                    }}
+                    style={{ borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
                   >
                     {isTranscribingAudio ? (
                       <>
-                        <Loader2 size={13} className="loader" color="#38bdf8" />
+                        <Loader2 size={14} className="loader" />
                         <span>Đang nhận diện từng câu...</span>
                       </>
                     ) : (
                       <>
-                        <Upload size={13} color="#38bdf8" />
-                        <span>{transcribedResult ? 'Chọn file Audio khác' : 'Chọn file Audio / Video (.MP3, .WAV, .MP4...)'}</span>
+                        <Upload size={14} />
+                        <span>{transcribedResult ? 'Chọn file Audio khác' : 'Chọn Audio / Video (.MP3, .WAV, .MP4...)'}</span>
                       </>
                     )}
                   </button>
@@ -1454,52 +1489,51 @@ export default function VoiceStudio() {
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
-                      gap: '0.45rem',
+                      gap: '0.5rem',
                       flexWrap: 'wrap',
-                      padding: '0.38rem 0.58rem',
-                      borderRadius: '7px',
-                      background: 'rgba(16, 185, 129, 0.10)',
-                      border: '1px solid rgba(52, 211, 153, 0.28)',
-                      fontSize: '0.72rem',
-                      color: '#a7f3d0',
+                      padding: '0.45rem 0.68rem',
+                      borderRadius: '9px',
+                      background: 'var(--cs-success-surface)',
+                      border: '1px solid color-mix(in srgb, var(--cs-success) 38%, var(--cs-border))',
+                      fontSize: '0.75rem',
+                      color: 'var(--cs-success)',
                     }}
                   >
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.32rem', minWidth: 0 }}>
-                      <Check size={13} color="#34d399" style={{ flexShrink: 0 }} />
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', minWidth: 0 }}>
+                      <Check size={14} style={{ flexShrink: 0 }} />
+                      <span>
                         Đã tách <strong>{transcribedResult.segment_count} câu thoại</strong> ({transcribedResult.duration_sec}s) từ{' '}
-                        <em>{transcribedResult.source_filename}</em> — Sửa chữ nếu cần rồi chọn giọng mới ở Bước 1 & bấm Tạo Giọng!
+                        <em>{transcribedResult.source_filename}</em>.
                       </span>
                     </span>
                     <button
                       type="button"
                       onClick={handleDownloadExtractedSrt}
                       className="tag-pill"
-                      style={{ fontSize: '0.68rem', padding: '0.14rem 0.48rem', whiteSpace: 'nowrap' }}
-                      title="Lưu file phụ đề .SRT vừa tách về máy"
+                      style={{ background: 'var(--cs-card-bg)' }}
                     >
-                      <Download size={11} color="#2dd4bf" style={{ marginRight: '3px', verticalAlign: 'middle' }} />
-                      Lưu .SRT
+                      <Download size={11} />
+                      <span>Lưu .SRT</span>
                     </button>
                   </div>
                 )}
 
                 {transcribeError && (
-                  <div style={{ fontSize: '0.73rem', color: '#fca5a5', lineHeight: 1.4 }}>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--cs-error)', lineHeight: 1.45 }}>
                     {transcribeError}
                   </div>
                 )}
               </div>
             )}
 
-            {/* Gợi ý thông minh khi người dùng dán nội dung .SRT hoặc nhiều dòng vào tab Gộp 1 file */}
+            {/* Gợi ý thông minh khi dán .SRT hoặc nhiều dòng vào tab Gộp 1 file */}
             {scriptMode === 'single' && srtCueCount > 0 && (
               <div className="smart-mode-hint" onClick={() => setScriptMode('srt')}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.38rem' }}>
-                  <Film size={13} color="#2dd4bf" style={{ flexShrink: 0 }} />
-                  <span>Phát hiện <strong>{srtCueCount} mốc phụ đề .SRT</strong> — Chuyển sang chế độ Lồng tiếng Khớp Video?</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <Film size={14} style={{ flexShrink: 0 }} />
+                  <span>Phát hiện <strong>{srtCueCount} mốc phụ đề .SRT</strong> — Chuyển sang chế độ Khớp Video?</span>
                 </span>
-                <span style={{ fontWeight: 600, color: '#5eead4', whiteSpace: 'nowrap' }}>Bật ngay &rarr;</span>
+                <span style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Bật ngay &rarr;</span>
               </div>
             )}
 
@@ -1508,8 +1542,8 @@ export default function VoiceStudio() {
                 className="smart-mode-hint"
                 onClick={() => setScriptMode(hasDialogueSyntaxInText ? 'dialogue' : 'batch')}
               >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.38rem' }}>
-                  <Sparkles size={13} color="#2dd4bf" style={{ flexShrink: 0 }} />
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <Sparkles size={14} style={{ flexShrink: 0 }} />
                   <span>
                     {hasDialogueSyntaxInText ? (
                       <>Phát hiện kịch bản <strong>[Nhân vật]:</strong> — Chuyển sang <strong>Hội thoại Đa Vai</strong>?</>
@@ -1518,18 +1552,25 @@ export default function VoiceStudio() {
                     )}
                   </span>
                 </span>
-                <span style={{ fontWeight: 600, color: '#5eead4', whiteSpace: 'nowrap' }}>Bật ngay &rarr;</span>
+                <span style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Bật ngay &rarr;</span>
               </div>
             )}
 
-            {/* Thanh Chèn Vai Thoại 1 Chạm khi bật chế độ Hội thoại Đa Nhân Vật */}
+            {/* Thanh Chèn Vai Thoại 1 Chạm khi ở chế độ Đa Vai */}
             {scriptMode === 'dialogue' && (
               <div className="role-inserter-bar">
+                <img
+                  src={chaoAsset(`illustrations/multi-voice-conversation-${theme}.svg`)}
+                  alt=""
+                  width="36"
+                  height="28"
+                  style={{ objectFit: 'contain', flexShrink: 0 }}
+                />
                 <select
                   value={activeRoleSpeaker}
                   onChange={(e) => setRoleSpeaker(e.target.value)}
                   className="control-select"
-                  style={{ flex: '1 1 125px', height: '31px', fontSize: '0.76rem', padding: '0 0.5rem' }}
+                  style={{ flex: '1 1 130px', minHeight: '34px', fontSize: '0.79rem', padding: '0 0.55rem', background: 'var(--cs-card-bg)' }}
                   title="Chọn nhân vật cho dòng thoại tiếp theo"
                 >
                   {profileKeys.map((p) => (
@@ -1543,7 +1584,7 @@ export default function VoiceStudio() {
                   value={roleEmotion}
                   onChange={(e) => setRoleEmotion(e.target.value)}
                   className="control-select"
-                  style={{ flex: '0 1 118px', height: '31px', fontSize: '0.76rem', padding: '0 0.45rem' }}
+                  style={{ flex: '0 1 122px', minHeight: '34px', fontSize: '0.79rem', padding: '0 0.5rem', background: 'var(--cs-card-bg)' }}
                   title="Chọn cảm xúc cho dòng thoại này"
                 >
                   {EMOTION_OPTIONS.map((em) => (
@@ -1557,17 +1598,10 @@ export default function VoiceStudio() {
                   type="button"
                   onClick={handleInsertDialogueRole}
                   className="btn-secondary"
-                  style={{
-                    height: '31px',
-                    padding: '0 0.65rem',
-                    fontSize: '0.74rem',
-                    background: 'rgba(14, 165, 233, 0.22)',
-                    borderColor: 'rgba(56, 189, 248, 0.48)',
-                    color: '#f0f9ff',
-                  }}
+                  style={{ minHeight: '34px', padding: '0 0.72rem', fontSize: '0.77rem', color: 'var(--cs-primary-ink)' }}
                   title="Chèn [Tên Nhân Vật | Cảm xúc]: vào đầu dòng kịch bản"
                 >
-                  <UserPlus size={13} color="#2dd4bf" />
+                  <UserPlus size={13} />
                   <span>+ Chèn vai</span>
                 </button>
 
@@ -1576,7 +1610,7 @@ export default function VoiceStudio() {
                     type="button"
                     onClick={handleFillSampleDialogue}
                     className="tag-pill"
-                    style={{ height: '31px', fontSize: '0.71rem' }}
+                    style={{ minHeight: '34px', background: 'var(--cs-card-bg)' }}
                     title="Điền thử 2 dòng đối thoại mẫu từ kho giọng của bạn"
                   >
                     Mẫu thử
@@ -1585,7 +1619,36 @@ export default function VoiceStudio() {
               </div>
             )}
 
-            {/* Thanh bấm chèn nhanh hiệu ứng Cảm xúc / Sụt sịt / Ngắt nghỉ vào vị trí con trỏ */}
+            {/* Chỉ dẫn trực quan nhẹ cho chế độ Khớp .SRT khi ô trống */}
+            {scriptMode === 'srt' && !text.trim() && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.65rem',
+                  padding: '0.48rem 0.7rem',
+                  marginBottom: '0.55rem',
+                  borderRadius: '10px',
+                  background: 'var(--cs-primary-soft)',
+                  border: '1px solid color-mix(in srgb, var(--cs-primary) 35%, var(--cs-border))',
+                  fontSize: '0.77rem',
+                  color: 'var(--cs-text-muted)',
+                }}
+              >
+                <img
+                  src={chaoAsset(`illustrations/srt-subtitles-${theme}.svg`)}
+                  alt=""
+                  width="42"
+                  height="32"
+                  style={{ objectFit: 'contain', flexShrink: 0 }}
+                />
+                <span>
+                  Bấm <strong>Nhập .SRT / .TXT</strong> ở trên hoặc dán trực tiếp nội dung phụ đề có mốc thời gian <code>00:00:01,000 --&gt; 00:00:04,000</code>.
+                </span>
+              </div>
+            )}
+
+            {/* Thanh chèn nhanh thẻ diễn xuất & ngắt nghỉ */}
             <div className="acting-toolbar">
               {ACTING_TAGS.map((item) => (
                 <button
@@ -1605,12 +1668,12 @@ export default function VoiceStudio() {
               className="control-textarea"
               placeholder={
                 scriptMode === 'srt'
-                  ? 'Bấm "Nhập file .SRT / .TXT" ở trên hoặc dán nội dung phụ đề .SRT vào đây:\n1\n00:00:01,200 --> 00:00:04,000\nXin chào mọi người, hôm nay chúng ta cùng khám phá câu chuyện mới.\n\n2\n00:00:05,500 --> 00:00:08,200\nHệ thống sẽ tự căn tốc độ đọc & đặt đúng mốc giây của Video gốc!'
+                  ? '1\n00:00:01,200 --> 00:00:04,000\nXin chào mọi người, hôm nay chúng ta cùng khám phá câu chuyện mới.\n\n2\n00:00:05,500 --> 00:00:08,200\nHệ thống tự căn tốc độ đọc khớp đúng từng mốc giây của Video!'
                   : scriptMode === 'dialogue'
-                    ? 'Ví dụ kịch bản Hội thoại Đa Nhân Vật:\n[Lạc Long Quân | tức giận]: Quân giặc đâu, mau lui bước!\n[Âu Cơ | buồn trầm]: [thở dài] Thiếp xin nghe theo lời chàng...\n(Mỗi dòng tự đổi giọng nhân vật, tự ghép 1 file Master & xuất phụ đề .SRT)'
+                    ? 'Ví dụ Hội thoại Đa Nhân Vật:\n[Thanh Lương]: Hôm nay trời đẹp quá, chúng ta bắt đầu thu nhé.\n[Mai Anh - Podcast (Nữ Bắc) | vui vẻ]: Sẵn sàng rồi, âm thanh rất trong và ấm!'
                     : scriptMode === 'batch'
-                      ? 'Nhập mỗi câu thoại trên 1 dòng (xuất từng câu riêng + file Master tổng + phụ đề .SRT)...\nMẹo: Nhấn Ctrl + Enter để kết xuất ngay.'
-                      : 'Nhập lời thoại hoặc dán cả chương truyện dài...\nMẹo: Truyện dài trên 360 ký tự sẽ tự động được chia đoạn an toàn & ghép Master hoàn chỉnh.'
+                      ? 'Nhập mỗi câu thoại trên 1 dòng riêng biệt (xuất từng câu + file Master tổng + phụ đề .SRT)...'
+                      : 'Nhập lời thoại hoặc dán cả chương truyện vào đây...\nMẹo: Nhấn Ctrl + Enter để tạo giọng ngay.'
               }
               value={text}
               onChange={(e) => setText(e.target.value)}
@@ -1620,7 +1683,7 @@ export default function VoiceStudio() {
                   handleGenerate();
                 }
               }}
-              style={{ height: scriptMode !== 'single' ? '142px' : '110px' }}
+              style={{ minHeight: scriptMode !== 'single' ? '168px' : '150px', fontSize: '0.94rem' }}
             />
 
             <div
@@ -1629,15 +1692,15 @@ export default function VoiceStudio() {
                 justifyContent: 'space-between',
                 alignItems: 'center',
                 flexWrap: 'wrap',
-                gap: '0.4rem',
-                fontSize: '0.72rem',
-                color: 'var(--text-muted)',
-                marginTop: '0.38rem',
-                marginBottom: '0.68rem',
+                gap: '0.45rem',
+                fontSize: '0.76rem',
+                color: 'var(--cs-text-muted)',
+                marginTop: '0.45rem',
+                marginBottom: '0.75rem',
               }}
             >
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.6rem' }}>
-                <span>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.65rem' }}>
+                <span className="mono">
                   {text.length} ký tự {scriptMode !== 'single' ? `• ${scriptLinesCount} câu` : ''}
                 </span>
                 {text.length > 0 && !isJobRunning && (
@@ -1647,33 +1710,35 @@ export default function VoiceStudio() {
                     style={{
                       background: 'transparent',
                       border: 'none',
-                      color: '#7dd3fc',
-                      fontSize: '0.71rem',
+                      color: 'var(--cs-primary-ink)',
+                      fontSize: '0.75rem',
+                      fontWeight: 600,
                       cursor: 'pointer',
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: '0.2rem',
                     }}
                   >
-                    <X size={11} />
+                    <X size={12} />
                     <span>Xóa chữ</span>
                   </button>
                 )}
               </div>
 
               {scriptMode !== 'single' ? (
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.32rem' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.36rem' }}>
                   <span>Nghỉ giữa các câu:</span>
                   <select
                     value={dialogueGapSec}
                     onChange={(e) => setDialogueGapSec(parseFloat(e.target.value))}
                     style={{
-                      background: 'rgba(8, 15, 26, 0.85)',
-                      border: '1px solid rgba(56, 189, 248, 0.25)',
-                      borderRadius: '5px',
-                      color: '#e0f2fe',
-                      fontSize: '0.7rem',
-                      padding: '1px 4px',
+                      background: 'var(--cs-well-bg)',
+                      border: '1px solid var(--cs-border-control)',
+                      borderRadius: '6px',
+                      color: 'var(--cs-text)',
+                      fontSize: '0.74rem',
+                      fontWeight: 600,
+                      padding: '2px 6px',
                     }}
                   >
                     <option value={0.22}>Nhanh (0.22s)</option>
@@ -1684,16 +1749,16 @@ export default function VoiceStudio() {
                 </label>
               ) : (
                 <span>
-                  Phím tắt: <strong style={{ color: '#cbd5e1' }}>Ctrl + Enter</strong>
+                  Phím tắt: <strong style={{ color: 'var(--cs-text)' }}>Ctrl + Enter</strong>
                 </span>
               )}
             </div>
 
             {isJobRunning && currentJob && (
-              <div className="job-progress-banner" style={{ marginBottom: '0.68rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', fontSize: '0.76rem' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', color: '#bae6fd', fontWeight: 600, minWidth: 0 }}>
-                    <span className="mini-eq" style={{ color: '#38bdf8' }} aria-hidden="true">
+              <div className="job-progress-banner" style={{ marginBottom: '0.75rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', fontSize: '0.79rem' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', color: 'var(--cs-primary-ink)', fontWeight: 700, minWidth: 0 }}>
+                    <span className="mini-eq" aria-hidden="true">
                       <span />
                       <span />
                       <span />
@@ -1707,7 +1772,7 @@ export default function VoiceStudio() {
                           : `Đang tổng hợp "${currentJob.voice_label}"...`}
                     </span>
                   </span>
-                  <span className="mono" style={{ color: '#7dd3fc', fontSize: '0.73rem', flexShrink: 0 }}>
+                  <span className="mono" style={{ color: 'var(--cs-primary-ink)', fontSize: '0.75rem', fontWeight: 700, flexShrink: 0 }}>
                     {currentJob.completed_items}/{currentJob.total_items} xong
                   </span>
                 </div>
@@ -1725,21 +1790,17 @@ export default function VoiceStudio() {
                   disabled={isCancelling}
                   className="btn-secondary"
                   style={{
-                    height: '43px',
-                    padding: '0 0.9rem',
-                    justifyContent: 'center',
-                    borderRadius: '10px',
-                    background: 'rgba(239, 68, 68, 0.18)',
-                    borderColor: 'rgba(248, 113, 113, 0.55)',
-                    color: '#fecaca',
+                    minHeight: '48px',
+                    padding: '0 1rem',
+                    borderRadius: '12px',
+                    background: 'var(--cs-error-surface)',
+                    borderColor: 'var(--cs-error)',
+                    color: 'var(--cs-error)',
+                    fontWeight: 700,
                   }}
-                  title="Dừng ngay tiến trình đang chạy (vẫn giữ lại toàn bộ các câu đã tạo xong)"
+                  title="Dừng ngay tiến trình đang chạy (giữ lại toàn bộ các câu đã tạo xong)"
                 >
-                  {isCancelling ? (
-                    <Loader2 size={15} className="loader" />
-                  ) : (
-                    <StopCircle size={15} color="#f87171" />
-                  )}
+                  {isCancelling ? <Loader2 size={16} className="loader" /> : <StopCircle size={16} />}
                   <span>{isCancelling ? 'Đang dừng...' : 'Dừng tạo'}</span>
                 </button>
               ) : (
@@ -1749,30 +1810,28 @@ export default function VoiceStudio() {
                   disabled={isClearingCache || isJobRunning}
                   className="btn-secondary"
                   style={{
-                    height: '43px',
-                    padding: '0 0.85rem',
-                    justifyContent: 'center',
-                    borderRadius: '10px',
-                    borderColor: cacheClearedDone ? 'rgba(16, 185, 129, 0.48)' : 'rgba(56, 189, 248, 0.28)',
-                    color: cacheClearedDone ? '#6ee7b7' : '#bae6fd',
+                    minHeight: '48px',
+                    padding: '0 0.95rem',
+                    borderRadius: '12px',
+                    borderColor: cacheClearedDone ? 'var(--cs-success)' : undefined,
+                    color: cacheClearedDone ? 'var(--cs-success)' : undefined,
                   }}
-                  title="Làm sạch bộ nhớ đệm giọng nói trước khi tạo câu mới để không lẫn âm cũ"
+                  title="Làm sạch bộ nhớ đệm giọng nói trước khi tạo câu mới"
                 >
                   {isClearingCache ? (
-                    <Loader2 key="cspin" size={15} className="loader" />
+                    <Loader2 size={15} className="loader" />
                   ) : cacheClearedDone ? (
-                    <Check key="cok" size={15} color="#10b981" />
+                    <Check size={15} />
                   ) : (
-                    <Trash2 key="cdel" size={15} color="#38bdf8" />
+                    <Trash2 size={15} />
                   )}
-                  <span>{cacheClearedDone ? 'Đã sạch' : 'Làm mới đệm'}</span>
+                  <span>{cacheClearedDone ? 'Đã sạch' : 'Xóa đệm'}</span>
                 </button>
               )}
 
               <button
                 type="button"
                 className={`btn-generate ${isJobRunning ? 'is-generating' : ''}`}
-                style={{ height: '43px' }}
                 onClick={handleGenerate}
                 disabled={
                   isJobRunning ||
@@ -1789,15 +1848,15 @@ export default function VoiceStudio() {
                     <span />
                   </span>
                 ) : (
-                  <PlayCircle key="go" size={18} />
+                  <PlayCircle size={19} />
                 )}
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {isJobRunning
                     ? currentJob?.total_items > 1
                       ? `Đang xử lý (${currentJob.completed_items}/${currentJob.total_items})...`
-                      : 'Đang tổng hợp sóng âm AI...'
+                      : 'Đang tổng hợp giọng AI...'
                     : isCreatingProfile && file && !voiceConsent
-                      ? 'Tích ô cam kết giọng mẫu ở Bước 1 để Tạo Giọng'
+                      ? 'Tích ô cam kết giọng mẫu ở Bước 01'
                       : scriptMode === 'srt'
                         ? `Lồng Tiếng Khớp .SRT (${srtCueCount || ''} câu)`
                         : scriptMode === 'dialogue'
@@ -1810,7 +1869,7 @@ export default function VoiceStudio() {
             </div>
           </div>
 
-          {/* BƯỚC 3: Chế độ Chất lượng, Không gian giọng, -16 LUFS & Tinh chỉnh */}
+          {/* NGĂN THU GỌN: TINH CHỈNH GIỌNG & KHÔNG GIAN ÂM */}
           <TuningPanel
             renderDevice={renderDevice}
             setRenderDevice={setRenderDevice}
@@ -1844,51 +1903,55 @@ export default function VoiceStudio() {
           />
         </div>
 
-        {/* ==================== CỘT PHẢI: MASTER & DANH SÁCH CÂU -> BIỂU ĐỒ SÓNG/PHỔ ==================== */}
+        {/* ==================== CỘT PHẢI: 03 BẢN NGHE & KẾT QUẢ + NGĂN PHỔ KỸ THUẬT ==================== */}
         <div className="studio-right-panel">
           {showBatchSection && (
             <div className={`studio-card ${isJobRunning ? 'generating-glow' : ''}`}>
               <div className="section-header" style={{ flexWrap: 'wrap', gap: '0.55rem' }}>
                 <div className="section-title">
+                  <span className="step-badge">03</span>
                   {isSrtJob ? (
-                    <Film size={16} color="#2dd4bf" />
+                    <Film size={17} style={{ color: 'var(--cs-primary-ink)' }} />
                   ) : isDialogueJob ? (
-                    <Users size={16} color="#2dd4bf" />
+                    <Users size={17} style={{ color: 'var(--cs-primary-ink)' }} />
                   ) : (
-                    <LayoutList size={16} color="#38bdf8" />
+                    <LayoutList size={17} style={{ color: 'var(--cs-primary-ink)' }} />
                   )}
                   <span>
                     {isSrtJob
-                      ? 'Bàn Dựng Lồng Tiếng Khớp Phụ Đề .SRT'
+                      ? 'Bàn Dựng Khớp Phụ Đề .SRT'
                       : isDialogueJob
-                        ? 'Bàn Dựng Hội Thoại Đa Nhân Vật'
+                        ? 'Bàn Dựng Hội Thoại Đa Vai'
                         : 'Danh Sách Kết Quả Hàng Loạt'}{' '}
-                    ({completedBatchCount}/{batchItemsView.length} câu
+                    ({completedBatchCount}/{batchItemsView.length}
                     {currentJob?.status === 'cancelled' ? ' • Đã dừng' : ''})
                   </span>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.38rem' }}>
                   {completedBatchCount > 1 && (
                     <button
                       type="button"
                       onClick={startOrStopBatchAutoPlay}
                       className="btn-secondary"
                       style={{
-                        borderColor: autoPlayBatchIdx >= 0 ? 'rgba(45, 212, 191, 0.55)' : undefined,
-                        color: autoPlayBatchIdx >= 0 ? '#5eead4' : '#e0f2fe',
+                        padding: '0.32rem 0.65rem',
+                        minHeight: '34px',
+                        fontSize: '0.75rem',
+                        borderColor: autoPlayBatchIdx >= 0 ? 'var(--cs-primary)' : undefined,
+                        color: autoPlayBatchIdx >= 0 ? 'var(--cs-primary-ink)' : undefined,
                       }}
-                      title="Phát lần lượt từng câu và tự chuyển biểu đồ Phổ theo từng câu"
+                      title="Phát lần lượt từng câu"
                     >
                       {autoPlayBatchIdx >= 0 ? (
                         <>
-                          <Square size={12} color="#2dd4bf" />
+                          <Square size={12} />
                           <span>Dừng duyệt</span>
                         </>
                       ) : (
                         <>
-                          <Play size={12} color="#38bdf8" />
-                          <span>Duyệt từng câu</span>
+                          <Play size={12} />
+                          <span>Nghe liên tiếp</span>
                         </>
                       )}
                     </button>
@@ -1899,23 +1962,22 @@ export default function VoiceStudio() {
                       <a
                         href={buildApiUrl(`/api/jobs/${currentJob.job_id}/srt`)}
                         className="btn-secondary"
-                        style={{
-                          borderColor: 'rgba(45, 212, 191, 0.42)',
-                          color: '#99f6e4',
-                        }}
-                        title="Tải file phụ đề chuẩn .SRT khớp thời gian thực cho Premiere / CapCut"
+                        style={{ padding: '0.32rem 0.65rem', minHeight: '34px', fontSize: '0.75rem' }}
+                        title="Tải file phụ đề chuẩn .SRT cho Premiere / CapCut"
                       >
-                        <FileText size={13} color="#2dd4bf" />
-                        <span>Phụ đề .SRT</span>
+                        <FileText size={13} />
+                        <span>.SRT</span>
                       </a>
 
                       <a
                         href={buildApiUrl(`/api/jobs/${currentJob.job_id}/zip?format=wav`)}
                         className="btn-secondary"
                         style={{
-                          background: 'rgba(14, 165, 233, 0.22)',
-                          borderColor: 'rgba(56, 189, 248, 0.48)',
-                          color: '#f0f9ff',
+                          padding: '0.32rem 0.68rem',
+                          minHeight: '34px',
+                          fontSize: '0.75rem',
+                          borderColor: 'var(--cs-primary)',
+                          color: 'var(--cs-primary-ink)',
                         }}
                         title="Tải gói ZIP gồm File Master + Phụ đề .SRT + Toàn bộ file .WAV"
                       >
@@ -1926,9 +1988,10 @@ export default function VoiceStudio() {
                       <a
                         href={buildApiUrl(`/api/jobs/${currentJob.job_id}/zip?format=mp3`)}
                         className="btn-secondary"
+                        style={{ padding: '0.32rem 0.68rem', minHeight: '34px', fontSize: '0.75rem' }}
                         title="Tải gói ZIP gọn nhẹ gồm File Master .MP3 + Phụ đề .SRT + Toàn bộ file .MP3"
                       >
-                        <DownloadCloud size={14} color="#2dd4bf" />
+                        <DownloadCloud size={14} />
                         <span>ZIP (MP3)</span>
                       </a>
                     </>
@@ -1936,22 +1999,13 @@ export default function VoiceStudio() {
                 </div>
               </div>
 
-              {/* TRÌNH PHÁT FILE MASTER GHÉP TOÀN BỘ HỘI THOẠI */}
+              {/* TRÌNH PHÁT FILE MASTER GHÉP TOÀN BỘ */}
               {currentJob?.job_id && currentJob?.master_audio_url && completedBatchCount > 0 && (
                 <div className="master-dialogue-banner">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', minWidth: 0 }}>
-                      <span
-                        className="readonly-badge"
-                        style={{
-                          background: 'rgba(45, 212, 191, 0.16)',
-                          borderColor: 'rgba(45, 212, 191, 0.45)',
-                          color: '#5eead4',
-                        }}
-                      >
-                        MASTER FULL
-                      </span>
-                      <strong style={{ fontSize: '0.82rem', color: '#f0f9ff' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.48rem', minWidth: 0 }}>
+                      <span className="readonly-badge">MASTER FULL</span>
+                      <strong style={{ fontSize: '0.84rem', color: 'var(--cs-text)' }}>
                         File Ghép Hoàn Chỉnh ({currentJob.master_metrics?.duration_sec || 0}s
                         {typeof currentJob.master_metrics?.lufs_integrated === 'number'
                           ? ` • ${currentJob.master_metrics.lufs_integrated} LUFS`
@@ -1968,22 +2022,20 @@ export default function VoiceStudio() {
                             setClonedInspect(masterInspect);
                             setPlayProgress(0);
                             setActiveTab('cloned');
+                            setChartsCollapsed(false);
                           }}
                           className="btn-secondary"
                           style={{
-                            padding: '0.22rem 0.55rem',
-                            fontSize: '0.71rem',
+                            padding: '0.24rem 0.56rem',
+                            minHeight: '30px',
+                            fontSize: '0.72rem',
                             borderColor:
                               clonedInspect?.sourceKey === masterInspect.sourceKey
-                                ? 'rgba(45, 212, 191, 0.55)'
-                                : undefined,
-                            color:
-                              clonedInspect?.sourceKey === masterInspect.sourceKey
-                                ? '#5eead4'
+                                ? 'var(--cs-primary)'
                                 : undefined,
                           }}
                         >
-                          <BarChart2 size={12} color="#2dd4bf" />
+                          <BarChart2 size={12} />
                           <span>Phổ Master</span>
                         </button>
                       )}
@@ -1993,8 +2045,7 @@ export default function VoiceStudio() {
                           `/api/jobs/${currentJob.job_id}/master-audio?format=wav&download=true`
                         )}
                         className="btn-secondary"
-                        style={{ padding: '0.22rem 0.55rem', fontSize: '0.71rem' }}
-                        title="Tải 1 file Master .WAV ghép toàn bộ hội thoại"
+                        style={{ padding: '0.24rem 0.56rem', minHeight: '30px', fontSize: '0.72rem' }}
                       >
                         <Download size={12} />
                         <span>Master WAV</span>
@@ -2005,10 +2056,9 @@ export default function VoiceStudio() {
                           `/api/jobs/${currentJob.job_id}/master-audio?format=mp3&download=true`
                         )}
                         className="btn-secondary"
-                        style={{ padding: '0.22rem 0.55rem', fontSize: '0.71rem' }}
-                        title="Tải 1 file Master .MP3 ghép toàn bộ hội thoại"
+                        style={{ padding: '0.24rem 0.56rem', minHeight: '30px', fontSize: '0.72rem' }}
                       >
-                        <Download size={12} color="#2dd4bf" />
+                        <Download size={12} />
                         <span>Master MP3</span>
                       </a>
                     </div>
@@ -2061,6 +2111,7 @@ export default function VoiceStudio() {
                       });
                       setPlayProgress(0);
                       setActiveTab('cloned');
+                      setChartsCollapsed(false);
                     }}
                   />
                 ))}
@@ -2068,7 +2119,7 @@ export default function VoiceStudio() {
             </div>
           )}
 
-          {/* 2. Trạm Phát Chi Tiết & Giám Sát Sóng Âm, Phổ Tần Số, Thông Số Kỹ Thuật */}
+          {/* BƯỚC 03: BẢN NGHE & KẾT QUẢ (KÈM LINH VẬT CÁO CHAO Ở TRẠNG THÁI CHỜ / LOADING XOAY 360°) */}
           <div className={`studio-card ${(isJobRunning && activeTab === 'cloned' && !showBatchSection) || isLoadingRef ? 'generating-glow' : ''}`}>
             <div
               style={{
@@ -2077,60 +2128,44 @@ export default function VoiceStudio() {
                 alignItems: 'center',
                 flexWrap: 'wrap',
                 gap: '0.6rem',
-                marginBottom: chartsCollapsed && currentDisplay ? '0.4rem' : '0.85rem',
+                marginBottom: '0.85rem',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', minWidth: 0 }}>
-                <Waves size={17} color="#38bdf8" style={{ flexShrink: 0 }} />
-                <span style={{ fontWeight: 600, fontSize: '0.9rem' }}>
-                  {showBatchSection
-                    ? 'Phân Tích Sóng Âm & Phổ Tần Số Bản Đang Chọn'
-                    : 'Trình Phát Kết Quả & Phân Tích Sóng Âm, Phổ Tần Số'}
+              <div className="section-title">
+                {!showBatchSection && <span className="step-badge">03</span>}
+                <ChaoIcon name="headphones" width={18} style={{ color: 'var(--cs-primary-ink)' }} decorative />
+                <span>
+                  {showBatchSection ? 'Giám sát Bản thu & Giọng mẫu' : 'Bản nghe & Tải âm thanh'}
                 </span>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                <div className="segmented-tabs">
-                  <button
-                    type="button"
-                    className={`segmented-btn ${activeTab === 'cloned' ? 'active' : ''}`}
-                    onClick={() => {
-                      setPlayProgress(0);
-                      setActiveTab('cloned');
-                    }}
-                  >
-                    <Waves size={13} />
-                    <span>Giọng AI Clone</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`segmented-btn ${activeTab === 'reference' ? 'active' : ''}`}
-                    onClick={() => {
-                      setPlayProgress(0);
-                      if (!referenceInspect && selectedProfile) {
-                        handleInspectReference();
-                      } else {
-                        setActiveTab('reference');
-                      }
-                    }}
-                  >
-                    <Headphones size={13} />
-                    <span>Giọng Mẫu Gốc</span>
-                  </button>
-                </div>
-
-                {currentDisplay && (
-                  <button
-                    type="button"
-                    onClick={() => setChartsCollapsed((v) => !v)}
-                    className="btn-secondary"
-                    style={{ padding: '0.32rem 0.58rem', fontSize: '0.73rem' }}
-                    title="Thu gọn hoặc mở rộng phần đồ thị Sóng & Phổ bên dưới"
-                  >
-                    {chartsCollapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
-                    <span>{chartsCollapsed ? 'Mở đồ thị' : 'Thu gọn'}</span>
-                  </button>
-                )}
+              <div className="segmented-tabs">
+                <button
+                  type="button"
+                  className={`segmented-btn ${activeTab === 'cloned' ? 'active' : ''}`}
+                  onClick={() => {
+                    setPlayProgress(0);
+                    setActiveTab('cloned');
+                  }}
+                >
+                  <Waves size={13} />
+                  <span>Giọng AI Clone</span>
+                </button>
+                <button
+                  type="button"
+                  className={`segmented-btn ${activeTab === 'reference' ? 'active' : ''}`}
+                  onClick={() => {
+                    setPlayProgress(0);
+                    if (!referenceInspect && selectedProfile) {
+                      handleInspectReference();
+                    } else {
+                      setActiveTab('reference');
+                    }
+                  }}
+                >
+                  <Headphones size={13} />
+                  <span>Giọng Mẫu Gốc</span>
+                </button>
               </div>
             </div>
 
@@ -2142,19 +2177,14 @@ export default function VoiceStudio() {
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   marginBottom: '0.8rem',
-                  padding: '0.52rem 0.85rem',
+                  padding: '0.55rem 0.88rem',
                 }}
               >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.78rem', color: '#e0f2fe', fontWeight: 600 }}>
-                  <span className="mini-eq" style={{ color: '#2dd4bf' }} aria-hidden="true">
-                    <span />
-                    <span />
-                    <span />
-                    <span />
-                  </span>
-                  <span>Đang kết xuất bản thu AI mới trên máy chủ...</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.55rem', fontSize: '0.8rem', color: 'var(--cs-primary-ink)', fontWeight: 700 }}>
+                  <ChaoMascot state="loading" theme={theme} width={34} height={34} decorative />
+                  <span>Đang kết xuất bản thu AI mới...</span>
                 </span>
-                <span className="mono" style={{ fontSize: '0.74rem', color: '#7dd3fc' }}>
+                <span className="mono" style={{ fontSize: '0.76rem', color: 'var(--cs-primary-ink)', fontWeight: 700 }}>
                   {Math.max(10, progressPercent)}%
                 </span>
               </div>
@@ -2162,37 +2192,55 @@ export default function VoiceStudio() {
 
             {activeTab === 'reference' && isLoadingRef ? (
               <div className="fade-in-result" style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                <div className="skeleton-shimmer" style={{ height: '72px' }} />
-                <div className="skeleton-shimmer" style={{ height: '160px' }} />
-                <div className="skeleton-shimmer" style={{ height: '180px' }} />
+                <div className="skeleton-shimmer" style={{ height: '76px' }} />
+                <div className="skeleton-shimmer" style={{ height: '140px' }} />
               </div>
             ) : currentDisplay ? (
-              <div key={currentDisplay.url} className="fade-in-result" style={{ display: 'flex', flexDirection: 'column', gap: '0.82rem' }}>
+              <div key={currentDisplay.url} className="fade-in-result" style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
                 {(!showBatchSection || activeTab === 'reference') && (
                   <div
                     style={{
-                      background: 'rgba(8, 15, 26, 0.82)',
-                      border: '1px solid var(--border-light)',
-                      borderRadius: '11px',
-                      padding: '0.72rem 0.9rem',
+                      background: 'var(--cs-well-bg)',
+                      border: '1px solid var(--cs-border)',
+                      borderRadius: '14px',
+                      padding: '0.85rem 1rem',
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: '0.55rem',
+                      gap: '0.65rem',
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.6rem' }}>
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <span style={{ fontSize: '0.84rem', fontWeight: 600, color: '#e0f2fe', display: 'block' }}>
-                          {currentDisplay.label}
-                        </span>
-                        {currentDisplay.textLine && (
-                          <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)', display: 'block', marginTop: '0.12rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            "{currentDisplay.textLine}"
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0, flex: 1 }}>
+                        <ChaoMascot
+                          state={activeTab === 'reference' ? 'listening' : 'success'}
+                          theme={theme}
+                          width={46}
+                          height={46}
+                          decorative
+                        />
+                        <div style={{ minWidth: 0 }}>
+                          <span style={{ fontSize: '0.88rem', fontWeight: 700, color: 'var(--cs-text)', display: 'block' }}>
+                            {currentDisplay.label}
                           </span>
-                        )}
+                          {currentDisplay.textLine && (
+                            <span
+                              style={{
+                                fontSize: '0.78rem',
+                                color: 'var(--cs-text-muted)',
+                                display: 'block',
+                                marginTop: '0.12rem',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              &ldquo;{currentDisplay.textLine}&rdquo;
+                            </span>
+                          )}
+                        </div>
                       </div>
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.38rem', flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
                         <a
                           href={
                             activeTab === 'cloned' && currentDisplay.jobId
@@ -2202,14 +2250,11 @@ export default function VoiceStudio() {
                           download={`${(currentDisplay.label || 'ChaoStudio').replace(/[^a-z0-9]/gi, '_')}.wav`}
                           className="btn-secondary"
                           style={{
-                            padding: '0.32rem 0.72rem',
-                            fontSize: '0.75rem',
-                            background: 'rgba(14, 165, 233, 0.18)',
-                            borderColor: 'rgba(56, 189, 248, 0.42)',
-                            color: '#f0f9ff',
+                            borderColor: 'var(--cs-primary)',
+                            color: 'var(--cs-primary-ink)',
                           }}
                         >
-                          <Download size={13} />
+                          <Download size={14} />
                           <span>Tải WAV</span>
                         </a>
 
@@ -2220,20 +2265,18 @@ export default function VoiceStudio() {
                                 `/api/jobs/${currentDisplay.jobId}/items/0/audio?format=mp3&download=true`
                               )}
                               className="btn-secondary"
-                              style={{ padding: '0.32rem 0.72rem', fontSize: '0.75rem' }}
                               title="Tải định dạng .MP3 gọn nhẹ gửi Zalo/Web"
                             >
-                              <Download size={13} color="#2dd4bf" />
+                              <Download size={14} />
                               <span>Tải MP3</span>
                             </a>
 
                             <a
                               href={buildApiUrl(`/api/jobs/${currentDisplay.jobId}/srt`)}
                               className="btn-secondary"
-                              style={{ padding: '0.32rem 0.62rem', fontSize: '0.75rem' }}
                               title="Tải phụ đề .SRT"
                             >
-                              <FileText size={13} color="#7dd3fc" />
+                              <FileText size={14} />
                               <span>.SRT</span>
                             </a>
                           </>
@@ -2258,52 +2301,94 @@ export default function VoiceStudio() {
                       alignItems: 'center',
                       flexWrap: 'wrap',
                       gap: '0.5rem',
-                      padding: '0.45rem 0.75rem',
-                      borderRadius: '8px',
-                      background: 'rgba(14, 165, 233, 0.08)',
-                      border: '1px solid rgba(56, 189, 248, 0.22)',
-                      fontSize: '0.78rem',
+                      padding: '0.52rem 0.8rem',
+                      borderRadius: '10px',
+                      background: 'var(--cs-primary-soft)',
+                      border: '1px solid color-mix(in srgb, var(--cs-primary) 35%, var(--cs-border))',
+                      fontSize: '0.8rem',
                     }}
                   >
-                    <span style={{ color: '#bae6fd', fontWeight: 600 }}>{currentDisplay.label}:</span>
-                    <span style={{ color: 'var(--text-secondary)', flex: 1, minWidth: '160px' }}>
-                      "{currentDisplay.textLine}"
+                    <span style={{ color: 'var(--cs-primary-ink)', fontWeight: 700 }}>{currentDisplay.label}:</span>
+                    <span style={{ color: 'var(--cs-text-muted)', flex: 1, minWidth: '160px' }}>
+                      &ldquo;{currentDisplay.textLine}&rdquo;
                     </span>
                   </div>
                 )}
 
-                {!chartsCollapsed && (
-                  <>
-                    <AudioVisualizer
-                      analysisData={currentDisplay.analysis}
-                      playProgress={playProgress}
-                    />
+                {/* NGĂN BẤM MỞ SÓNG ÂM, PHỔ TẦN SỐ FFT & CHỈ SỐ ÂM HỌC (Thu gọn mặc định để sạch mắt) */}
+                <div
+                  style={{
+                    border: '1px solid var(--cs-border)',
+                    borderRadius: '13px',
+                    overflow: 'hidden',
+                    background: 'var(--cs-card-bg)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setChartsCollapsed((v) => !v)}
+                    className="cs-collapsible-trigger"
+                    style={{ minHeight: '46px', padding: '0.65rem 0.95rem' }}
+                    aria-expanded={!chartsCollapsed}
+                  >
+                    <div className="cs-collapsible-title" style={{ fontSize: '0.83rem' }}>
+                      <ChaoIcon name="spectrum" width={17} style={{ color: 'var(--cs-primary-ink)' }} decorative />
+                      <span>Biểu đồ Sóng âm, Phổ tần số FFT & Chỉ số kỹ thuật</span>
+                    </div>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                      {currentDisplay.analysis?.metrics?.duration_sec && (
+                        <span className="cs-collapsible-summary">
+                          {currentDisplay.analysis.metrics.duration_sec}s
+                          {currentDisplay.analysis.metrics.lufs_integrated
+                            ? ` • ${currentDisplay.analysis.metrics.lufs_integrated} LUFS`
+                            : ''}
+                        </span>
+                      )}
+                      {chartsCollapsed ? (
+                        <ChevronDown size={15} style={{ color: 'var(--cs-text-muted)' }} />
+                      ) : (
+                        <ChevronUp size={15} style={{ color: 'var(--cs-text-muted)' }} />
+                      )}
+                    </div>
+                  </button>
 
-                    <AcousticMetricsGrid metrics={currentDisplay.analysis?.metrics} />
-                  </>
-                )}
+                  {!chartsCollapsed && (
+                    <div
+                      style={{
+                        padding: '0.85rem 0.95rem',
+                        borderTop: '1px solid var(--cs-border)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.8rem',
+                      }}
+                    >
+                      <AudioVisualizer
+                        analysisData={currentDisplay.analysis}
+                        playProgress={playProgress}
+                      />
+                      <AcousticMetricsGrid metrics={currentDisplay.analysis?.metrics} />
+                    </div>
+                  )}
+                </div>
               </div>
             ) : (
+              /* KHUNG TRỐNG HOẶC ĐANG TẠO GIỌNG: HIỂN THỊ CÁO CHAO ĐEO TAI NGHE / CÁO CUỘN ĐUÔI XOAY 360° */
               <div
                 style={{
-                  minHeight: showBatchSection ? '260px' : '430px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  textAlign: 'center',
-                  padding: '1.75rem 1.25rem',
-                  borderRadius: '11px',
-                  border: '1px dashed rgba(125, 211, 252, 0.24)',
-                  background: 'rgba(8, 15, 26, 0.52)',
-                  gap: '0.75rem',
+                  borderRadius: '16px',
+                  border: '1px dashed var(--cs-border-control)',
+                  background: 'var(--cs-well-bg)',
                 }}
               >
                 {isJobRunning ? (
-                  <div className="synth-stage">
-                    <div className="sonar-orb">
-                      <Radio size={28} color="#7dd3fc" />
-                    </div>
+                  <div className="synth-stage" style={{ minHeight: showBatchSection ? '240px' : '380px' }}>
+                    <ChaoMascot
+                      state="loading"
+                      theme={theme}
+                      width={142}
+                      height={142}
+                      loading="eager"
+                    />
 
                     <div className="synth-wave-bars" aria-hidden="true">
                       {Array.from({ length: 12 }).map((_, i) => (
@@ -2312,28 +2397,81 @@ export default function VoiceStudio() {
                     </div>
 
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', alignItems: 'center' }}>
-                      <h3 style={{ fontSize: '1rem', fontWeight: 600, color: '#e0f2fe' }}>
-                        Đang tổng hợp sóng âm & sắc thái giọng AI...
+                      <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--cs-text)' }}>
+                        Chao đang tổng hợp giọng nói AI...
                       </h3>
-                      <p style={{ fontSize: '0.81rem', color: 'var(--text-muted)', maxWidth: '410px', lineHeight: 1.55 }}>
-                        Biểu đồ Dạng sóng, Phổ FFT, Độ lớn -16 LUFS và phụ đề .SRT sẽ sẵn sàng ngay khi hoàn tất.
+                      <p style={{ fontSize: '0.82rem', color: 'var(--cs-text-muted)', maxWidth: '400px', lineHeight: 1.55 }}>
+                        Âm thanh chuẩn phòng thu 24kHz kèm phụ đề .SRT sẽ hiển thị ngay khi hoàn tất.
                       </p>
                     </div>
                   </div>
                 ) : (
-                  <>
-                    <Waves size={42} color="rgba(56, 189, 248, 0.55)" />
-                    <h3 style={{ fontSize: '0.98rem', fontWeight: 600, color: '#e2e8f0' }}>
-                      Sẵn sàng thu âm, lồng tiếng đa vai & phân tích giọng nói AI
+                  <div className="cs-mascot-empty-stage" style={{ minHeight: showBatchSection ? '240px' : '380px' }}>
+                    <div className="cs-mascot-halo">
+                      <ChaoMascot
+                        state="speaking"
+                        theme={theme}
+                        width={186}
+                        height={186}
+                        loading="eager"
+                        className="cs-mascot-float"
+                      />
+                    </div>
+
+                    <span className="tag-pill" style={{ cursor: 'default' }}>
+                      <ChaoIcon name="waveform" width={14} decorative />
+                      <span>Chao đã sẵn sàng</span>
+                    </span>
+
+                    <h3 style={{ fontSize: '1.22rem', fontWeight: 750, color: 'var(--cs-text)', letterSpacing: '-0.015em' }}>
+                      Một chút ý tưởng. Thật nhiều cảm xúc.
                     </h3>
-                    <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', maxWidth: '435px', lineHeight: 1.55 }}>
-                      Nhập kịch bản đơn hoặc bật tab <strong>Đa Vai</strong> ở Bước 2 để dựng hội thoại nhiều nhân vật kèm phụ đề <strong>.SRT</strong>, hoặc mở <strong>Lịch sử</strong> góc trên để nghe lại 20 bản thu gần nhất.
+                    <p style={{ fontSize: '0.84rem', color: 'var(--cs-text-muted)', maxWidth: '410px', lineHeight: 1.6 }}>
+                      Chọn nhân vật ở <strong>Bước 01</strong>, nhập lời thoại hoặc bật tab <strong>Đa Vai / Khớp .SRT</strong> ở <strong>Bước 02</strong> rồi nhấn <strong>Tạo Giọng Thoại AI</strong>.
                     </p>
-                  </>
+                  </div>
                 )}
               </div>
             )}
           </div>
+
+          {/* Mẹo phòng thu gọn nhẹ khi chưa có bản thu */}
+          {!currentDisplay && !showBatchSection && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: '0.75rem',
+                padding: '1rem 1.15rem',
+                borderRadius: '16px',
+                border: '1px solid var(--cs-border)',
+                background: 'linear-gradient(120deg, var(--cs-primary-soft), var(--cs-card-bg))',
+              }}
+            >
+              <div
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 10,
+                  display: 'grid',
+                  placeItems: 'center',
+                  background: 'var(--cs-card-bg)',
+                  color: 'var(--cs-primary-ink)',
+                  flexShrink: 0,
+                }}
+              >
+                <ChaoIcon name="info" width={18} decorative />
+              </div>
+              <div>
+                <strong style={{ display: 'block', fontSize: '0.86rem', color: 'var(--cs-text)', marginBottom: '0.2rem' }}>
+                  Để câu chuyện có nhịp thở tự nhiên
+                </strong>
+                <p style={{ fontSize: '0.79rem', color: 'var(--cs-text-muted)', lineHeight: 1.55 }}>
+                  Đặt dấu phẩy, dấu chấm rõ ràng và chèn thẻ <code>[nghỉ 0.5s]</code> hoặc <code>[thở dài]</code> ở chỗ chuyển cảm xúc để giọng đọc có hồn như diễn viên thật.
+                </p>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

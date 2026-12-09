@@ -202,7 +202,7 @@ def _apply_windows_dark_titlebar_and_icon_nonblocking(window_title: str) -> None
         if not hwnd:
             return
 
-        val = ctypes.c_int(1)
+        val = ctypes.c_int(0)
         ctypes.windll.dwmapi.DwmSetWindowAttribute(
             wintypes.HWND(hwnd), 20, ctypes.byref(val), ctypes.sizeof(val)
         )
@@ -284,9 +284,9 @@ SPLASH_HTML = """<!DOCTYPE html>
     display: flex;
     align-items: center;
     justify-content: center;
-    font-family: 'Segoe UI', Inter, system-ui, sans-serif;
-    background: radial-gradient(circle at 50% 35%, #0e2238 0%, #09111b 70%);
-    color: #f1f5f9;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background: radial-gradient(circle at 50% 32%, #EBF6FB 0%, #F7F8FA 72%);
+    color: #2B3A55;
     user-select: none;
     overflow: hidden;
   }
@@ -295,28 +295,39 @@ SPLASH_HTML = """<!DOCTYPE html>
     flex-direction: column;
     align-items: center;
     gap: 18px;
-    padding: 38px 46px;
-    border-radius: 20px;
-    background: rgba(14, 25, 41, 0.92);
-    border: 1px solid rgba(56, 189, 248, 0.30);
-    box-shadow: 0 24px 60px rgba(2, 8, 20, 0.75);
+    padding: 38px 48px;
+    border-radius: 22px;
+    background: #FAF9F5;
+    border: 1px solid #DCE6EE;
+    box-shadow: 0 18px 46px rgba(43, 58, 85, 0.09);
     text-align: center;
   }
-  h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; color: #f0f9ff; }
-  p { font-size: 13.5px; color: #94a3b8; }
+  .fox-halo {
+    width: 84px;
+    height: 84px;
+    border-radius: 24px;
+    background: #EBF6FB;
+    border: 1px solid #B8CDE0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 8px 22px rgba(107, 184, 220, 0.20);
+  }
+  h1 { font-size: 23px; font-weight: 750; letter-spacing: -0.02em; color: #2B3A55; }
+  p { font-size: 13.8px; color: #5B6E8A; }
   .bar {
-    width: 240px;
-    height: 4px;
+    width: 244px;
+    height: 6px;
     border-radius: 99px;
-    background: rgba(148, 163, 184, 0.18);
+    background: #E4EEF6;
     overflow: hidden;
     margin-top: 4px;
   }
   .fill {
-    width: 45%;
+    width: 46%;
     height: 100%;
     border-radius: 99px;
-    background: linear-gradient(90deg, #0284c7, #38bdf8, #2dd4bf);
+    background: linear-gradient(90deg, #55A5CE, #8ECAE6, #A8E6CF);
     animation: slide 1.35s ease-in-out infinite;
   }
   @keyframes slide {
@@ -327,30 +338,20 @@ SPLASH_HTML = """<!DOCTYPE html>
 </head>
 <body>
   <div class="box">
-    <svg width="72" height="72" viewBox="0 0 64 64" fill="none" style="filter: drop-shadow(0 10px 26px rgba(14,165,233,0.38));">
-      <defs>
-        <linearGradient id="sC" x1="12" y1="12" x2="48" y2="54" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stop-color="#e0f2fe"/>
-          <stop offset="45%" stop-color="#38bdf8"/>
-          <stop offset="100%" stop-color="#0284c7"/>
-        </linearGradient>
-        <linearGradient id="sP" x1="26" y1="16" x2="38" y2="48" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stop-color="#f0fdfa"/>
-          <stop offset="55%" stop-color="#5eead4"/>
-          <stop offset="100%" stop-color="#14b8a6"/>
-        </linearGradient>
-      </defs>
-      <rect x="2" y="2" width="60" height="60" rx="15" fill="#061222" stroke="#38bdf8" stroke-opacity="0.58" stroke-width="1.6"/>
-      <path d="M34.5 14.2A18 18 0 1 0 47.2 41.5" stroke="url(#sC)" stroke-width="5.2" stroke-linecap="round"/>
-      <g transform="rotate(-17 32 32)">
-        <line x1="24" y1="28" x2="24" y2="36" stroke="url(#sP)" stroke-width="3.6" stroke-linecap="round"/>
-        <line x1="30.8" y1="21" x2="30.8" y2="42.5" stroke="url(#sP)" stroke-width="4.2" stroke-linecap="round"/>
-        <line x1="37.8" y1="24.5" x2="37.8" y2="40" stroke="url(#sP)" stroke-width="3.9" stroke-linecap="round"/>
-        <line x1="44.5" y1="28.5" x2="44.5" y2="36" stroke="url(#sP)" stroke-width="3.3" stroke-linecap="round"/>
-      </g>
-      <path d="M47 12.2c0 3.2 1.5 4.7 4.7 4.7-3.2 0-4.7 1.5-4.7 4.7 0-3.2-1.5-4.7-4.7-4.7 3.2 0 4.7-1.5 4.7-4.7Z" fill="#ecfeff"/>
-      <path d="M52.3 21.1c0 1.6.8 2.4 2.4 2.4-1.6 0-2.4.8-2.4 2.4 0-1.6-.8-2.4-2.4-2.4 1.6 0 2.4-.8 2.4-2.4Z" fill="#99f6e4"/>
-    </svg>
+    <div class="fox-halo">
+      <svg xmlns="http://www.w3.org/2000/svg" width="58" height="58" viewBox="0 0 256 256">
+        <path d="M50 110C44 86 42 61 50 41C54 30 61 33 70 45L98 80Q128 70 158 80L186 45C195 33 202 30 206 41C214 61 212 86 206 110L218 105Q229 120 215 128L229 124Q229 141 216 146L228 145Q224 159 210 163L219 169Q208 185 190 187L194 194Q174 205 154 203Q128 210 102 203Q82 205 62 194L66 187Q48 185 37 169L46 163Q32 159 28 145L40 146Q27 141 27 124L41 128Q27 120 38 105Z" fill="#FAF9F5" stroke="#365F91" stroke-width="6" stroke-linejoin="round"/>
+        <path d="M59 55Q61 75 84 94L64 116Q54 93 59 55Z M197 55Q195 75 172 94L192 116Q202 93 197 55Z M128 91C116 91 113 105 128 119C143 105 140 91 128 91ZM112 104C104 94 94 98 99 109L117 119ZM144 104C152 94 162 98 157 109L139 119Z" fill="#8ECAE6"/>
+        <path d="M48 147l13 5m-12 7 12 1m147-13-13 5m12 7-12 1" stroke="#8ECAE6" stroke-width="4" stroke-linecap="round"/>
+        <g fill="#2B3A55">
+          <ellipse cx="89" cy="145" rx="18" ry="23"/><ellipse cx="167" cy="145" rx="18" ry="23"/>
+          <path d="M76 132Q66 132 63 123Q64 140 77 142ZM180 132Q190 132 193 123Q192 140 179 142Z"/>
+          <path d="M122 168Q128 164 134 168Q132 173 128 173Q124 173 122 168Z"/>
+          <path d="M116 177q6 7 12 0q6 7 12 0" fill="none" stroke="#2B3A55" stroke-width="3" stroke-linecap="round"/>
+          <circle cx="82" cy="137" r="3.5" fill="#FAF9F5"/><circle cx="160" cy="137" r="3.5" fill="#FAF9F5"/>
+        </g>
+      </svg>
+    </div>
     <div>
       <h1>ChaoStudio</h1>
       <p style="margin-top:6px;">Đang mở Phòng Thu &amp; Sản Xuất Giọng Thoại AI...</p>
@@ -497,7 +498,7 @@ def launch_desktop_ui_window(
             width=1380,
             height=860,
             min_size=(980, 640),
-            background_color="#09111b",
+            background_color="#F7F8FA",
             text_select=True,
         )
 

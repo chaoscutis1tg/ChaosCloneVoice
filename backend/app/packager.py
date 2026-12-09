@@ -703,8 +703,8 @@ namespace ChaoStudioStandalone
             if (rect.Width <= 2 || rect.Height <= 2) return;
 
             using (GraphicsPath trackPath = BuildRoundRect(rect, Height / 2))
-            using (SolidBrush trackBrush = new SolidBrush(Color.FromArgb(18, 32, 52)))
-            using (Pen trackBorder = new Pen(Color.FromArgb(45, 56, 189, 248), 1f))
+            using (SolidBrush trackBrush = new SolidBrush(Color.FromArgb(235, 246, 251)))
+            using (Pen trackBorder = new Pen(Color.FromArgb(184, 205, 224), 1f))
             {{
                 g.FillPath(trackBrush, trackPath);
                 int fillW = (int)Math.Round((Width - 2) * (_value / 100.0));
@@ -714,12 +714,12 @@ namespace ChaoStudioStandalone
                     using (GraphicsPath fillPath = BuildRoundRect(fillRect, (Height - 2) / 2))
                     using (LinearGradientBrush grad = new LinearGradientBrush(
                         new Rectangle(0, 0, Math.Max(20, Width), Height),
-                        Color.FromArgb(2, 132, 199),
-                        Color.FromArgb(45, 212, 191),
+                        Color.FromArgb(74, 154, 194),
+                        Color.FromArgb(142, 202, 230),
                         LinearGradientMode.Horizontal))
                     {{
                         ColorBlend cb = new ColorBlend();
-                        cb.Colors = new Color[] {{ Color.FromArgb(2, 132, 199), Color.FromArgb(56, 189, 248), Color.FromArgb(45, 212, 191) }};
+                        cb.Colors = new Color[] {{ Color.FromArgb(74, 154, 194), Color.FromArgb(107, 184, 220), Color.FromArgb(142, 202, 230) }};
                         cb.Positions = new float[] {{ 0f, 0.55f, 1f }};
                         grad.InterpolationColors = cb;
                         g.FillPath(grad, fillPath);
@@ -793,10 +793,10 @@ namespace ChaoStudioStandalone
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
-            BackColor = Color.FromArgb(9, 17, 27);
-            ForeColor = Color.FromArgb(241, 245, 249);
+            BackColor = Color.FromArgb(247, 248, 250);
+            ForeColor = Color.FromArgb(43, 58, 85);
             Font = new Font("Segoe UI", 9.5f);
-            ClientSize = new Size(440, 148);
+            ClientSize = new Size(444, 150);
 
             try
             {{
@@ -807,54 +807,54 @@ namespace ChaoStudioStandalone
 
             Panel card = new Panel();
             card.Location = new Point(18, 18);
-            card.Size = new Size(404, 112);
-            card.BackColor = Color.FromArgb(14, 25, 41);
+            card.Size = new Size(408, 114);
+            card.BackColor = Color.FromArgb(250, 249, 245);
             card.Paint += (s, e) =>
             {{
-                using (Pen bp = new Pen(Color.FromArgb(75, 56, 189, 248), 1f))
+                using (Pen bp = new Pen(Color.FromArgb(220, 230, 238), 1f))
                     e.Graphics.DrawRectangle(bp, 0, 0, card.Width - 1, card.Height - 1);
-                using (LinearGradientBrush ta = new LinearGradientBrush(new Rectangle(0, 0, card.Width, 3), Color.FromArgb(2, 132, 199), Color.FromArgb(45, 212, 191), LinearGradientMode.Horizontal))
+                using (LinearGradientBrush ta = new LinearGradientBrush(new Rectangle(0, 0, card.Width, 3), Color.FromArgb(107, 184, 220), Color.FromArgb(168, 230, 207), LinearGradientMode.Horizontal))
                     e.Graphics.FillRectangle(ta, 0, 0, card.Width, 3);
             }};
             Controls.Add(card);
 
             PictureBox pic = new PictureBox();
-            pic.Location = new Point(20, 22);
-            pic.Size = new Size(34, 34);
+            pic.Location = new Point(20, 20);
+            pic.Size = new Size(38, 38);
             pic.SizeMode = PictureBoxSizeMode.Zoom;
             pic.Image = VaultCrypto.LoadEmbeddedLogoPng();
             card.Controls.Add(pic);
 
             _lblStatus = new Label();
             _lblStatus.UseMnemonic = false;
-            _lblStatus.Location = new Point(64, 27);
+            _lblStatus.Location = new Point(66, 27);
             _lblStatus.Size = new Size(242, 26);
             _lblStatus.Font = new Font("Segoe UI", 11.2f, FontStyle.Bold);
-            _lblStatus.ForeColor = Color.FromArgb(240, 249, 255);
+            _lblStatus.ForeColor = Color.FromArgb(43, 58, 85);
             _lblStatus.Text = "\u0110ang c\u00e0i \u0111\u1eb7t...";
             card.Controls.Add(_lblStatus);
 
             _lblPercent = new Label();
-            _lblPercent.Location = new Point(310, 27);
-            _lblPercent.Size = new Size(74, 26);
+            _lblPercent.Location = new Point(312, 27);
+            _lblPercent.Size = new Size(76, 26);
             _lblPercent.TextAlign = ContentAlignment.MiddleRight;
             _lblPercent.Font = new Font("Consolas", 12.0f, FontStyle.Bold);
-            _lblPercent.ForeColor = Color.FromArgb(94, 234, 212);
+            _lblPercent.ForeColor = Color.FromArgb(31, 98, 138);
             _lblPercent.Text = "0%";
             card.Controls.Add(_lblPercent);
 
             _progressBar = new OceanProgressBar();
-            _progressBar.Location = new Point(20, 74);
-            _progressBar.Size = new Size(364, 13);
+            _progressBar.Location = new Point(20, 76);
+            _progressBar.Size = new Size(368, 13);
             card.Controls.Add(_progressBar);
 
             _btnRetry = new Button();
-            _btnRetry.Location = new Point(292, 24);
+            _btnRetry.Location = new Point(296, 24);
             _btnRetry.Size = new Size(92, 30);
             _btnRetry.FlatStyle = FlatStyle.Flat;
-            _btnRetry.BackColor = Color.FromArgb(2, 132, 199);
-            _btnRetry.ForeColor = Color.White;
-            _btnRetry.FlatAppearance.BorderColor = Color.FromArgb(56, 189, 248);
+            _btnRetry.BackColor = Color.FromArgb(85, 165, 206);
+            _btnRetry.ForeColor = Color.FromArgb(250, 249, 245);
+            _btnRetry.FlatAppearance.BorderColor = Color.FromArgb(107, 184, 220);
             _btnRetry.Font = new Font("Segoe UI", 8.8f, FontStyle.Bold);
             _btnRetry.Text = "Th\u1eed l\u1ea1i";
             _btnRetry.Visible = false;
@@ -867,7 +867,6 @@ namespace ChaoStudioStandalone
 
             Shown += (s, e) =>
             {{
-                NativeWin32.ApplyDarkTitleBar(Handle);
                 if (_previewOnly)
                 {{
                     _displayPct = 58;
@@ -922,7 +921,7 @@ namespace ChaoStudioStandalone
             if (InvokeRequired) {{ BeginInvoke(new Action(Fail)); return; }}
             _isInstalling = false;
             _lblStatus.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-            _lblStatus.ForeColor = Color.FromArgb(252, 165, 165);
+            _lblStatus.ForeColor = Color.FromArgb(184, 66, 59);
             _lblStatus.Text = "Gi\u00e1n \u0111o\u1ea1n m\u1ea1ng \u2014 b\u1ea5m Th\u1eed l\u1ea1i";
             _lblPercent.Visible = false;
             _btnRetry.Visible = true;
@@ -935,7 +934,7 @@ namespace ChaoStudioStandalone
             _btnRetry.Visible = false;
             _lblPercent.Visible = true;
             _lblStatus.Font = new Font("Segoe UI", 11.2f, FontStyle.Bold);
-            _lblStatus.ForeColor = Color.FromArgb(240, 249, 255);
+            _lblStatus.ForeColor = Color.FromArgb(43, 58, 85);
             _lblStatus.Text = "\u0110ang c\u00e0i \u0111\u1eb7t...";
             Thread t = new Thread(DoInstall);
             t.IsBackground = true;
@@ -1170,8 +1169,8 @@ namespace ChaoStudioStandalone
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
-            BackColor = Color.FromArgb(9, 17, 27);
-            ForeColor = Color.FromArgb(241, 245, 249);
+            BackColor = Color.FromArgb(247, 248, 250);
+            ForeColor = Color.FromArgb(43, 58, 85);
             Font = new Font("Segoe UI", 9.5f);
             ClientSize = new Size(560, 275);
 
@@ -1180,19 +1179,19 @@ namespace ChaoStudioStandalone
             Panel card = new Panel();
             card.Location = new Point(20, 18);
             card.Size = new Size(520, 238);
-            card.BackColor = Color.FromArgb(14, 25, 41);
+            card.BackColor = Color.FromArgb(250, 249, 245);
             card.Paint += (s, e) =>
             {{
-                using (Pen bp = new Pen(Color.FromArgb(75, 56, 189, 248), 1f))
+                using (Pen bp = new Pen(Color.FromArgb(220, 230, 238), 1f))
                     e.Graphics.DrawRectangle(bp, 0, 0, card.Width - 1, card.Height - 1);
-                using (LinearGradientBrush ta = new LinearGradientBrush(new Rectangle(0, 0, card.Width, 3), Color.FromArgb(2, 132, 199), Color.FromArgb(45, 212, 191), LinearGradientMode.Horizontal))
+                using (LinearGradientBrush ta = new LinearGradientBrush(new Rectangle(0, 0, card.Width, 3), Color.FromArgb(107, 184, 220), Color.FromArgb(168, 230, 207), LinearGradientMode.Horizontal))
                     e.Graphics.FillRectangle(ta, 0, 0, card.Width, 3);
             }};
             Controls.Add(card);
 
             PictureBox pic = new PictureBox();
-            pic.Location = new Point(18, 18);
-            pic.Size = new Size(44, 44);
+            pic.Location = new Point(18, 17);
+            pic.Size = new Size(46, 46);
             pic.SizeMode = PictureBoxSizeMode.Zoom;
             pic.Image = VaultCrypto.LoadEmbeddedLogoPng();
             card.Controls.Add(pic);
@@ -1202,7 +1201,7 @@ namespace ChaoStudioStandalone
             title.Location = new Point(74, 16);
             title.Size = new Size(430, 25);
             title.Font = new Font("Segoe UI", 12.2f, FontStyle.Bold);
-            title.ForeColor = Color.FromArgb(240, 249, 255);
+            title.ForeColor = Color.FromArgb(43, 58, 85);
             title.Text = "ChaoStudio \u2014 M\u00e1y Ch\u1ee7 Web M\u1ea1ng LAN";
             card.Controls.Add(title);
 
@@ -1211,7 +1210,7 @@ namespace ChaoStudioStandalone
             _lblStatus.Location = new Point(75, 43);
             _lblStatus.Size = new Size(430, 22);
             _lblStatus.Font = new Font("Segoe UI", 8.8f, FontStyle.Bold);
-            _lblStatus.ForeColor = Color.FromArgb(253, 230, 138);
+            _lblStatus.ForeColor = Color.FromArgb(140, 90, 18);
             _lblStatus.Text = "\u25cf \u0110ang kh\u1edfi \u0111\u1ed9ng m\u00e1y ch\u1ee7 Web n\u1ed9i b\u1ed9...";
             card.Controls.Add(_lblStatus);
 
@@ -1219,7 +1218,7 @@ namespace ChaoStudioStandalone
             lblLocal.Location = new Point(20, 82);
             lblLocal.Size = new Size(480, 24);
             lblLocal.Font = new Font("Consolas", 9.8f);
-            lblLocal.ForeColor = Color.FromArgb(186, 230, 253);
+            lblLocal.ForeColor = Color.FromArgb(91, 110, 138);
             lblLocal.Text = "Tr\u00ean m\u00e1y ch\u1ee7 n\u00e0y : " + _localUrl;
             card.Controls.Add(lblLocal);
 
@@ -1227,7 +1226,7 @@ namespace ChaoStudioStandalone
             lblLan.Location = new Point(20, 110);
             lblLan.Size = new Size(480, 24);
             lblLan.Font = new Font("Consolas", 10.2f, FontStyle.Bold);
-            lblLan.ForeColor = Color.FromArgb(94, 234, 212);
+            lblLan.ForeColor = Color.FromArgb(31, 98, 138);
             lblLan.Text = "Chia s\u1ebb M\u1ea1ng LAN : " + _lanUrl;
             card.Controls.Add(lblLan);
 
@@ -1235,22 +1234,22 @@ namespace ChaoStudioStandalone
             note.Location = new Point(20, 140);
             note.Size = new Size(480, 32);
             note.Font = new Font("Segoe UI", 8.1f);
-            note.ForeColor = Color.FromArgb(148, 163, 184);
+            note.ForeColor = Color.FromArgb(91, 110, 138);
             note.Text = "Gi\u1eef c\u1eeda s\u1ed5 n\u00e0y m\u1edf (ho\u1eb7c thu nh\u1ecf xu\u1ed1ng Taskbar) trong su\u1ed1t th\u1eddi gian ph\u00f2ng thu l\u00e0m vi\u1ec7c. \u0110\u00f3ng [X] khi ng\u1eebng s\u1eed d\u1ee5ng.";
             card.Controls.Add(note);
 
-            Button btnOpen = MakeBtn("M\u1edf Tr\u00ecnh Duy\u1ec7t", new Point(20, 186), new Size(148, 34), Color.FromArgb(2, 132, 199));
+            Button btnOpen = MakeBtn("M\u1edf Tr\u00ecnh Duy\u1ec7t", new Point(20, 186), new Size(148, 34), Color.FromArgb(74, 154, 194), Color.FromArgb(250, 249, 245));
             btnOpen.Click += (s, e) => {{ try {{ Process.Start(_localUrl); }} catch {{ }} }};
             card.Controls.Add(btnOpen);
 
-            Button btnCopy = MakeBtn("Ch\u00e9p Link LAN", new Point(178, 186), new Size(145, 34), Color.FromArgb(15, 42, 66));
+            Button btnCopy = MakeBtn("Ch\u00e9p Link LAN", new Point(178, 186), new Size(145, 34), Color.FromArgb(235, 246, 251), Color.FromArgb(31, 98, 138));
             btnCopy.Click += (s, e) =>
             {{
                 try {{ Clipboard.SetText(_lanUrl); btnCopy.Text = "\u2713 \u0110\u00e3 ch\u00e9p Link!"; }} catch {{ }}
             }};
             card.Controls.Add(btnCopy);
 
-            Button btnFw = MakeBtn("M\u1edf T\u01b0\u1eddng L\u1eeda LAN", new Point(333, 186), new Size(167, 34), Color.FromArgb(16, 52, 58));
+            Button btnFw = MakeBtn("M\u1edf T\u01b0\u1eddng L\u1eeda LAN", new Point(333, 186), new Size(167, 34), Color.FromArgb(231, 247, 240), Color.FromArgb(42, 125, 95));
             btnFw.Click += (s, e) =>
             {{
                 try
@@ -1272,7 +1271,6 @@ namespace ChaoStudioStandalone
 
             Shown += (s, e) =>
             {{
-                NativeWin32.ApplyDarkTitleBar(Handle);
                 Thread waiter = new Thread(() =>
                 {{
                     for (int i = 0; i < 90; i++)
@@ -1289,7 +1287,7 @@ namespace ChaoStudioStandalone
                                 {{
                                     BeginInvoke(new Action(() =>
                                     {{
-                                        _lblStatus.ForeColor = Color.FromArgb(110, 231, 183);
+                                        _lblStatus.ForeColor = Color.FromArgb(42, 125, 95);
                                         _lblStatus.Text = "\u25cf M\u00e1y ch\u1ee7 Web M\u1ea1ng LAN \u0111ang ho\u1ea1t \u0111\u1ed9ng \u1ed5n \u0111\u1ecbnh (C\u1ed5ng " + port + ")";
                                     }}));
                                     if (Environment.GetEnvironmentVariable("CHAOS_NO_AUTO_BROWSER") != "1")
@@ -1313,15 +1311,15 @@ namespace ChaoStudioStandalone
             }};
         }}
 
-        private static Button MakeBtn(string text, Point loc, Size sz, Color bg)
+        private static Button MakeBtn(string text, Point loc, Size sz, Color bg, Color fg)
         {{
             Button b = new Button();
             b.Location = loc;
             b.Size = sz;
             b.FlatStyle = FlatStyle.Flat;
             b.BackColor = bg;
-            b.ForeColor = Color.White;
-            b.FlatAppearance.BorderColor = Color.FromArgb(56, 189, 248);
+            b.ForeColor = fg;
+            b.FlatAppearance.BorderColor = Color.FromArgb(184, 205, 224);
             b.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
             b.Text = text;
             b.Cursor = Cursors.Hand;
@@ -1895,21 +1893,12 @@ def build_ci_release_assets(version_tag: str, out_dir: str) -> Dict[str, str]:
                 demo_profiles_out=ci_demo_profiles,
                 out_exe_path=exe_out,
                 bundled_wavs_bytes=ci_demo_wav_bytes,
+                catalog_profiles_out=ci_demo_profiles,
             )
             zip_out = os.path.join(out_dir, zip_name)
             with zipfile.ZipFile(zip_out, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
                 zf.write(exe_out, arcname=f"{root_arc}/{exe_name}")
                 zf.writestr(f"{root_arc}/README.md", readme_txt.encode("utf-8"))
-                if ci_demo_wav_bytes:
-                    zf.writestr(
-                        f"{root_arc}/samples/profiles.json",
-                        json.dumps(ci_demo_profiles, ensure_ascii=False, indent=2).encode("utf-8"),
-                    )
-                    for wav_fn in sorted(ci_demo_wav_bytes.keys()):
-                        zf.writestr(
-                            f"{root_arc}/samples/{wav_fn}",
-                            ci_demo_wav_bytes[wav_fn],
-                        )
 
             with open(zip_out, "rb") as f:
                 sha256_hex = hashlib.sha256(f.read()).hexdigest()

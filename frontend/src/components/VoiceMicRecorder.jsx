@@ -1,19 +1,14 @@
 /**
  * ============================================================================
- * MODULE: components/VoiceMicRecorder.jsx (Thu Âm Mẫu Giọng Trực Tiếp Từ Micro)
- * ĐÂY LÀ MODULE GÌ:
- *   Cho phép thu âm giọng mẫu trực tiếp trên trình duyệt không cần phần mềm ngoài:
- *   - Tắt bộ lọc nén hội nghị (Echo/Noise/AutoGain) của trình duyệt để lấy trọn dải
- *     âm ngực trầm tự nhiên của Micro phòng thu / tai nghe.
- *   - Hiển thị đồng hồ thời gian (khuyên dùng 5–10 giây) + thanh VU Meter sóng âm
- *     màu Xanh Biển thời gian thực.
- *   - Tự động giải mã và xuất file chuẩn `WAV 24kHz 16-bit Mono PCM` ngay trên trình duyệt,
- *     hỗ trợ nghe thử lại bằng `OceanAudioPlayer` và điền sẵn câu mẫu chuẩn thanh điệu.
+ * MODULE: components/VoiceMicRecorder.jsx
+ * Thu Âm Mẫu Giọng Trực Tiếp Từ Micro Chuẩn WAV 24kHz (Pastel Fox v2)
  * ============================================================================
  */
 
 import { useEffect, useRef, useState } from 'react';
 import { Mic, Square, RotateCcw, Sparkles, CheckCircle2, AlertCircle } from 'lucide-react';
+import { ChaoMascot } from './brand';
+import { useChaoTheme } from '../utils/theme';
 import OceanAudioPlayer from './OceanAudioPlayer';
 
 const SAMPLE_READING_SCRIPT =
@@ -35,13 +30,13 @@ function encodePcm16WavBuffer(float32Samples, sampleRate) {
   view.setUint32(4, 36 + dataBytes, true);
   writeAscii(8, 'WAVE');
   writeAscii(12, 'fmt ');
-  view.setUint32(16, 16, true); // PCM chunk size
-  view.setUint16(20, 1, true);  // AudioFormat = 1 (Linear PCM)
-  view.setUint16(22, 1, true);  // Mono = 1 channel
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
   view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true); // ByteRate
-  view.setUint16(32, 2, true);  // BlockAlign
-  view.setUint16(34, 16, true); // BitsPerSample
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
   writeAscii(36, 'data');
   view.setUint32(40, dataBytes, true);
 
@@ -56,6 +51,7 @@ function encodePcm16WavBuffer(float32Samples, sampleRate) {
 }
 
 export default function VoiceMicRecorder({ onRecordedFile, onApplySamplePrompt }) {
+  const { theme } = useChaoTheme();
   const [isRecording, setIsRecording] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -139,7 +135,7 @@ export default function VoiceMicRecorder({ onRecordedFile, onApplySamplePrompt }
     setRecError('');
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setRecError(
-        'Trình duyệt chặn Micro trên kết nối LAN không HTTPS. Hãy thu trực tiếp trên máy chủ (localhost:5173) hoặc chọn tab "Tải file âm thanh".'
+        'Trình duyệt chặn Micro trên kết nối LAN không HTTPS. Hãy thu trực tiếp trên máy chủ hoặc chọn tab "Tải file".'
       );
       return;
     }
@@ -280,62 +276,65 @@ export default function VoiceMicRecorder({ onRecordedFile, onApplySamplePrompt }
       style={{
         display: 'flex',
         flexDirection: 'column',
-        gap: '0.55rem',
-        padding: '0.72rem 0.82rem',
-        background: isRecording ? 'rgba(14, 165, 233, 0.10)' : 'rgba(7, 13, 24, 0.78)',
-        borderColor: isRecording ? 'rgba(56, 189, 248, 0.45)' : undefined,
+        gap: '0.6rem',
+        background: isRecording ? 'var(--cs-primary-soft)' : 'var(--cs-well-bg)',
+        borderColor: isRecording ? 'var(--cs-primary)' : undefined,
       }}
     >
-      {/* Gợi ý câu đọc mẫu 6 giây đủ thanh điệu Tiếng Việt */}
+      {/* Câu mẫu gợi ý kèm linh vật Cáo lắng nghe */}
       <div
         style={{
-          padding: '0.45rem 0.62rem',
-          borderRadius: '8px',
-          background: 'rgba(14, 165, 233, 0.07)',
-          border: '1px dashed rgba(56, 189, 248, 0.25)',
-          fontSize: '0.74rem',
-          color: '#cbd5e1',
-          lineHeight: 1.45,
+          display: 'flex',
+          alignItems: 'center',
+          gap: '0.65rem',
+          padding: '0.52rem 0.7rem',
+          borderRadius: '10px',
+          background: 'var(--cs-card-bg)',
+          border: '1px dashed var(--cs-border-control)',
+          fontSize: '0.76rem',
+          lineHeight: 1.48,
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem', marginBottom: '0.2rem' }}>
-          <span style={{ fontWeight: 600, color: '#7dd3fc', fontSize: '0.71rem' }}>
-            Câu mẫu gợi ý đọc thu âm (6–8 giây):
-          </span>
-          {onApplySamplePrompt && (
-            <button
-              type="button"
-              onClick={() => onApplySamplePrompt(SAMPLE_READING_SCRIPT)}
-              className="tag-pill"
-              style={{ fontSize: '0.67rem', padding: '0.12rem 0.48rem' }}
-              title="Điền sẵn câu này vào ô Lời thoại mẫu bên dưới để độ giống giọng đạt 100%"
-            >
-              <Sparkles size={11} color="#2dd4bf" style={{ marginRight: '3px', verticalAlign: 'middle' }} />
-              Điền vào lời mẫu
-            </button>
-          )}
+        <ChaoMascot
+          state={recError ? 'error' : isRecording ? 'listening' : previewUrl ? 'success' : 'welcome'}
+          theme={theme}
+          width={52}
+          height={52}
+          decorative
+        />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '0.2rem' }}>
+            <span style={{ fontWeight: 700, color: 'var(--cs-primary-ink)', fontSize: '0.74rem' }}>
+              Câu mẫu gợi ý đọc thu âm (6–8 giây):
+            </span>
+            {onApplySamplePrompt && (
+              <button
+                type="button"
+                onClick={() => onApplySamplePrompt(SAMPLE_READING_SCRIPT)}
+                className="tag-pill"
+                style={{ fontSize: '0.7rem', padding: '0.14rem 0.5rem' }}
+                title="Điền sẵn câu này vào ô Lời thoại mẫu bên dưới để độ giống giọng đạt 100%"
+              >
+                <Sparkles size={11} />
+                <span>Điền vào lời mẫu</span>
+              </button>
+            )}
+          </div>
+          <span style={{ fontStyle: 'italic', color: 'var(--cs-text)' }}>&ldquo;{SAMPLE_READING_SCRIPT}&rdquo;</span>
         </div>
-        <span style={{ fontStyle: 'italic', color: '#e0f2fe' }}>"{SAMPLE_READING_SCRIPT}"</span>
       </div>
 
-      {/* Nút Thu âm / Dừng + Thanh đo VU Meter trực tiếp */}
+      {/* Nút Thu âm / Dừng */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.55rem', flexWrap: 'wrap' }}>
         {!isRecording ? (
           <button
             type="button"
             onClick={startRecording}
             disabled={isProcessing}
-            className="btn-secondary"
-            style={{
-              flex: '1 1 170px',
-              justifyContent: 'center',
-              background: 'rgba(14, 165, 233, 0.20)',
-              borderColor: 'rgba(56, 189, 248, 0.45)',
-              color: '#f0f9ff',
-              padding: '0.48rem 0.8rem',
-            }}
+            className="btn-generate"
+            style={{ flex: '1 1 180px', minHeight: '42px', fontSize: '0.84rem' }}
           >
-            <Mic size={15} color="#38bdf8" />
+            <Mic size={16} />
             <span>{previewUrl ? 'Thu âm lại mẫu khác' : 'Bắt đầu thu âm Micro (5–10s)'}</span>
           </button>
         ) : (
@@ -344,15 +343,15 @@ export default function VoiceMicRecorder({ onRecordedFile, onApplySamplePrompt }
             onClick={stopRecording}
             className="btn-secondary"
             style={{
-              flex: '1 1 170px',
-              justifyContent: 'center',
-              background: 'rgba(239, 68, 68, 0.18)',
-              borderColor: 'rgba(248, 113, 113, 0.55)',
-              color: '#fecaca',
-              padding: '0.48rem 0.8rem',
+              flex: '1 1 180px',
+              minHeight: '42px',
+              background: 'var(--cs-error-surface)',
+              borderColor: 'var(--cs-error)',
+              color: 'var(--cs-error)',
+              fontWeight: 700,
             }}
           >
-            <Square size={14} fill="#f87171" color="#f87171" />
+            <Square size={14} fill="currentColor" />
             <span>Dừng & Chốt bản thu ({elapsedSec.toFixed(1)}s)</span>
           </button>
         )}
@@ -362,47 +361,33 @@ export default function VoiceMicRecorder({ onRecordedFile, onApplySamplePrompt }
             type="button"
             onClick={resetRecording}
             className="btn-secondary"
-            style={{ padding: '0.45rem 0.65rem', fontSize: '0.74rem' }}
+            style={{ minHeight: '42px' }}
             title="Hủy bản thu này"
           >
-            <RotateCcw size={13} />
+            <RotateCcw size={14} />
             <span>Xóa</span>
           </button>
         )}
       </div>
 
       {isRecording && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.71rem' }}>
-            <span style={{ color: '#7dd3fc', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-              <span
-                className="status-beacon"
-                style={{ background: '#ef4444', boxShadow: '0 0 8px #ef4444' }}
-              />
-              Đang thu trực tiếp 24kHz...
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.32rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.74rem' }}>
+            <span style={{ color: 'var(--cs-primary-ink)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+              <span className="status-beacon" style={{ background: 'var(--cs-error)' }} />
+              <span>Đang thu trực tiếp 24kHz...</span>
             </span>
-            <span className="mono" style={{ color: isIdealLength ? '#34d399' : '#bae6fd', fontWeight: 600 }}>
+            <span className="mono" style={{ color: isIdealLength ? 'var(--cs-success)' : 'var(--cs-text-muted)', fontWeight: 700 }}>
               {elapsedSec.toFixed(1)}s / 15.0s {isIdealLength ? '• Đạt chuẩn ✓' : ''}
             </span>
           </div>
-          <div
-            style={{
-              height: '7px',
-              borderRadius: '999px',
-              background: 'rgba(15, 28, 46, 0.9)',
-              overflow: 'hidden',
-              border: '1px solid rgba(56, 189, 248, 0.2)',
-            }}
-          >
+          <div className="job-progress-track">
             <div
               style={{
                 height: '100%',
                 width: `${meterPct}%`,
                 transition: 'width 65ms linear',
-                background:
-                  meterPct > 90
-                    ? 'linear-gradient(90deg, #38bdf8, #f59e0b)'
-                    : 'linear-gradient(90deg, #0284c7, #38bdf8, #2dd4bf)',
+                background: meterPct > 90 ? 'var(--cs-warning)' : 'var(--cs-cta-gradient)',
               }}
             />
           </div>
@@ -410,12 +395,10 @@ export default function VoiceMicRecorder({ onRecordedFile, onApplySamplePrompt }
       )}
 
       {previewUrl && !isRecording && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.38rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.72rem', color: '#6ee7b7' }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.32rem' }}>
-              <CheckCircle2 size={13} color="#10b981" />
-              Đã thu chuẩn WAV 24kHz ({recordedDuration.toFixed(1)}s) — Nghe thử trước khi lưu:
-            </span>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.75rem', color: 'var(--cs-success)', fontWeight: 650 }}>
+            <CheckCircle2 size={14} />
+            <span>Đã thu chuẩn WAV 24kHz ({recordedDuration.toFixed(1)}s) — Nghe thử trước khi lưu:</span>
           </div>
           <OceanAudioPlayer src={previewUrl} compact />
         </div>
@@ -426,17 +409,16 @@ export default function VoiceMicRecorder({ onRecordedFile, onApplySamplePrompt }
           style={{
             display: 'flex',
             alignItems: 'flex-start',
-            gap: '0.4rem',
-            fontSize: '0.73rem',
-            color: '#fca5a5',
-            lineHeight: 1.4,
+            gap: '0.42rem',
+            fontSize: '0.76rem',
+            color: 'var(--cs-error)',
+            lineHeight: 1.45,
           }}
         >
-          <AlertCircle size={14} style={{ flexShrink: 0, marginTop: '1px' }} />
+          <AlertCircle size={15} style={{ flexShrink: 0, marginTop: '2px' }} />
           <span>{recError}</span>
         </div>
       )}
     </div>
   );
 }
-

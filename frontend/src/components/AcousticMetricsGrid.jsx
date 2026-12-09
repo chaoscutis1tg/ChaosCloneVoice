@@ -1,10 +1,7 @@
 /**
  * ============================================================================
- * MODULE: components/AcousticMetricsGrid.jsx (Bảng Chỉ số Kỹ thuật Âm học)
- * ĐÂY LÀ MODULE GÌ:
- *   Hiển thị tường minh toàn bộ thông số kỹ thuật đo được của giọng nói
- *   (Tần số F0, Trọng tâm phổ, Biên độ Đỉnh/RMS, SNR, Thời lượng & 3 dải tần)
- *   theo tông màu Xanh Biển Nhẹ đồng nhất.
+ * MODULE: components/AcousticMetricsGrid.jsx
+ * Bảng 6 Chỉ số Kỹ thuật Âm học & Phân Bố Năng Lượng Phổ (Pastel Fox v2)
  * ============================================================================
  */
 
@@ -20,7 +17,7 @@ export default function AcousticMetricsGrid({ metrics }) {
       <div className="metrics-grid">
         <div className="metric-tile">
           <span className="metric-label">Tần số cơ bản (Pitch F0)</span>
-          <span className="metric-value" style={{ color: '#7dd3fc' }}>
+          <span className="metric-value" style={{ color: 'var(--cs-primary-ink)' }}>
             {metrics.f0_mean_hz > 0 ? `${metrics.f0_mean_hz} Hz` : 'Đang đo...'}
           </span>
           <span className="metric-sub">
@@ -32,7 +29,7 @@ export default function AcousticMetricsGrid({ metrics }) {
 
         <div className="metric-tile">
           <span className="metric-label">Trọng tâm phổ (Centroid)</span>
-          <span className="metric-value" style={{ color: '#5eead4' }}>
+          <span className="metric-value" style={{ color: 'var(--cs-success)' }}>
             {metrics.spectral_centroid_hz ? `${metrics.spectral_centroid_hz} Hz` : '—'}
           </span>
           <span className="metric-sub">
@@ -42,7 +39,7 @@ export default function AcousticMetricsGrid({ metrics }) {
 
         <div className="metric-tile">
           <span className="metric-label">Biên độ Đỉnh (Peak)</span>
-          <span className="metric-value" style={{ color: '#bae6fd' }}>
+          <span className="metric-value">
             {metrics.peak_dbfs} dBFS
           </span>
           <span className="metric-sub">Biên độ tuyến tính: {metrics.peak_amplitude}</span>
@@ -50,7 +47,7 @@ export default function AcousticMetricsGrid({ metrics }) {
 
         <div className="metric-tile">
           <span className="metric-label">Độ lớn Phát sóng (LUFS / RMS)</span>
-          <span className="metric-value" style={{ color: '#6ee7b7' }}>
+          <span className="metric-value" style={{ color: 'var(--cs-success)' }}>
             {typeof metrics.lufs_integrated === 'number'
               ? `${metrics.lufs_integrated} LUFS`
               : `${metrics.rms_dbfs} dBFS`}
@@ -62,7 +59,7 @@ export default function AcousticMetricsGrid({ metrics }) {
 
         <div className="metric-tile">
           <span className="metric-label">Độ sạch Tín hiệu (SNR)</span>
-          <span className="metric-value" style={{ color: '#93c5fd' }}>
+          <span className="metric-value" style={{ color: 'var(--cs-primary-ink)' }}>
             {metrics.snr_db} dB
           </span>
           <span className="metric-sub">Độ động Crest: {metrics.crest_factor_db} dB</span>
@@ -79,38 +76,38 @@ export default function AcousticMetricsGrid({ metrics }) {
         </div>
       </div>
 
-      <div className="metric-tile" style={{ padding: '0.62rem 0.85rem' }}>
+      <div className="metric-tile" style={{ padding: '0.68rem 0.9rem' }}>
         <div
           style={{
             display: 'flex',
             justifyContent: 'space-between',
             flexWrap: 'wrap',
             gap: '0.5rem',
-            fontSize: '0.73rem',
-            color: 'var(--text-muted)',
-            marginBottom: '0.35rem',
+            fontSize: '0.75rem',
+            color: 'var(--cs-text-muted)',
+            marginBottom: '0.4rem',
           }}
         >
-          <span>Phân bố năng lượng phổ âm thanh:</span>
+          <span style={{ fontWeight: 600 }}>Phân bố năng lượng phổ âm thanh:</span>
           <div style={{ display: 'flex', gap: '0.85rem', flexWrap: 'wrap' }} className="mono">
-            <span style={{ color: '#60a5fa' }}>Trầm (60–300Hz): {lowPct}%</span>
-            <span style={{ color: '#38bdf8' }}>Trung thoại (0.3–3.4kHz): {midPct}%</span>
-            <span style={{ color: '#2dd4bf' }}>Cao sáng (&gt;3.4kHz): {highPct}%</span>
+            <span style={{ color: 'var(--cs-text)' }}>Trầm (60–300Hz): {lowPct}%</span>
+            <span style={{ color: 'var(--cs-primary-ink)', fontWeight: 700 }}>Trung thoại (0.3–3.4kHz): {midPct}%</span>
+            <span style={{ color: 'var(--cs-success)' }}>Cao sáng (&gt;3.4kHz): {highPct}%</span>
           </div>
         </div>
         <div
           style={{
             display: 'flex',
             width: '100%',
-            height: '7px',
+            height: '8px',
             borderRadius: '999px',
             overflow: 'hidden',
-            background: 'rgba(255,255,255,0.06)',
+            background: 'var(--cs-border)',
           }}
         >
-          <div style={{ width: `${lowPct}%`, background: '#2563eb' }} />
-          <div style={{ width: `${midPct}%`, background: '#0ea5e9' }} />
-          <div style={{ width: `${highPct}%`, background: '#2dd4bf' }} />
+          <div style={{ width: `${lowPct}%`, background: '#3A7CA5' }} />
+          <div style={{ width: `${midPct}%`, background: '#6BB8DC' }} />
+          <div style={{ width: `${highPct}%`, background: '#6EC8A7' }} />
         </div>
       </div>
     </div>

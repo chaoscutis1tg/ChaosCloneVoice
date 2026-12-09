@@ -1,0 +1,88 @@
+/* ChaoStudio 2.0 — Pastel Ocean Blue & Warm Pearl Fox Identity (No stark pure white) */
+:root, [data-theme="light"] {
+  color-scheme: light;
+  --cs-bg: #F7F8FA;              /* Warm Pearl Off-White (nền chính dịu mắt) */
+  --cs-surface: #FAF9F5;         /* Soft Ivory (nền card, không dùng #FFFFFF) */
+  --cs-surface-raised: #EBF6FB;  /* Ice Ocean Tint (nền khối nổi) */
+  --cs-surface-cream: #F4F1EA;   /* Cloud Cream (nền phụ ấm) */
+  --cs-text: #2B3A55;            /* Deep Slate Navy (chữ chính) */
+  --cs-text-muted: #5B6E8A;
+  --cs-text-subtle: #6E829E;
+  --cs-primary: #6BB8DC;         /* Pastel Ocean Blue đậm vừa cho nút bấm */
+  --cs-primary-pastel: #8ECAE6;  /* Pastel Ocean Blue chủ đạo */
+  --cs-primary-hover: #53A5CC;
+  --cs-on-primary: #FAF9F5;
+  --cs-primary-soft: #EBF6FB;
+  --cs-accent: #F4B8A8;          /* Warm Peach (hồng đào pastel phối ấm) */
+  --cs-accent-lavender: #C8C2F0; /* Soft Lavender (nhấn AI voice) */
+  --cs-border: #DCE6EE;
+  --cs-border-control: #B8CDE0;
+  --cs-focus: #6BB8DC;
+  --cs-success: #2A7D5F;
+  --cs-success-surface: #E7F7F0;
+  --cs-success-pastel: #A8E6CF;
+  --cs-warning: #8C5A12;
+  --cs-warning-surface: #FDF4E3;
+  --cs-error: #B8423B;
+  --cs-error-surface: #FDECEB;
+  --cs-error-pastel: #F28B82;
+  --cs-info: #2C6E91;
+  --cs-info-surface: #EBF6FB;
+  --cs-waveform: #8ECAE6;
+  --cs-waveform-played: #2B3A55;
+  --cs-scrim: #2B3A555E;
+  --cs-font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --cs-space-1: 4px; --cs-space-2: 8px; --cs-space-3: 12px; --cs-space-4: 16px;
+  --cs-space-5: 20px; --cs-space-6: 24px; --cs-space-8: 32px; --cs-space-10: 40px;
+  --cs-space-12: 48px; --cs-space-16: 64px;
+  --cs-radius-small: 8px; --cs-radius-control: 12px; --cs-radius-panel: 20px;
+  --cs-radius-large: 28px; --cs-radius-pill: 999px;
+  --cs-type-caption: 0.75rem; --cs-type-label: 0.875rem; --cs-type-body: 1rem;
+  --cs-type-section: 1.25rem; --cs-type-page: 1.75rem; --cs-type-display: 2.5rem;
+  --cs-line-body: 1.6;
+  --cs-control-height: 48px; --cs-control-secondary-height: 44px; --cs-icon-size: 20px;
+  --cs-shadow-panel: 0 12px 36px rgba(43, 58, 85, 0.07);
+  --cs-motion-fast: 120ms; --cs-motion-standard: 180ms; --cs-motion-emphasis: 260ms;
+  --cs-easing: cubic-bezier(.2, 0, 0, 1);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --cs-bg: #121A29;
+  --cs-surface: #1B263B;
+  --cs-surface-raised: #24334E;
+  --cs-surface-cream: #202C42;
+  --cs-text: #F2F5FA;
+  --cs-text-muted: #A9BCD4;
+  --cs-text-subtle: #8FA6C2;
+  --cs-primary: #8ECAE6;
+  --cs-primary-pastel: #A8D8EA;
+  --cs-primary-hover: #A8D8EA;
+  --cs-on-primary: #121A29;
+  --cs-primary-soft: #1E344A;
+  --cs-accent: #F4B8A8;
+  --cs-border: #2C3D5A;
+  --cs-border-control: #3E5478;
+  --cs-focus: #8ECAE6;
+  --cs-waveform: #8ECAE6;
+  --cs-waveform-played: #F4B8A8;
+}
+
+/* Loading Animation cho linh vật Cáo Chao */
+@keyframes cs-fox-spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+@keyframes cs-fox-float {
+  0%, 100% { transform: translateY(0px); }
+  50%      { transform: translateY(-6px); }
+}
+.cs-mascot-spin {
+  animation: cs-fox-spin 2.2s linear infinite;
+}
+.cs-mascot-float {
+  animation: cs-fox-float 2.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cs-mascot-spin, .cs-mascot-float { animation: none; }
+}

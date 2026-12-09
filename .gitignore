@@ -49,3 +49,4 @@ samples/vendor_contact.json
 backend/app/edition_mode.json
 production/
 *.xlsx
+*Asset_Kit*.zip

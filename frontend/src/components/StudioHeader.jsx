@@ -1,15 +1,13 @@
 /**
  * ============================================================================
- * MODULE: components/StudioHeader.jsx (Thanh Trạng Thái ChaoStudio & Kết Nối LAN)
- * ĐÂY LÀ MODULE GÌ:
- *   Hiển thị trạng thái sẵn sàng của động cơ ChaoStudio AI (ẩn hoàn toàn tên model
- *   kỹ thuật bên dưới), nút mở Ngăn Lịch sử 20 bản thu, làm sạch bộ nhớ đệm và
- *   sao chép 1 chạm địa chỉ mạng LAN nội bộ.
+ * MODULE: components/StudioHeader.jsx
+ * Đầu trang Phòng thu ChaoStudio Pastel Fox v2: Trạng thái AI, Lịch sử & LAN
  * ============================================================================
  */
 
 import { useEffect, useState } from 'react';
-import { Wifi, Copy, Check, AlertTriangle, X, Trash2, Loader2, History, RefreshCw } from 'lucide-react';
+import { Wifi, Copy, Check, AlertTriangle, X, Loader2, RefreshCw } from 'lucide-react';
+import { ChaoIcon } from './brand';
 import { copyTextSafe } from '../services/api';
 
 export default function StudioHeader({
@@ -60,11 +58,17 @@ export default function StudioHeader({
     !serverStatus.loading &&
     !isRetryingEngine;
 
-  const statusColor = serverStatus.ready
-    ? '#10b981'
+  const statusTone = serverStatus.ready
+    ? 'var(--cs-success)'
     : isEngineFailed || !serverStatus.connected
-      ? '#f87171'
-      : '#f59e0b';
+      ? 'var(--cs-error)'
+      : 'var(--cs-warning)';
+
+  const statusBg = serverStatus.ready
+    ? 'var(--cs-success-surface)'
+    : isEngineFailed || !serverStatus.connected
+      ? 'var(--cs-error-surface)'
+      : 'var(--cs-warning-surface)';
 
   const modeBadge =
     serverStatus.acceleration_mode === 'gpu' ? 'Tăng tốc Đồ họa' : 'Chế độ Chuẩn';
@@ -78,29 +82,46 @@ export default function StudioHeader({
         : serverStatus.init_stage || 'Đang khởi động ChaoStudio AI...';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', marginBottom: '1rem' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', marginBottom: '1.15rem' }}>
       <div
         style={{
           display: 'flex',
           justifyContent: 'space-between',
-          alignItems: 'center',
+          alignItems: 'flex-end',
           flexWrap: 'wrap',
-          gap: '0.65rem',
+          gap: '0.8rem',
         }}
       >
         <div style={{ minWidth: 0 }}>
-          <h1
+          <div
             style={{
-              fontSize: 'clamp(1.08rem, 2.2vw, 1.32rem)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.45rem',
+              fontSize: '0.7rem',
               fontWeight: 700,
-              letterSpacing: '-0.02em',
-              color: '#f0f9ff',
+              letterSpacing: '0.1em',
+              textTransform: 'uppercase',
+              color: 'var(--cs-primary-ink)',
+              marginBottom: '0.25rem',
             }}
           >
-            ChaoStudio — Phòng Thu & Sản Xuất Giọng Thoại AI
+            <span style={{ width: 14, height: 1.5, background: 'currentColor', display: 'inline-block' }} />
+            <span>ChaoStudio • Voice Lab</span>
+          </div>
+          <h1
+            style={{
+              fontSize: 'clamp(1.28rem, 2.2vw, 1.68rem)',
+              fontWeight: 750,
+              letterSpacing: '-0.025em',
+              color: 'var(--cs-text)',
+              lineHeight: 1.25,
+            }}
+          >
+            Phòng thu giọng AI
           </h1>
-          <p style={{ fontSize: '0.81rem', color: 'var(--text-muted)', marginTop: '0.15rem', lineHeight: 1.45 }}>
-            Nhân bản giọng nói Tiếng Việt tự nhiên • Hội thoại đa nhân vật & Phụ đề .SRT • Xử lý cục bộ an toàn bảo mật
+          <p style={{ fontSize: '0.84rem', color: 'var(--cs-text-muted)', marginTop: '0.2rem', lineHeight: 1.5 }}>
+            Nhân bản giọng nói Tiếng Việt • Hội thoại đa nhân vật • Khớp phụ đề .SRT
           </p>
         </div>
 
@@ -109,22 +130,22 @@ export default function StudioHeader({
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '0.45rem',
-              padding: '0.35rem 0.78rem',
+              gap: '0.48rem',
+              minHeight: '36px',
+              padding: '0.34rem 0.82rem',
               borderRadius: '999px',
-              fontSize: '0.75rem',
-              fontWeight: 500,
+              fontSize: '0.77rem',
+              fontWeight: 650,
               whiteSpace: 'nowrap',
-              background: 'rgba(12, 22, 36, 0.85)',
-              border: `1px solid ${statusColor}55`,
-              color: '#e2e8f0',
+              background: statusBg,
+              border: `1px solid color-mix(in srgb, ${statusTone} 38%, var(--cs-border))`,
+              color: statusTone,
             }}
           >
             <span
               className="status-beacon"
               style={{
-                background: statusColor,
-                boxShadow: `0 0 8px ${statusColor}`,
+                background: statusTone,
               }}
             />
             <span>{statusText}</span>
@@ -133,19 +154,14 @@ export default function StudioHeader({
                 type="button"
                 onClick={onRetryEngine}
                 disabled={isRetryingEngine}
+                className="tag-pill"
                 style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.28rem',
-                  marginLeft: '0.25rem',
-                  padding: '0.14rem 0.52rem',
-                  borderRadius: '999px',
-                  border: '1px solid rgba(248, 113, 113, 0.55)',
-                  background: 'rgba(239, 68, 68, 0.22)',
-                  color: '#fee2e2',
-                  fontSize: '0.7rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
+                  marginLeft: '0.2rem',
+                  padding: '0.12rem 0.52rem',
+                  fontSize: '0.71rem',
+                  background: 'var(--cs-card-bg)',
+                  borderColor: 'color-mix(in srgb, var(--cs-error) 45%, var(--cs-border))',
+                  color: 'var(--cs-error)',
                 }}
                 title="Bấm để nạp lại động cơ giọng nói AI"
               >
@@ -160,14 +176,10 @@ export default function StudioHeader({
               type="button"
               onClick={onOpenHistory}
               className="btn-secondary"
-              style={{
-                borderRadius: '999px',
-                padding: '0.35rem 0.78rem',
-                fontSize: '0.76rem',
-              }}
+              style={{ borderRadius: '999px', padding: '0.35rem 0.82rem', minHeight: '36px', fontSize: '0.78rem' }}
               title="Xem, nghe lại và khôi phục 20 phiên tạo giọng gần nhất"
             >
-              <History size={13} color="#2dd4bf" />
+              <ChaoIcon name="history" width={16} decorative />
               <span>Lịch sử{historyCount > 0 ? ` (${historyCount})` : ''}</span>
             </button>
           )}
@@ -180,19 +192,20 @@ export default function StudioHeader({
               className="btn-secondary"
               style={{
                 borderRadius: '999px',
-                padding: '0.35rem 0.78rem',
-                fontSize: '0.76rem',
-                borderColor: cacheClearedDone ? 'rgba(16, 185, 129, 0.45)' : undefined,
-                color: cacheClearedDone ? '#6ee7b7' : undefined,
+                padding: '0.35rem 0.82rem',
+                minHeight: '36px',
+                fontSize: '0.78rem',
+                borderColor: cacheClearedDone ? 'var(--cs-success)' : undefined,
+                color: cacheClearedDone ? 'var(--cs-success)' : undefined,
               }}
               title="Làm mới bộ nhớ đệm giọng nói để đảm bảo âm thanh sạch tuyệt đối"
             >
               {isClearingCache ? (
-                <Loader2 key="spin" size={13} className="loader" color="#38bdf8" />
+                <Loader2 size={14} className="loader" />
               ) : cacheClearedDone ? (
-                <Check key="done" size={13} color="#10b981" />
+                <Check size={14} />
               ) : (
-                <Trash2 key="tr" size={13} color="#38bdf8" />
+                <ChaoIcon name="refresh" width={15} decorative />
               )}
               <span>
                 {cacheClearedDone
@@ -207,12 +220,12 @@ export default function StudioHeader({
               type="button"
               onClick={handleCopyLan}
               className="btn-secondary"
-              style={{ borderRadius: '999px', padding: '0.35rem 0.78rem', fontSize: '0.76rem' }}
+              style={{ borderRadius: '999px', padding: '0.35rem 0.82rem', minHeight: '36px', fontSize: '0.77rem' }}
               title="Nhấn để chép đường dẫn cho máy khác cùng mạng LAN"
             >
-              <Wifi size={13} color="#38bdf8" />
+              <Wifi size={14} style={{ color: 'var(--cs-primary-ink)' }} />
               <span className="mono">{primaryLanUrl}</span>
-              {copied ? <Check key="ok" size={13} color="#10b981" /> : <Copy key="cp" size={13} />}
+              {copied ? <Check size={13} style={{ color: 'var(--cs-success)' }} /> : <Copy size={13} />}
             </button>
           )}
         </div>
@@ -226,16 +239,16 @@ export default function StudioHeader({
             justifyContent: 'space-between',
             flexWrap: 'wrap',
             gap: '0.75rem',
-            padding: '0.55rem 0.9rem',
-            borderRadius: '9px',
-            background: 'rgba(239, 68, 68, 0.11)',
-            border: '1px solid rgba(248, 113, 113, 0.36)',
-            fontSize: '0.78rem',
-            color: '#fecaca',
+            padding: '0.62rem 0.95rem',
+            borderRadius: '12px',
+            background: 'var(--cs-error-surface)',
+            border: '1px solid color-mix(in srgb, var(--cs-error) 38%, var(--cs-border))',
+            fontSize: '0.8rem',
+            color: 'var(--cs-error)',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <AlertTriangle size={15} color="#f87171" style={{ flexShrink: 0 }} />
+            <AlertTriangle size={16} style={{ flexShrink: 0 }} />
             <span>
               {serverStatus.error ||
                 'Chưa thể nạp động cơ giọng nói AI (hãy kiểm tra kết nối mạng lần đầu hoặc bộ nhớ máy rồi bấm Thử nạp lại).'}
@@ -247,16 +260,9 @@ export default function StudioHeader({
               onClick={onRetryEngine}
               disabled={isRetryingEngine}
               className="btn-secondary"
-              style={{
-                padding: '0.28rem 0.72rem',
-                fontSize: '0.74rem',
-                borderColor: 'rgba(248, 113, 113, 0.5)',
-                background: 'rgba(239, 68, 68, 0.2)',
-                color: '#fff1f2',
-                fontWeight: 600,
-              }}
+              style={{ color: 'var(--cs-error)', borderColor: 'var(--cs-error)' }}
             >
-              <RefreshCw size={12} />
+              <RefreshCw size={13} />
               <span>Thử nạp lại ngay</span>
             </button>
           )}
@@ -270,12 +276,12 @@ export default function StudioHeader({
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: '0.75rem',
-            padding: '0.5rem 0.85rem',
-            borderRadius: '9px',
-            background: 'rgba(245, 158, 11, 0.09)',
-            border: '1px solid rgba(245, 158, 11, 0.28)',
-            fontSize: '0.78rem',
-            color: '#fde68a',
+            padding: '0.55rem 0.9rem',
+            borderRadius: '11px',
+            background: 'var(--cs-warning-surface)',
+            border: '1px solid color-mix(in srgb, var(--cs-warning) 35%, var(--cs-border))',
+            fontSize: '0.8rem',
+            color: 'var(--cs-warning)',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -285,18 +291,19 @@ export default function StudioHeader({
           <button
             type="button"
             onClick={() => setDismissedHwNotice(true)}
+            aria-label="Ẩn thông báo phần cứng"
             title="Ẩn thông báo này"
             style={{
               background: 'transparent',
               border: 'none',
-              color: '#fcd34d',
+              color: 'var(--cs-warning)',
               cursor: 'pointer',
               display: 'flex',
-              padding: '2px',
+              padding: '3px',
               flexShrink: 0,
             }}
           >
-            <X size={14} />
+            <X size={15} />
           </button>
         </div>
       )}

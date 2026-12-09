@@ -1,15 +1,7 @@
 /**
  * ============================================================================
- * MODULE: components/OceanAudioPlayer.jsx (Trình Phát Âm Thanh Dark Ocean Đồng Bộ)
- * ĐÂY LÀ MODULE GÌ:
- *   Trình phát âm thanh tùy biến đồng bộ hoàn toàn với tông Xanh Biển Nhẹ của Phòng Thu
- *   (thay thế thanh `<audio>` màu trắng chói mặc định của trình duyệt):
- *   - Đảm bảo tại một thời điểm chỉ phát 1 nguồn âm thanh duy nhất (tự dừng câu khác).
- *   - Hỗ trợ tua nhanh trên thanh tiến trình, đổi tốc độ nghe duyệt (1x / 1.25x / 1.5x),
- *     đồng bộ kim chạy Playhead trên biểu đồ Sóng âm và hỗ trợ Phát liên tiếp (Auto-Next).
- *
- * HƯỚNG PHÁT TRIỂN TIẾP:
- *   - Bổ sung phím tắt Spacebar để Play/Pause nhanh câu đang chọn.
+ * MODULE: components/OceanAudioPlayer.jsx
+ * Trình Phát Âm Thanh Pastel Ocean Đồng Bộ Sáng/Tối & Chống Phát Chồng
  * ============================================================================
  */
 
@@ -41,7 +33,6 @@ export default function OceanAudioPlayer({
   const [duration, setDuration] = useState(0);
   const [rateIdx, setRateIdx] = useState(0);
 
-  // Tự động tạm dừng nếu người dùng bấm phát ở một thẻ âm thanh khác trên trang
   useEffect(() => {
     const handleOtherPlay = (ev) => {
       if (ev.detail !== playerId && audioRef.current && !audioRef.current.paused) {
@@ -52,16 +43,13 @@ export default function OceanAudioPlayer({
     return () => window.removeEventListener('chaos-exclusive-play', handleOtherPlay);
   }, [playerId]);
 
-  // Kích hoạt phát tự động khi có câu mới tạo xong hoặc khi chạy chế độ "Phát liền mạch tất cả"
   useEffect(() => {
     const el = audioRef.current;
     if (!el || !src) return;
     if (autoPlay || playTrigger > 0) {
       window.dispatchEvent(new CustomEvent('chaos-exclusive-play', { detail: playerId }));
       el.currentTime = 0;
-      el.play().catch(() => {
-        // Trình duyệt có thể chặn autoplay nếu chưa tương tác
-      });
+      el.play().catch(() => {});
     }
   }, [src, autoPlay, playTrigger, playerId]);
 
@@ -136,9 +124,14 @@ export default function OceanAudioPlayer({
         type="button"
         className="ocean-play-btn"
         onClick={togglePlay}
+        aria-label={isPlaying ? 'Tạm dừng âm thanh' : 'Phát âm thanh'}
         title={isPlaying ? 'Tạm dừng' : 'Phát âm thanh'}
       >
-        {isPlaying ? <Pause size={compact ? 13 : 15} /> : <Play size={compact ? 13 : 15} style={{ marginLeft: '1px' }} />}
+        {isPlaying ? (
+          <Pause size={compact ? 13 : 15} />
+        ) : (
+          <Play size={compact ? 13 : 15} style={{ marginLeft: '1px' }} />
+        )}
       </button>
 
       <div className="ocean-seek-wrap">
@@ -162,7 +155,7 @@ export default function OceanAudioPlayer({
       </span>
 
       {!compact && (
-        <Volume2 size={14} color="#7dd3fc" style={{ flexShrink: 0, opacity: 0.8 }} />
+        <Volume2 size={15} style={{ color: 'var(--cs-primary-ink)', flexShrink: 0, opacity: 0.78 }} />
       )}
 
       <button
@@ -176,4 +169,3 @@ export default function OceanAudioPlayer({
     </div>
   );
 }
-

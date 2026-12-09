@@ -1,44 +1,59 @@
 /**
  * ============================================================================
- * MODULE: components/AudioVisualizer.jsx (Biểu đồ Dạng Sóng & Phổ Tần Số CHỈ XEM)
- * ĐÂY LÀ MODULE GÌ:
- *   Vẽ trực quan 2 biểu đồ kỹ thuật số độ nét cao (Retina DPI + ResizeObserver)
- *   tông Xanh Biển Nhẹ ở chế độ CHỈ QUAN SÁT (`pointer-events: none`):
- *   1. Biểu đồ Dạng sóng (Waveform Envelope): Biên độ [-1.0 .. +1.0] theo thời gian (s).
- *   2. Biểu đồ Phổ tần số (Frequency Spectrum): Phổ FFT (dBFS/Hz) & Ảnh phổ Ocean Heatmap.
+ * MODULE: components/AudioVisualizer.jsx
+ * Biểu đồ Dạng Sóng & Phổ Tần Số FFT / Spectrogram Tự Động Đổi Màu Sáng/Tối
  * ============================================================================
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { Activity, BarChart3, Eye } from 'lucide-react';
+import { Eye } from 'lucide-react';
+import { ChaoIcon } from './brand';
+import { useChaoTheme } from '../utils/theme';
 
-function oceanSpectrogramColor(normVal) {
+function pastelSpectrogramColor(normVal, isDark) {
   const t = Math.max(0, Math.min(1, normVal));
-  // Thang màu Đại dương khoa học: Xanh Đêm -> Xanh Biển -> Lam Sáng -> Ngọc Bích -> Trắng Băng
-  if (t < 0.30) {
-    const k = t / 0.30;
-    return [Math.round(7 + 5 * k), Math.round(15 + 55 * k), Math.round(28 + 88 * k)];
+  if (isDark) {
+    if (t < 0.30) {
+      const k = t / 0.30;
+      return [Math.round(18 + 18 * k), Math.round(26 + 52 * k), Math.round(41 + 78 * k)];
+    }
+    if (t < 0.65) {
+      const k = (t - 0.30) / 0.35;
+      return [Math.round(36 + 71 * k), Math.round(78 + 106 * k), Math.round(119 + 101 * k)];
+    }
+    if (t < 0.88) {
+      const k = (t - 0.65) / 0.23;
+      return [Math.round(107 + 61 * k), Math.round(184 + 46 * k), Math.round(220 - 13 * k)];
+    }
+    const k = (t - 0.88) / 0.12;
+    return [Math.round(168 + 76 * k), Math.round(230 + 18 * k), Math.round(207 + 43 * k)];
+  }
+
+  // Light Mode: Ice Pearl (#F1F6FA) -> Pastel Ocean (#8ECAE6) -> Ocean (#3A8BB5) -> Slate Navy (#2B3A55)
+  if (t < 0.28) {
+    const k = t / 0.28;
+    return [Math.round(241 - 46 * k), Math.round(246 - 20 * k), Math.round(250 - 8 * k)];
   }
   if (t < 0.62) {
-    const k = (t - 0.30) / 0.32;
-    return [Math.round(12 + 28 * k), Math.round(70 + 108 * k), Math.round(116 + 118 * k)];
+    const k = (t - 0.28) / 0.34;
+    return [Math.round(195 - 88 * k), Math.round(226 - 42 * k), Math.round(242 - 22 * k)];
   }
   if (t < 0.86) {
     const k = (t - 0.62) / 0.24;
-    return [Math.round(40 + 65 * k), Math.round(178 + 56 * k), Math.round(234 - 12 * k)];
+    return [Math.round(107 - 49 * k), Math.round(184 - 45 * k), Math.round(220 - 39 * k)];
   }
   const k = (t - 0.86) / 0.14;
-  return [Math.round(105 + 135 * k), Math.round(234 + 16 * k), Math.round(222 + 30 * k)];
+  return [Math.round(58 - 15 * k), Math.round(139 - 81 * k), Math.round(181 - 96 * k)];
 }
 
 export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
+  const { isDark } = useChaoTheme();
   const containerRef = useRef(null);
   const waveformCanvasRef = useRef(null);
   const spectrumCanvasRef = useRef(null);
   const [spectrumMode, setSpectrumMode] = useState('fft');
   const [canvasWidth, setCanvasWidth] = useState(0);
 
-  // Tự động cập nhật kích thước sắc nét khi người dùng thu phóng cửa sổ trình duyệt
   useEffect(() => {
     const el = containerRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -75,7 +90,11 @@ export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
     const plotH = height - padTop - padBottom;
     const midY = padTop + plotH / 2;
 
-    ctx.font = '10px JetBrains Mono, monospace';
+    const labelColor = isDark ? 'rgba(169, 188, 212, 0.85)' : 'rgba(91, 110, 138, 0.88)';
+    const gridColor = isDark ? 'rgba(142, 202, 230, 0.10)' : 'rgba(43, 58, 85, 0.08)';
+    const zeroColor = isDark ? 'rgba(142, 202, 230, 0.30)' : 'rgba(107, 184, 220, 0.45)';
+
+    ctx.font = '10px Cascadia Mono, Consolas, monospace';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
 
@@ -89,14 +108,14 @@ export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
 
     levels.forEach(({ v, label }) => {
       const y = midY - v * (plotH / 2);
-      ctx.strokeStyle = v === 0 ? 'rgba(125, 211, 252, 0.25)' : 'rgba(148, 163, 184, 0.10)';
+      ctx.strokeStyle = v === 0 ? zeroColor : gridColor;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(padLeft, y);
       ctx.lineTo(padLeft + plotW, y);
       ctx.stroke();
 
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.76)';
+      ctx.fillStyle = labelColor;
       ctx.fillText(label, padLeft - 6, y);
     });
 
@@ -105,14 +124,26 @@ export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
     const barW = Math.max(1.4, barStep * 0.68);
 
     const gradPlayed = ctx.createLinearGradient(0, padTop, 0, padTop + plotH);
-    gradPlayed.addColorStop(0, '#bae6fd');
-    gradPlayed.addColorStop(0.5, '#5eead4');
-    gradPlayed.addColorStop(1, '#bae6fd');
+    if (isDark) {
+      gradPlayed.addColorStop(0, '#F4B8A8');
+      gradPlayed.addColorStop(0.5, '#A8E6CF');
+      gradPlayed.addColorStop(1, '#F4B8A8');
+    } else {
+      gradPlayed.addColorStop(0, '#2B3A55');
+      gradPlayed.addColorStop(0.5, '#1F628A');
+      gradPlayed.addColorStop(1, '#2B3A55');
+    }
 
     const gradUnplayed = ctx.createLinearGradient(0, padTop, 0, padTop + plotH);
-    gradUnplayed.addColorStop(0, 'rgba(56, 189, 248, 0.88)');
-    gradUnplayed.addColorStop(0.5, 'rgba(14, 165, 233, 0.72)');
-    gradUnplayed.addColorStop(1, 'rgba(45, 212, 191, 0.85)');
+    if (isDark) {
+      gradUnplayed.addColorStop(0, 'rgba(142, 202, 230, 0.90)');
+      gradUnplayed.addColorStop(0.5, 'rgba(107, 184, 220, 0.72)');
+      gradUnplayed.addColorStop(1, 'rgba(168, 216, 234, 0.88)');
+    } else {
+      gradUnplayed.addColorStop(0, '#5BA7CE');
+      gradUnplayed.addColorStop(0.5, '#8ECAE6');
+      gradUnplayed.addColorStop(1, '#5BA7CE');
+    }
 
     for (let i = 0; i < wf.length; i++) {
       const x = padLeft + i * barStep;
@@ -127,7 +158,7 @@ export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
 
     if (playProgress > 0 && playProgress <= 1) {
       const px = padLeft + playProgress * plotW;
-      ctx.strokeStyle = '#f0f9ff';
+      ctx.strokeStyle = isDark ? '#F2F5FA' : '#2B3A55';
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.moveTo(px, padTop);
@@ -136,7 +167,7 @@ export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
     }
 
     const dur = analysisData.metrics?.duration_sec || 0;
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.78)';
+    ctx.fillStyle = labelColor;
     ctx.textBaseline = 'top';
     const ticks = isCompact ? 3 : 5;
     for (let t = 0; t <= ticks; t++) {
@@ -145,7 +176,7 @@ export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
       ctx.textAlign = t === 0 ? 'left' : t === ticks ? 'right' : 'center';
       ctx.fillText(`${(dur * frac).toFixed(2)}s`, x, padTop + plotH + 6);
     }
-  }, [analysisData, playProgress, canvasWidth]);
+  }, [analysisData, playProgress, canvasWidth, isDark]);
 
   // Vẽ Biểu đồ Phổ tần số FFT / Ảnh phổ Spectrogram
   useEffect(() => {
@@ -171,6 +202,9 @@ export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
     const plotH = height - padTop - padBottom;
     const nyquist = analysisData.nyquistHz || 12000;
 
+    const labelColor = isDark ? 'rgba(169, 188, 212, 0.85)' : 'rgba(91, 110, 138, 0.88)';
+    const gridColor = isDark ? 'rgba(142, 202, 230, 0.10)' : 'rgba(43, 58, 85, 0.08)';
+
     if (spectrumMode === 'fft' && analysisData.spectrum?.length) {
       const minDb = -85;
       const maxDb = 0;
@@ -179,19 +213,19 @@ export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
         return padTop + ((maxDb - clamped) / (maxDb - minDb)) * plotH;
       };
 
-      ctx.font = '10px JetBrains Mono, monospace';
+      ctx.font = '10px Cascadia Mono, Consolas, monospace';
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
       [0, -20, -40, -60, -80].forEach((db) => {
         const y = dbToY(db);
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.11)';
+        ctx.strokeStyle = gridColor;
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(padLeft, y);
         ctx.lineTo(padLeft + plotW, y);
         ctx.stroke();
 
-        ctx.fillStyle = 'rgba(148, 163, 184, 0.75)';
+        ctx.fillStyle = labelColor;
         ctx.fillText(`${db}dB`, padLeft - 6, y);
       });
 
@@ -201,21 +235,20 @@ export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
       ctx.textBaseline = 'top';
       freqTicks.forEach((f) => {
         const x = padLeft + (f / nyquist) * plotW;
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+        ctx.strokeStyle = gridColor;
         ctx.beginPath();
         ctx.moveTo(x, padTop);
         ctx.lineTo(x, padTop + plotH);
         ctx.stroke();
 
-        ctx.fillStyle = 'rgba(148, 163, 184, 0.78)';
+        ctx.fillStyle = labelColor;
         ctx.textAlign = f >= nyquist * 0.95 ? 'right' : 'center';
         ctx.fillText(f >= 1000 ? `${f / 1000}kHz` : `${f}Hz`, x, padTop + plotH + 5);
       });
 
       const spec = analysisData.spectrum;
 
-      // Đường bao đỉnh phổ (Peak Hold)
-      ctx.strokeStyle = 'rgba(125, 211, 252, 0.42)';
+      ctx.strokeStyle = isDark ? 'rgba(142, 202, 230, 0.42)' : 'rgba(58, 139, 181, 0.38)';
       ctx.lineWidth = 1.1;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
@@ -228,11 +261,16 @@ export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Vùng năng lượng phổ trung bình (Xanh Biển Nhẹ)
       const areaGrad = ctx.createLinearGradient(0, padTop, 0, padTop + plotH);
-      areaGrad.addColorStop(0, 'rgba(56, 189, 248, 0.44)');
-      areaGrad.addColorStop(0.55, 'rgba(14, 165, 233, 0.18)');
-      areaGrad.addColorStop(1, 'rgba(14, 165, 233, 0.02)');
+      if (isDark) {
+        areaGrad.addColorStop(0, 'rgba(142, 202, 230, 0.42)');
+        areaGrad.addColorStop(0.55, 'rgba(107, 184, 220, 0.16)');
+        areaGrad.addColorStop(1, 'rgba(107, 184, 220, 0.02)');
+      } else {
+        areaGrad.addColorStop(0, 'rgba(107, 184, 220, 0.45)');
+        areaGrad.addColorStop(0.6, 'rgba(142, 202, 230, 0.20)');
+        areaGrad.addColorStop(1, 'rgba(142, 202, 230, 0.03)');
+      }
 
       ctx.beginPath();
       spec.forEach((pt, idx) => {
@@ -247,7 +285,7 @@ export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
       ctx.fillStyle = areaGrad;
       ctx.fill();
 
-      ctx.strokeStyle = '#38bdf8';
+      ctx.strokeStyle = isDark ? '#8ECAE6' : '#2C7BA3';
       ctx.lineWidth = 1.8;
       ctx.beginPath();
       spec.forEach((pt, idx) => {
@@ -261,7 +299,7 @@ export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
       const centroid = analysisData.metrics?.spectral_centroid_hz || 0;
       if (centroid > 0 && centroid < nyquist) {
         const cx = padLeft + (centroid / nyquist) * plotW;
-        ctx.strokeStyle = 'rgba(45, 212, 191, 0.80)';
+        ctx.strokeStyle = isDark ? '#A8E6CF' : '#2A7D5F';
         ctx.lineWidth = 1.2;
         ctx.setLineDash([4, 2]);
         ctx.beginPath();
@@ -270,7 +308,7 @@ export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
         ctx.stroke();
         ctx.setLineDash([]);
 
-        ctx.fillStyle = '#5eead4';
+        ctx.fillStyle = isDark ? '#A8E6CF' : '#2A7D5F';
         ctx.textAlign = cx > padLeft + plotW - 95 ? 'right' : 'left';
         ctx.textBaseline = 'top';
         ctx.fillText(`Trọng tâm: ${centroid}Hz`, cx + (cx > padLeft + plotW - 95 ? -4 : 4), padTop + 2);
@@ -287,14 +325,14 @@ export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
         const col = sg[c];
         for (let b = 0; b < nBands; b++) {
           const y = padTop + plotH - ((b + 1) / nBands) * plotH;
-          const [r, g, bl] = oceanSpectrogramColor(col[b]);
+          const [r, g, bl] = pastelSpectrogramColor(col[b], isDark);
           ctx.fillStyle = `rgb(${r},${g},${bl})`;
           ctx.fillRect(x, y, cellW, cellH);
         }
       }
 
-      ctx.font = '10px JetBrains Mono, monospace';
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.80)';
+      ctx.font = '10px Cascadia Mono, Consolas, monospace';
+      ctx.fillStyle = labelColor;
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
       [0, 0.25, 0.5, 0.75, 1.0].forEach((bRatio) => {
@@ -312,16 +350,16 @@ export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
         ctx.fillText(`${(dur * frac).toFixed(2)}s`, x, padTop + plotH + 5);
       }
     }
-  }, [analysisData, spectrumMode, canvasWidth]);
+  }, [analysisData, spectrumMode, canvasWidth, isDark]);
 
   const isMobileCanvas = canvasWidth > 0 && canvasWidth < 440;
 
   return (
     <div ref={containerRef} style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
       <div className="chart-box">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem', marginBottom: '0.4rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.8rem', fontWeight: 600 }}>
-            <Activity size={15} color="#38bdf8" style={{ flexShrink: 0 }} />
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem', marginBottom: '0.45rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.82rem', fontWeight: 700, color: 'var(--cs-text)' }}>
+            <ChaoIcon name="waveform" width={16} style={{ color: 'var(--cs-primary-ink)' }} decorative />
             <span>Biểu đồ Dạng sóng (Waveform — Biên độ / Thời gian)</span>
           </div>
           <span className="readonly-badge">
@@ -344,15 +382,15 @@ export default function AudioVisualizer({ analysisData, playProgress = 0 }) {
             alignItems: 'center',
             flexWrap: 'wrap',
             gap: '0.5rem',
-            marginBottom: '0.4rem',
+            marginBottom: '0.45rem',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.8rem', fontWeight: 600 }}>
-            <BarChart3 size={15} color="#2dd4bf" style={{ flexShrink: 0 }} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.82rem', fontWeight: 700, color: 'var(--cs-text)' }}>
+            <ChaoIcon name="spectrum" width={16} style={{ color: 'var(--cs-primary-ink)' }} decorative />
             <span>
               {spectrumMode === 'fft'
                 ? 'Phổ Tần số Giọng nói (FFT — dBFS / Hz)'
-                : 'Ảnh Phổ Thời gian – Tần số (Ocean Spectrogram)'}
+                : 'Ảnh Phổ Thời gian – Tần số (Spectrogram)'}
             </span>
           </div>
 

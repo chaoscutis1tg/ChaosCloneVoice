@@ -1,48 +1,45 @@
 /**
  * ============================================================================
- * MODULE: layouts/DashboardLayout.jsx (Khung Điều Hướng & Phân Biệt 2 Bản Phát Hành)
- * ĐÂY LÀ MODULE GÌ:
- *   1. Tách biệt rõ 3 chế độ hiển thị:
- *      - `Bản Quản Trị & Phát Hành` (chỉ có trên máy Chủ sở hữu tại localhost).
- *      - `Bản Ứng Dụng • 1 Máy` (chạy App độc lập ChaoStudio.exe trên 1 máy, không LAN).
- *      - `Bản Web • Mạng LAN` (chạy trên trình duyệt Web, chia sẻ nhiều máy trong mạng LAN).
- *   2. Cho phép Chủ sở hữu bấm xem trước trực tiếp giao diện của cả 2 bản phát hành
- *      (`Xem Bản App 1 Máy` | `Xem Bản Web LAN`) ngay trên thanh Header.
+ * MODULE: layouts/DashboardLayout.jsx
+ * Khung Điều Hướng Sidebar Trái Pastel Fox v2 + Chuyển Giao diện Sáng/Tối
+ * & Phân Biệt 3 Chế Độ (Bản Quản Trị / Bản Ứng Dụng 1 Máy / Bản Web Mạng LAN)
  * ============================================================================
  */
 
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Mic2,
-  Settings,
-  KeyRound,
   ShieldCheck,
+  KeyRound,
   Lock,
-  Award,
   Loader2,
   Monitor,
   Globe,
   EyeOff,
 } from 'lucide-react';
+import { ChaoLogo, ChaoMascot, ChaoIcon } from '../components/brand';
 import { apiFetch, buildBrowserLegalAckKey } from '../services/api';
 import { attachGlobalVietnameseIme } from '../utils/vietnameseIme';
+import { useChaoTheme } from '../utils/theme';
 import LegalAndLicenseGate, { LegalTermsScrollModal } from '../components/LegalAndLicenseGate';
 import SellerAdmin from '../pages/SellerAdmin';
 
 const NAV_ITEMS = [
-  { path: '/', label: 'Phòng Thu Giọng AI', icon: Mic2 },
-  { path: '/settings', label: 'Cài đặt Hệ thống', icon: Settings },
+  { path: '/', label: 'Phòng thu giọng AI', iconName: 'waveform' },
+  { path: '/settings', label: 'Cài đặt hệ thống', iconName: 'settings' },
 ];
 
 export default function DashboardLayout({ children }) {
   const location = useLocation();
   const navigate = useNavigate();
+  const { theme, isDark, toggleTheme } = useChaoTheme();
+
   const [statusLoaded, setStatusLoaded] = useState(false);
   const [activeJob, setActiveJob] = useState(null);
   const [licenseInfo, setLicenseInfo] = useState(null);
   const [legalInfo, setLegalInfo] = useState(null);
   const [vendorContact, setVendorContact] = useState(null);
+  const [totalProfiles, setTotalProfiles] = useState(0);
   const [serverEditionInfo, setServerEditionInfo] = useState({
     deployment_mode: 'web_lan',
     lan_allowed: true,
@@ -50,6 +47,7 @@ export default function DashboardLayout({ children }) {
   });
   const [showLicenseModal, setShowLicenseModal] = useState(false);
   const [browserAckTick, setBrowserAckTick] = useState(0);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   // '' (chế độ thật) | 'desktop' (mô phỏng Bản App 1 Máy) | 'web_lan' (mô phỏng Bản Web LAN)
   const [previewEdition, setPreviewEdition] = useState('');
@@ -72,6 +70,7 @@ export default function DashboardLayout({ children }) {
       if (data.license) setLicenseInfo(data.license);
       if (data.legal) setLegalInfo(data.legal);
       if (data.vendor_contact) setVendorContact(data.vendor_contact);
+      if (typeof data.total_profiles === 'number') setTotalProfiles(data.total_profiles);
       setServerEditionInfo({
         deployment_mode: data.deployment_mode || 'web_lan',
         lan_allowed: Boolean(data.lan_allowed),
@@ -83,10 +82,20 @@ export default function DashboardLayout({ children }) {
     }
   }, []);
 
-  // Kích hoạt Bộ gõ Tiếng Việt chuẩn chính tả (Telex / VNI) toàn cục trên mọi ô nhập liệu của ứng dụng
+  // Kích hoạt Bộ gõ Tiếng Việt chuẩn chính tả (Telex / VNI) toàn cục
   useEffect(() => {
     return attachGlobalVietnameseIme();
   }, []);
+
+  // Tự đóng sidebar di động khi nhấn phím Escape
+  useEffect(() => {
+    if (!mobileSidebarOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setMobileSidebarOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileSidebarOpen]);
 
   useEffect(() => {
     let mounted = true;
@@ -100,6 +109,7 @@ export default function DashboardLayout({ children }) {
           if (data.license) setLicenseInfo(data.license);
           if (data.legal) setLegalInfo(data.legal);
           if (data.vendor_contact) setVendorContact(data.vendor_contact);
+          if (typeof data.total_profiles === 'number') setTotalProfiles(data.total_profiles);
           setServerEditionInfo({
             deployment_mode: data.deployment_mode || 'web_lan',
             lan_allowed: Boolean(data.lan_allowed),
@@ -216,49 +226,47 @@ export default function DashboardLayout({ children }) {
           ? 'License: Đã hết hạn • Nhập Key mới'
           : 'License: Chưa kích hoạt • Nhập Key';
 
+  const currentPageLabel = isOnSellerRoute
+    ? 'Phát hành & Cấp Key'
+    : location.pathname === '/settings'
+      ? 'Cài đặt hệ thống'
+      : 'Phòng thu giọng AI';
+
+  const handleOpenHistoryShortcut = () => {
+    setMobileSidebarOpen(false);
+    if (location.pathname !== '/') {
+      navigate('/');
+      setTimeout(() => {
+        window.dispatchEvent(new CustomEvent('chaostudio-open-history'));
+      }, 90);
+    } else {
+      window.dispatchEvent(new CustomEvent('chaostudio-open-history'));
+    }
+  };
+
   return (
     <div className="app-shell">
       {/* Thanh báo hiệu khi Chủ sở hữu đang xem trước 1 trong 2 Bản Phát Hành */}
       {isSimulatingCustomer && (
-        <div
-          style={{
-            background: 'linear-gradient(90deg, rgba(14, 165, 233, 0.22), rgba(45, 212, 191, 0.18))',
-            borderBottom: '1px solid rgba(56, 189, 248, 0.38)',
-            padding: '0.38rem 1rem',
-            display: 'flex',
-            justifyContent: 'center',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: '0.55rem',
-            fontSize: '0.75rem',
-            color: '#e0f2fe',
-          }}
-        >
+        <div className="cs-preview-banner">
           <span>
-            Đang xem trước giao diện:{' '}
-            <strong style={{ color: '#5eead4' }}>
+            Đang mô phỏng giao diện khách hàng:{' '}
+            <strong>
               {previewEdition === 'desktop'
-                ? 'Bản Ứng Dụng Desktop (Chỉ 1 Máy • Đã khóa & ẩn mạng LAN)'
-                : 'Bản Web Phòng Thu (Mở chia sẻ nhiều máy qua Mạng LAN)'}
+                ? 'Bản Ứng Dụng Desktop (Chỉ 1 Máy • Ẩn mạng LAN)'
+                : 'Bản Web Phòng Thu (Chia sẻ nhiều máy qua Mạng LAN)'}
             </strong>
           </span>
 
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
             <button
               type="button"
               onClick={() =>
                 broadcastPreviewMode(previewEdition === 'desktop' ? 'web_lan' : 'desktop')
               }
               className="tag-pill"
-              style={{
-                fontSize: '0.7rem',
-                padding: '0.15rem 0.55rem',
-                background: 'rgba(14, 165, 233, 0.18)',
-                borderColor: 'rgba(56, 189, 248, 0.45)',
-                color: '#bae6fd',
-              }}
             >
-              {previewEdition === 'desktop' ? <Globe size={11} /> : <Monitor size={11} />}
+              {previewEdition === 'desktop' ? <Globe size={12} /> : <Monitor size={12} />}
               <span>
                 {previewEdition === 'desktop'
                   ? 'Chuyển xem Bản Web LAN'
@@ -271,16 +279,13 @@ export default function DashboardLayout({ children }) {
               onClick={() => broadcastPreviewMode('')}
               className="tag-pill"
               style={{
-                fontSize: '0.7rem',
-                padding: '0.15rem 0.6rem',
-                background: 'rgba(16, 185, 129, 0.24)',
-                borderColor: 'rgba(52, 211, 153, 0.55)',
-                color: '#ffffff',
-                fontWeight: 600,
+                background: 'var(--cs-success-surface)',
+                borderColor: 'color-mix(in srgb, var(--cs-success) 45%, var(--cs-border))',
+                color: 'var(--cs-success)',
               }}
             >
-              <EyeOff size={11} />
-              <span>Về Bản Quản Trị</span>
+              <EyeOff size={12} />
+              <span>Thoát xem thử • Về Bản Quản Trị</span>
             </button>
           </div>
         </div>
@@ -307,255 +312,323 @@ export default function DashboardLayout({ children }) {
         />
       )}
 
-      <header className="top-navbar">
-        <div className="brand-group">
+      <div className="cs-app-layout">
+        {/* Scrim nền mờ cho Sidebar trên màn hình nhỏ */}
+        {mobileSidebarOpen && (
           <div
-            className="brand-badge"
-            style={{
-              width: '36px',
-              height: '36px',
-              padding: 0,
-              background: 'transparent',
-              boxShadow: '0 4px 14px rgba(14, 165, 233, 0.28)',
-              overflow: 'hidden',
-            }}
-          >
-            <img
-              src="/logo-icon.png"
-              alt="ChaoStudio"
-              style={{ width: '36px', height: '36px', display: 'block' }}
-            />
+            className="cs-mobile-sidebar-scrim"
+            onClick={() => setMobileSidebarOpen(false)}
+            aria-hidden="true"
+          />
+        )}
+
+        {/* THANH ĐIỀU HƯỚNG SIDEBAR DỌC BÊN TRÁI (CHUẨN PASTEL FOX KIT V2) */}
+        <aside
+          className={`cs-sidebar ${mobileSidebarOpen ? 'mobile-open' : ''}`}
+          aria-label="Điều hướng chính ChaoStudio"
+        >
+          <Link to="/" className="cs-sidebar-brand" title="Trang chủ Phòng thu ChaoStudio">
+            <ChaoLogo theme={theme} variant="horizontal" width={168} />
+          </Link>
+
+          {/* Thẻ Phiên Bản (Bản Quản Trị / Bản App 1 Máy / Bản Web LAN) */}
+          <div className="cs-edition-card">
+            <div className="cs-edition-icon" aria-hidden="true">
+              {effectiveIsPublisher ? (
+                <ChaoIcon name="shield" width={19} decorative />
+              ) : effectiveCustomerBadge.includes('1 Máy') ? (
+                <ChaoIcon name="desktop" width={19} decorative />
+              ) : (
+                <ChaoIcon name="globe" width={19} decorative />
+              )}
+            </div>
+            <div className="cs-edition-meta">
+              <strong>
+                {!statusLoaded
+                  ? 'Đang kết nối...'
+                  : effectiveIsPublisher
+                    ? 'Bản Quản Trị'
+                    : effectiveCustomerBadge}
+              </strong>
+              <small>
+                {effectiveIsPublisher
+                  ? 'Chủ sở hữu & Phát hành'
+                  : effectiveCustomerBadge.includes('1 Máy')
+                    ? 'Chạy độc lập trên máy'
+                    : 'Phòng thu mạng nội bộ'}
+              </small>
+            </div>
           </div>
-          <span className="brand-title">ChaoStudio</span>
 
-          {/* Nhãn phân biệt phiên bản */}
-          {statusLoaded &&
-            (effectiveIsPublisher ? (
-              <span
-                className="brand-version"
-                style={{
-                  color: '#5eead4',
-                  borderColor: 'rgba(45, 212, 191, 0.42)',
-                  background: 'rgba(45, 212, 191, 0.12)',
-                  fontWeight: 600,
-                }}
-                title="Phiên bản Quản trị của Chủ sở hữu: Có quyền cấp Key và xuất cả 2 bản phát hành (App 1 Máy & Web LAN)"
-              >
-                Bản Quản Trị
-              </span>
-            ) : (
-              <span
-                className="brand-version"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.28rem',
-                  color: effectiveCustomerBadge.includes('1 Máy') ? '#99f6e4' : '#bae6fd',
-                  borderColor: effectiveCustomerBadge.includes('1 Máy')
-                    ? 'rgba(45, 212, 191, 0.35)'
-                    : 'rgba(56, 189, 248, 0.35)',
-                  background: effectiveCustomerBadge.includes('1 Máy')
-                    ? 'rgba(45, 212, 191, 0.11)'
-                    : 'rgba(14, 165, 233, 0.11)',
-                }}
-              >
-                {effectiveCustomerBadge.includes('1 Máy') ? (
-                  <Monitor size={11} />
-                ) : (
-                  <Globe size={11} />
-                )}
-                <span>{effectiveCustomerBadge}</span>
-              </span>
-            ))}
-
-          {/* 2 Nút Xem trước nhanh 2 Bản Phát Hành ngay trên Header của Admin */}
+          {/* Nút xem thử nhanh 2 bản phát hành dành riêng cho Admin */}
           {statusLoaded && effectiveIsPublisher && (
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.32rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.36rem' }}>
               <button
                 type="button"
                 onClick={() => broadcastPreviewMode('desktop')}
                 className="tag-pill"
-                style={{
-                  fontSize: '0.68rem',
-                  padding: '0.17rem 0.52rem',
-                  color: '#99f6e4',
-                  borderColor: 'rgba(45, 212, 191, 0.32)',
-                  background: 'rgba(45, 212, 191, 0.08)',
-                }}
-                title="Xem thử giao diện Bản Ứng Dụng Cá Nhân (Chỉ 1 Máy, ẩn chia sẻ LAN)"
+                style={{ justifyContent: 'center', padding: '0.32rem 0.4rem', fontSize: '0.71rem' }}
+                title="Xem thử giao diện Bản Ứng Dụng 1 Máy"
               >
-                <Monitor size={11} />
-                <span>Xem App (1 Máy)</span>
+                <Monitor size={12} />
+                <span>Xem App</span>
               </button>
-
               <button
                 type="button"
                 onClick={() => broadcastPreviewMode('web_lan')}
                 className="tag-pill"
-                style={{
-                  fontSize: '0.68rem',
-                  padding: '0.17rem 0.5rem',
-                  color: '#7dd3fc',
-                  borderColor: 'rgba(56, 189, 248, 0.32)',
-                  background: 'rgba(14, 165, 233, 0.08)',
-                }}
-                title="Xem thử giao diện Bản Web Phòng Thu (Dùng chung nhiều máy qua Mạng LAN)"
+                style={{ justifyContent: 'center', padding: '0.32rem 0.4rem', fontSize: '0.71rem' }}
+                title="Xem thử giao diện Bản Web Mạng LAN"
               >
-                <Globe size={11} />
-                <span>Xem Web (LAN)</span>
+                <Globe size={12} />
+                <span>Xem Web</span>
               </button>
             </div>
           )}
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
-          {isUnlocked && activeJob && (
-            <Link to="/" className="nav-running-pill" title="Nhấn để quay về xem tiến trình tạo giọng đang chạy ngầm">
-              <span className="mini-eq" aria-hidden="true">
-                <span />
-                <span />
-                <span />
-                <span />
-              </span>
-              <span>
-                Đang xử lý:{' '}
-                {activeJob.total_items > 1
-                  ? `Câu ${activeJob.current_index || activeJob.completed_items + 1}/${activeJob.total_items}`
-                  : activeJob.voice_label || 'Giọng AI'}
-              </span>
-            </Link>
-          )}
 
           {(isUnlocked || effectiveIsPublisher) && (
-            <nav className="top-nav-links">
-              {isUnlocked &&
-                NAV_ITEMS.map((item) => {
-                  const IconComponent = item.icon;
-                  const isActive = location.pathname === item.path;
-                  return (
-                    <Link
-                      key={item.path}
-                      to={item.path}
-                      className={`top-nav-item ${isActive ? 'active' : ''}`}
-                    >
-                      <IconComponent size={15} />
-                      <span>{item.label}</span>
-                    </Link>
-                  );
-                })}
+            <>
+              <div className="cs-nav-section-label">Điều hướng ứng dụng</div>
+              <nav className="cs-sidebar-nav">
+                {isUnlocked &&
+                  NAV_ITEMS.map((item) => {
+                    const isActive = location.pathname === item.path;
+                    return (
+                      <Link
+                        key={item.path}
+                        to={item.path}
+                        onClick={() => setMobileSidebarOpen(false)}
+                        className={`cs-nav-link ${isActive ? 'active' : ''}`}
+                      >
+                        <ChaoIcon name={item.iconName} width={19} decorative />
+                        <span>{item.label}</span>
+                        {isActive && <span className="cs-nav-dot" aria-hidden="true" />}
+                      </Link>
+                    );
+                  })}
 
-              {effectiveIsPublisher && (
-                <Link
-                  to="/seller"
-                  className={`top-nav-item ${location.pathname === '/seller' ? 'active' : ''}`}
-                  title="Cấp License Key & Xuất riêng 2 bộ cài: Bản App 1 Máy và Bản Web Mạng LAN"
-                >
-                  <Award size={15} />
-                  <span>Phát hành & Cấp Key</span>
-                </Link>
-              )}
-            </nav>
+                {effectiveIsPublisher && (
+                  <Link
+                    to="/seller"
+                    onClick={() => setMobileSidebarOpen(false)}
+                    className={`cs-nav-link ${location.pathname === '/seller' ? 'active' : ''}`}
+                    title="Cấp License Key & Xuất riêng 2 bộ cài Bản App 1 Máy và Bản Web Mạng LAN"
+                  >
+                    <ChaoIcon name="key" width={19} decorative />
+                    <span>Phát hành & Cấp Key</span>
+                    {location.pathname === '/seller' && <span className="cs-nav-dot" aria-hidden="true" />}
+                  </Link>
+                )}
+              </nav>
+            </>
           )}
 
-          {/* Nút LICENSE cố định nổi bật trên Header */}
-          <button
-            type="button"
-            onClick={() => setShowLicenseModal(true)}
-            className="btn-secondary"
-            style={{
-              padding: '0.42rem 0.85rem',
-              fontSize: '0.78rem',
-              fontWeight: 600,
-              borderRadius: '999px',
-              background: isUnlocked
-                ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(45, 212, 191, 0.10))'
-                : 'linear-gradient(135deg, rgba(245, 158, 11, 0.18), rgba(217, 119, 6, 0.10))',
-              borderColor: isUnlocked
-                ? 'rgba(52, 211, 153, 0.48)'
-                : 'rgba(251, 191, 36, 0.50)',
-              boxShadow: isUnlocked
-                ? '0 2px 10px rgba(16, 185, 129, 0.12)'
-                : '0 2px 12px rgba(245, 158, 11, 0.14)',
-              color: isUnlocked ? '#6ee7b7' : '#fde68a',
-            }}
-            title={
-              isUnlocked
-                ? `Bản quyền: ${licenseInfo?.customer_name || 'Đã kích hoạt'} — Nhấn để xem thông tin hoặc đổi/gỡ Key`
-                : 'Nhấn để nhập Mã Bản Quyền (License Key) mở khóa phần mềm'
-            }
-          >
-            <span
-              style={{
-                width: '7px',
-                height: '7px',
-                borderRadius: '50%',
-                background: isUnlocked ? '#34d399' : '#fbbf24',
-                boxShadow: isUnlocked
-                  ? '0 0 8px rgba(52, 211, 153, 0.8)'
-                  : '0 0 8px rgba(251, 191, 36, 0.8)',
-                flexShrink: 0,
-              }}
-            />
-            {isUnlocked ? (
-              <ShieldCheck size={14} color="#34d399" />
-            ) : statusLoaded ? (
-              <KeyRound size={14} color="#fbbf24" />
-            ) : (
-              <Lock size={14} color="#7dd3fc" />
-            )}
-            <span>{headerLicenseLabel}</span>
-          </button>
-        </div>
-      </header>
+          {isUnlocked && (
+            <>
+              <div className="cs-nav-section-label">Tiện ích phòng thu</div>
+              <div className="cs-sidebar-nav">
+                <button
+                  type="button"
+                  onClick={handleOpenHistoryShortcut}
+                  className="cs-nav-link"
+                  title="Mở ngăn Lịch sử 20 phiên tạo giọng gần nhất"
+                >
+                  <ChaoIcon name="history" width={19} decorative />
+                  <span>Lịch sử bản thu</span>
+                </button>
 
-      <main className="page-container">
-        {!statusLoaded ? (
-          <div
-            className="studio-card"
-            style={{
-              maxWidth: '480px',
-              margin: '3.5rem auto',
-              padding: '1.6rem',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '0.7rem',
-              color: '#bae6fd',
-              fontSize: '0.88rem',
-            }}
-          >
-            <Loader2 size={18} className="loader" color="#38bdf8" />
-            <span>Đang kết nối & kiểm tra bản quyền ChaoStudio...</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileSidebarOpen(false);
+                    setShowLicenseModal(true);
+                  }}
+                  className="cs-nav-link"
+                  title="Xem thông tin Mã Thiết Bị, thời hạn Key & Điều khoản pháp lý"
+                >
+                  <ChaoIcon name="shield" width={19} decorative />
+                  <span>Bản quyền & Pháp lý</span>
+                  {totalProfiles > 0 && (
+                    <span className="cs-nav-badge" title="Số giọng hiện có trên máy">
+                      {totalProfiles} giọng
+                    </span>
+                  )}
+                </button>
+              </div>
+            </>
+          )}
+
+          <div className="cs-sidebar-spacer" />
+
+          {/* Thẻ Linh vật Cáo Chao góc dưới Sidebar */}
+          <div className="cs-sidebar-mascot-card">
+            <ChaoMascot
+              state={activeJob ? 'listening' : 'welcome'}
+              theme={theme}
+              width={56}
+              height={56}
+              decorative
+            />
+            <div style={{ minWidth: 0 }}>
+              <strong>Mỗi giọng nói, một dấu ấn.</strong>
+              <p>Xử lý cục bộ an toàn 100% trên thiết bị của bạn.</p>
+            </div>
           </div>
-        ) : isOnSellerRoute ? (
-          <SellerAdmin licenseInfo={licenseInfo} onLicenseUpdated={syncGlobalStatus} />
-        ) : needsMandatoryLegalScrollModal ? (
-          <div
-            className="studio-card"
-            style={{
-              maxWidth: '520px',
-              margin: '3.5rem auto',
-              padding: '1.6rem',
-              textAlign: 'center',
-              color: '#bae6fd',
-              fontSize: '0.84rem',
-              lineHeight: 1.55,
-            }}
-          >
-            Vui lòng đọc hết nội dung và xác nhận <strong>Điều khoản Dịch vụ & Tuyên bố Miễn trừ Trách nhiệm</strong> trên hộp thoại đang mở để truy cập Phòng Thu.
+
+          <div className="cs-sidebar-foot">
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.38rem' }}>
+              <span
+                style={{
+                  width: 6,
+                  height: 6,
+                  borderRadius: '50%',
+                  background: isUnlocked ? 'var(--cs-success)' : 'var(--cs-warning)',
+                }}
+              />
+              <span>ChaoStudio v2.0</span>
+            </span>
+            <span>Pastel Fox</span>
           </div>
-        ) : !isUnlocked ? (
-          <LegalAndLicenseGate
-            license={effectiveLicense}
-            legal={legalInfo}
-            vendorContact={vendorContact}
-            inlineLock
-            onStateUpdated={syncGlobalStatus}
-          />
-        ) : (
-          children
-        )}
-      </main>
+        </aside>
+
+        {/* KHUNG NỘI DUNG CHÍNH BÊN PHẢI */}
+        <div className="cs-main-shell">
+          <header className="cs-topbar">
+            <div className="cs-topbar-left">
+              <button
+                type="button"
+                className="cs-mobile-menu-btn"
+                onClick={() => setMobileSidebarOpen((v) => !v)}
+                aria-label="Mở menu điều hướng"
+              >
+                <ChaoIcon name={mobileSidebarOpen ? 'close' : 'menu'} width={20} decorative />
+              </button>
+
+              <div className="cs-breadcrumb">
+                <span>ChaoStudio</span>
+                <span style={{ opacity: 0.45 }}>/</span>
+                <strong>{currentPageLabel}</strong>
+              </div>
+            </div>
+
+            <div className="cs-topbar-actions">
+              {isUnlocked && activeJob && (
+                <Link
+                  to="/"
+                  className="nav-running-pill"
+                  title="Nhấn để quay về xem tiến trình tạo giọng đang chạy"
+                >
+                  <span className="mini-eq" aria-hidden="true">
+                    <span />
+                    <span />
+                    <span />
+                    <span />
+                  </span>
+                  <span>
+                    Đang xử lý:{' '}
+                    {activeJob.total_items > 1
+                      ? `Câu ${activeJob.current_index || activeJob.completed_items + 1}/${activeJob.total_items}`
+                      : activeJob.voice_label || 'Giọng AI'}
+                  </span>
+                </Link>
+              )}
+
+              {/* Nút chuyển chế độ Sáng / Tối */}
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="cs-theme-btn"
+                aria-label={isDark ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối'}
+                title={isDark ? 'Chuyển sang giao diện Sáng dịu mắt (Trắng Ngọc Trai)' : 'Chuyển sang giao diện Tối (Xanh Navy)'}
+              >
+                <ChaoIcon name={isDark ? 'sun' : 'moon'} width={17} decorative />
+                <span>{isDark ? 'Sáng' : 'Tối'}</span>
+              </button>
+
+              {/* Nút LICENSE cố định nổi bật trên Topbar */}
+              <button
+                type="button"
+                onClick={() => setShowLicenseModal(true)}
+                className={`cs-license-pill ${isUnlocked ? 'valid' : 'locked'}`}
+                title={
+                  isUnlocked
+                    ? `Bản quyền: ${licenseInfo?.customer_name || 'Đã kích hoạt'} — Nhấn để xem thông tin hoặc đổi/gia hạn Key`
+                    : 'Nhấn để nhập Mã Bản Quyền (License Key) mở khóa phần mềm'
+                }
+              >
+                {isUnlocked ? (
+                  <ShieldCheck size={15} />
+                ) : statusLoaded ? (
+                  <KeyRound size={15} />
+                ) : (
+                  <Lock size={15} />
+                )}
+                <span>{headerLicenseLabel}</span>
+              </button>
+            </div>
+          </header>
+
+          <main className="page-container">
+            {!statusLoaded ? (
+              <div
+                className="studio-card"
+                style={{
+                  maxWidth: '460px',
+                  margin: '4rem auto',
+                  padding: '1.8rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '0.85rem',
+                  textAlign: 'center',
+                }}
+              >
+                <ChaoMascot state="loading" theme={theme} width={96} height={96} loading="eager" />
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', fontWeight: 600 }}>
+                  <Loader2 size={17} className="loader" style={{ color: 'var(--cs-primary)' }} />
+                  <span>Đang khởi động & kiểm tra bản quyền ChaoStudio...</span>
+                </div>
+              </div>
+            ) : isOnSellerRoute ? (
+              <SellerAdmin licenseInfo={licenseInfo} onLicenseUpdated={syncGlobalStatus} />
+            ) : needsMandatoryLegalScrollModal ? (
+              <div
+                className="studio-card"
+                style={{
+                  maxWidth: '520px',
+                  margin: '3.5rem auto',
+                  padding: '1.75rem',
+                  textAlign: 'center',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: '0.75rem',
+                }}
+              >
+                <ChaoMascot state="thinking" theme={theme} width={110} height={110} />
+                <p style={{ fontSize: '0.88rem', color: 'var(--cs-text-muted)', lineHeight: 1.6 }}>
+                  Vui lòng kéo đọc hết nội dung và xác nhận{' '}
+                  <strong style={{ color: 'var(--cs-text)' }}>
+                    Điều khoản Dịch vụ & Tuyên bố Miễn trừ Trách nhiệm
+                  </strong>{' '}
+                  trên hộp thoại đang mở để truy cập Phòng thu.
+                </p>
+              </div>
+            ) : !isUnlocked ? (
+              <LegalAndLicenseGate
+                license={effectiveLicense}
+                legal={legalInfo}
+                vendorContact={vendorContact}
+                inlineLock
+                onStateUpdated={syncGlobalStatus}
+              />
+            ) : (
+              children
+            )}
+          </main>
+        </div>
+      </div>
     </div>
   );
 }

@@ -1,19 +1,12 @@
 /**
  * ============================================================================
- * MODULE: components/VoiceSelector.jsx (Quản lý Kho Giọng Chuyên Sâu & Thu Micro)
- * ĐÂY LÀ MODULE GÌ:
- *   Trung tâm quản lý toàn diện Kho Giọng nhân vật (`samples/`):
- *   - Lọc nhanh nhân vật theo Nhóm thẻ (`Tất cả`, `Nam`, `Nữ`, `Dẫn chuyện`, `Cổ trang`, `NPC`)
- *     kết hợp ô tìm kiếm tức thì.
- *   - Xem Sóng & Phổ mẫu gốc, xem/chỉnh sửa chính xác Lời mẫu gốc (`ref_text`).
- *   - Quản lý chuyên sâu: Đổi tên nhân vật, Gắn nhóm thẻ, Xóa sắc thái lẻ hoặc Xóa nhân vật.
- *   - Thêm giọng mới bằng Tải file âm thanh (.wav/.mp3) HOẶC Thu âm trực tiếp từ Micro trên Web.
+ * MODULE: components/VoiceSelector.jsx
+ * Bước 01: Chọn Giọng, Sắc Thái & Thêm Giọng Mới (Pastel Fox v2)
  * ============================================================================
  */
 
 import { useRef, useState, useCallback } from 'react';
 import {
-  FolderOpen,
   UploadCloud,
   Save,
   Loader2,
@@ -28,7 +21,10 @@ import {
   ShieldCheck,
   AlertTriangle,
 } from 'lucide-react';
+import { ChaoIcon } from './brand';
+import { chaoAsset } from './brand/assetPaths';
 import { apiFetch, EMOTION_OPTIONS, VOICE_CATEGORY_OPTIONS } from '../services/api';
+import { useChaoTheme } from '../utils/theme';
 import VoiceMicRecorder from './VoiceMicRecorder';
 
 export default function VoiceSelector({
@@ -60,6 +56,7 @@ export default function VoiceSelector({
   connected,
   licenseInfo,
 }) {
+  const { theme } = useChaoTheme();
   const fileInputRef = useRef(null);
   const profileKeys = Object.keys(profiles);
   const existingNormSet = new Set(profileKeys.map((k) => k.trim().toLowerCase()));
@@ -69,7 +66,7 @@ export default function VoiceSelector({
       : [];
   const [searchTerm, setSearchTerm] = useState('');
   const [activeCategory, setActiveCategory] = useState('all');
-  const [addSourceMode, setAddSourceMode] = useState('upload'); // 'upload' | 'mic'
+  const [addSourceMode, setAddSourceMode] = useState('upload');
 
   const filteredProfileKeys = profileKeys.filter((k) => {
     const matchCat =
@@ -79,7 +76,6 @@ export default function VoiceSelector({
     return matchCat && matchSearch;
   });
 
-  // Quản lý khung Xem / Sửa Lời Mẫu Gốc (`ref_text`)
   const [showTranscriptEditor, setShowTranscriptEditor] = useState(false);
   const [refTranscript, setRefTranscript] = useState('');
   const [isCustomTranscript, setIsCustomTranscript] = useState(false);
@@ -88,16 +84,14 @@ export default function VoiceSelector({
   const [transcriptSavedDone, setTranscriptSavedDone] = useState(false);
   const [transcriptError, setTranscriptError] = useState('');
 
-  // Quản lý khung Đổi tên / Phân nhóm / Xóa nhân vật
   const [showManageDrawer, setShowManageDrawer] = useState(false);
   const [renameInput, setRenameInput] = useState('');
   const [categoryInput, setCategoryInput] = useState('');
   const [isMutatingProfile, setIsMutatingProfile] = useState(false);
   const [manageFeedback, setManageFeedback] = useState('');
   const [manageError, setManageError] = useState('');
-  const [confirmDeleteScope, setConfirmDeleteScope] = useState(''); // '' | 'emotion' | 'profile'
+  const [confirmDeleteScope, setConfirmDeleteScope] = useState('');
 
-  // Chấm điểm Chất lượng Mẫu Giọng tự động (0-100 điểm) khi tải file hoặc thu Micro
   const [sampleReport, setSampleReport] = useState(null);
   const [isEvaluatingSample, setIsEvaluatingSample] = useState(false);
 
@@ -269,15 +263,16 @@ export default function VoiceSelector({
     : 0;
 
   return (
-    <div className="studio-card" style={{ padding: '0.95rem 1.1rem' }}>
-      <div className="section-header" style={{ marginBottom: '0.68rem' }}>
+    <div className="studio-card">
+      <div className="section-header" style={{ marginBottom: '0.75rem' }}>
         <div className="section-title">
-          <span className="step-badge">1</span>
-          {isCreatingProfile ? (
-            <UploadCloud key="up" size={15} color="#38bdf8" />
-          ) : (
-            <FolderOpen key="dir" size={15} color="#38bdf8" />
-          )}
+          <span className="step-badge">01</span>
+          <ChaoIcon
+            name={isCreatingProfile ? 'voice-add' : 'voice-library'}
+            width={18}
+            style={{ color: 'var(--cs-primary-ink)' }}
+            decorative
+          />
           <span>Chọn Giọng & Sắc Thái</span>
         </div>
 
@@ -300,9 +295,9 @@ export default function VoiceSelector({
       </div>
 
       {!isCreatingProfile ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.58rem' }}>
-          {/* Thanh lọc Nhóm thẻ nhân vật (Tất cả / Nam / Nữ / Dẫn chuyện / Cổ trang / NPC) */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.28rem' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+          {/* Thanh lọc Nhóm thẻ nhân vật */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.32rem' }}>
             {VOICE_CATEGORY_OPTIONS.map((cat) => {
               const count =
                 cat.id === 'all'
@@ -327,12 +322,12 @@ export default function VoiceSelector({
                   }}
                   className="tag-pill"
                   style={{
-                    fontSize: '0.69rem',
-                    padding: '0.16rem 0.5rem',
-                    background: isAct ? 'rgba(14, 165, 233, 0.24)' : 'rgba(12, 22, 38, 0.72)',
-                    borderColor: isAct ? 'rgba(56, 189, 248, 0.52)' : 'rgba(56, 189, 248, 0.14)',
-                    color: isAct ? '#f0f9ff' : '#94a3b8',
-                    fontWeight: isAct ? 600 : 400,
+                    fontSize: '0.72rem',
+                    padding: '0.2rem 0.56rem',
+                    background: isAct ? 'var(--cs-primary-soft)' : 'var(--cs-well-bg)',
+                    borderColor: isAct ? 'var(--cs-primary)' : 'var(--cs-border)',
+                    color: isAct ? 'var(--cs-primary-ink)' : 'var(--cs-text-muted)',
+                    fontWeight: isAct ? 700 : 500,
                   }}
                 >
                   {cat.label}
@@ -342,16 +337,16 @@ export default function VoiceSelector({
             })}
           </div>
 
-          {profileKeys.length > 6 && (
+          {profileKeys.length > 5 && (
             <div style={{ position: 'relative' }}>
               <Search
-                size={13}
-                color="#94a3b8"
+                size={14}
                 style={{
                   position: 'absolute',
-                  left: '0.68rem',
+                  left: '0.75rem',
                   top: '50%',
                   transform: 'translateY(-50%)',
+                  color: 'var(--cs-text-subtle)',
                   pointerEvents: 'none',
                 }}
               />
@@ -374,59 +369,59 @@ export default function VoiceSelector({
                     }
                   }
                 }}
-                placeholder={`Tìm nhanh trong ${filteredProfileKeys.length} nhân vật (VD: Lạc Long Quân, Độ Mixi...)`}
+                placeholder={`Tìm nhanh trong ${profileKeys.length} nhân vật...`}
                 className="control-input"
                 style={{
-                  height: '33px',
-                  fontSize: '0.78rem',
-                  paddingLeft: '1.95rem',
-                  paddingRight: searchTerm ? '1.9rem' : '0.7rem',
+                  minHeight: '38px',
+                  fontSize: '0.82rem',
+                  paddingLeft: '2.1rem',
+                  paddingRight: searchTerm ? '2.1rem' : '0.8rem',
                 }}
               />
               {searchTerm && (
                 <button
                   type="button"
                   onClick={() => setSearchTerm('')}
+                  aria-label="Xóa từ khóa tìm kiếm"
                   style={{
                     position: 'absolute',
-                    right: '0.5rem',
+                    right: '0.55rem',
                     top: '50%',
                     transform: 'translateY(-50%)',
                     background: 'transparent',
                     border: 'none',
-                    color: '#94a3b8',
+                    color: 'var(--cs-text-subtle)',
                     cursor: 'pointer',
                     display: 'flex',
                   }}
                   title="Xóa tìm kiếm"
                 >
-                  <X size={13} />
+                  <X size={14} />
                 </button>
               )}
             </div>
           )}
 
-          <div className="responsive-2col" style={{ gap: '0.6rem' }}>
+          <div className="responsive-2col" style={{ gap: '0.65rem' }}>
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.35rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.35rem', marginBottom: '0.36rem' }}>
                 <label className="field-label" style={{ marginBottom: 0 }}>
                   Nhân vật ({filteredProfileKeys.length})
                 </label>
                 {licenseInfo?.allowed_voices_mode === 'selected' && (
                   <span
                     style={{
-                      fontSize: '0.66rem',
-                      color: '#5eead4',
-                      fontWeight: 600,
+                      fontSize: '0.7rem',
+                      color: 'var(--cs-primary-ink)',
+                      fontWeight: 700,
                     }}
                     title="Danh sách giọng đã được mở theo phạm vi phân quyền của License Key hiện tại"
                   >
-                    Theo quyền Key ({profileKeys.length})
+                    Theo Key ({profileKeys.length})
                   </span>
                 )}
               </div>
               <select
-                style={{ marginTop: '0.26rem' }}
                 value={filteredProfileKeys.includes(selectedProfile) ? selectedProfile : (filteredProfileKeys[0] || '')}
                 onChange={(e) => {
                   const nextProf = e.target.value;
@@ -445,7 +440,7 @@ export default function VoiceSelector({
                       ? connected
                         ? '(Chưa có nhân vật)'
                         : '(Đang tải kho giọng...)'
-                      : '(Chưa có nhân vật trong nhóm này)'}
+                      : '(Không khớp bộ lọc)'}
                   </option>
                 ) : (
                   filteredProfileKeys.map((p) => (
@@ -484,78 +479,113 @@ export default function VoiceSelector({
             </div>
           </div>
 
+          {/* Trường hợp 1: Key cấp giọng mới trên bản .EXE cũ */}
           {profileKeys.length > 0 && missingKeyVoices.length > 0 && connected && (
             <div
               style={{
-                padding: '0.52rem 0.72rem',
-                borderRadius: '8px',
-                background: 'rgba(245, 158, 11, 0.12)',
-                border: '1px solid rgba(245, 158, 11, 0.38)',
-                fontSize: '0.73rem',
-                color: '#fde68a',
-                lineHeight: 1.45,
+                padding: '0.58rem 0.78rem',
+                borderRadius: '10px',
+                background: 'var(--cs-warning-surface)',
+                border: '1px solid color-mix(in srgb, var(--cs-warning) 38%, var(--cs-border))',
+                fontSize: '0.76rem',
+                color: 'var(--cs-warning)',
+                lineHeight: 1.48,
               }}
             >
               Key của bạn còn cấp thêm <strong>{missingKeyVoices.length} giọng</strong> ({missingKeyVoices.join(', ')}), nhưng file <code>.EXE</code> đang mở là bản cũ chưa nhúng các giọng này. Hãy chạy bản <code>ChaoStudio.exe</code> mới nhất từ Admin để hiển thị đủ 100%!
             </div>
           )}
 
-          {profileKeys.length === 0 && connected && (
+          {/* Trường hợp 2: Kho có giọng nhưng lọc/tìm kiếm không thấy */}
+          {profileKeys.length > 0 && filteredProfileKeys.length === 0 && (
             <div
+              className="sub-drawer"
               style={{
                 display: 'flex',
-                flexDirection: 'column',
-                gap: '0.45rem',
-                padding: '0.65rem 0.78rem',
-                borderRadius: '9px',
-                background: 'rgba(14, 165, 233, 0.09)',
-                border: '1px solid rgba(56, 189, 248, 0.28)',
-                fontSize: '0.75rem',
-                color: '#cbd5e1',
-                lineHeight: 1.48,
+                alignItems: 'center',
+                gap: '0.75rem',
+                padding: '0.7rem 0.85rem',
               }}
             >
-              <span>
-                {licenseInfo?.allowed_voices_mode === 'selected' && (licenseInfo?.allowed_voices?.length || 0) > 0
-                  ? `Key của bạn được cấp quyền giọng (${licenseInfo.allowed_voices.join(', ')}), nhưng gói cài hiện tại chưa đính kèm file mẫu của giọng này. Bạn có thể liên hệ Admin gửi bản cài mới nhất hoặc tự thêm giọng riêng ngay bên dưới.`
-                  : 'Kho giọng mẫu hiện đang trống. Hãy bấm nút bên dưới để tải file ghi âm (.WAV/.MP3) hoặc thu trực tiếp bằng Micro của bạn.'}
-              </span>
+              <img
+                src={chaoAsset(`illustrations/no-search-results-${theme}.svg`)}
+                alt=""
+                width="64"
+                height="48"
+                style={{ flexShrink: 0, objectFit: 'contain' }}
+              />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <strong style={{ display: 'block', fontSize: '0.8rem', color: 'var(--cs-text)' }}>
+                  Không tìm thấy giọng phù hợp
+                </strong>
+                <span style={{ fontSize: '0.74rem', color: 'var(--cs-text-muted)' }}>
+                  Thử đổi nhóm giọng hoặc xóa từ khóa tìm kiếm hiện tại.
+                </span>
+              </div>
               <button
                 type="button"
-                onClick={() => setIsCreatingProfile(true)}
-                className="btn-secondary"
-                style={{
-                  alignSelf: 'flex-start',
-                  padding: '0.32rem 0.75rem',
-                  fontSize: '0.74rem',
-                  borderColor: 'rgba(45, 212, 191, 0.5)',
-                  background: 'rgba(20, 184, 166, 0.18)',
-                  color: '#f0fdfa',
-                  fontWeight: 600,
+                onClick={() => {
+                  setSearchTerm('');
+                  setActiveCategory('all');
                 }}
+                className="btn-secondary"
+                style={{ fontSize: '0.74rem', padding: '0.3rem 0.6rem' }}
               >
-                <UploadCloud size={13} color="#5eead4" />
-                <span>+ Tải file / Thu Micro giọng mới ngay</span>
+                Xóa bộ lọc
               </button>
             </div>
           )}
 
-          {selectedProfile && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr auto auto', gap: '0.42rem' }}>
+          {/* Trường hợp 3: Kho giọng hoàn toàn trống */}
+          {profileKeys.length === 0 && connected && (
+            <div
+              className="sub-drawer"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.85rem',
+                padding: '0.85rem 0.95rem',
+              }}
+            >
+              <img
+                src={chaoAsset(`illustrations/empty-voice-library-${theme}.svg`)}
+                alt=""
+                width="76"
+                height="58"
+                style={{ flexShrink: 0, objectFit: 'contain' }}
+              />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', minWidth: 0 }}>
+                <span style={{ fontSize: '0.78rem', color: 'var(--cs-text-muted)', lineHeight: 1.48 }}>
+                  {licenseInfo?.allowed_voices_mode === 'selected' && (licenseInfo?.allowed_voices?.length || 0) > 0
+                    ? `Key của bạn được cấp quyền giọng (${licenseInfo.allowed_voices.join(', ')}), nhưng gói cài hiện tại chưa đính kèm file mẫu này. Hãy mở bản cài mới nhất hoặc tự thêm giọng riêng ngay bên dưới.`
+                    : 'Kho giọng mẫu hiện đang trống. Hãy tải file ghi âm (.WAV/.MP3) hoặc thu trực tiếp bằng Micro của bạn.'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsCreatingProfile(true)}
+                  className="btn-secondary"
+                  style={{ alignSelf: 'flex-start', color: 'var(--cs-primary-ink)' }}
+                >
+                  <UploadCloud size={14} />
+                  <span>+ Thêm giọng mới ngay</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {selectedProfile && filteredProfileKeys.length > 0 && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr auto auto', gap: '0.45rem' }}>
               <button
                 type="button"
                 onClick={onInspectReference}
                 disabled={isLoadingRef}
                 className="btn-secondary"
-                style={{ justifyContent: 'center', minWidth: 0, padding: '0.42rem 0.55rem' }}
+                style={{ justifyContent: 'center', minWidth: 0, padding: '0.42rem 0.6rem' }}
+                title="Nghe thử và xem biểu đồ sóng âm của giọng mẫu gốc"
               >
-                {isLoadingRef ? (
-                  <Loader2 key="spin" size={14} className="loader" />
-                ) : (
-                  <Eye key="eye" size={14} color="#38bdf8" />
-                )}
+                {isLoadingRef ? <Loader2 size={14} className="loader" /> : <Eye size={14} />}
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  Sóng & Phổ mẫu
+                  Nghe mẫu gốc
                 </span>
               </button>
 
@@ -571,18 +601,22 @@ export default function VoiceSelector({
                 }}
                 className="btn-secondary"
                 style={{
-                  padding: '0.42rem 0.62rem',
+                  padding: '0.42rem 0.65rem',
                   borderColor: showTranscriptEditor
-                    ? 'rgba(56, 189, 248, 0.50)'
+                    ? 'var(--cs-primary)'
                     : hasSavedTranscript
-                      ? 'rgba(45, 212, 191, 0.35)'
+                      ? 'color-mix(in srgb, var(--cs-success) 42%, var(--cs-border))'
                       : undefined,
-                  background: showTranscriptEditor ? 'rgba(14, 165, 233, 0.18)' : undefined,
-                  color: showTranscriptEditor ? '#f0f9ff' : undefined,
+                  background: showTranscriptEditor ? 'var(--cs-primary-soft)' : undefined,
+                  color: showTranscriptEditor
+                    ? 'var(--cs-primary-ink)'
+                    : hasSavedTranscript
+                      ? 'var(--cs-success)'
+                      : undefined,
                 }}
-                title="Xem hoặc chỉnh sửa chính xác nội dung câu nói trong file mẫu để AI bắt giống giọng gốc nhất"
+                title="Xem hoặc chỉnh sửa chính xác nội dung câu nói trong file mẫu"
               >
-                <FileText size={14} color={hasSavedTranscript ? '#2dd4bf' : '#38bdf8'} />
+                <FileText size={14} />
                 <span>{hasSavedTranscript ? 'Lời mẫu ✓' : 'Lời mẫu'}</span>
               </button>
 
@@ -598,20 +632,20 @@ export default function VoiceSelector({
                 }}
                 className="btn-secondary"
                 style={{
-                  padding: '0.42rem 0.62rem',
-                  borderColor: showManageDrawer ? 'rgba(56, 189, 248, 0.50)' : undefined,
-                  background: showManageDrawer ? 'rgba(14, 165, 233, 0.18)' : undefined,
-                  color: showManageDrawer ? '#f0f9ff' : undefined,
+                  padding: '0.42rem 0.65rem',
+                  borderColor: showManageDrawer ? 'var(--cs-primary)' : undefined,
+                  background: showManageDrawer ? 'var(--cs-primary-soft)' : undefined,
+                  color: showManageDrawer ? 'var(--cs-primary-ink)' : undefined,
                 }}
-                title="Đổi tên nhân vật, gắn nhóm thẻ (Nam/Nữ/Cổ trang/NPC) hoặc xóa giọng"
+                title="Đổi tên nhân vật, gắn nhóm thẻ hoặc xóa giọng"
               >
-                <Settings2 size={14} color="#38bdf8" />
+                <Settings2 size={14} />
                 <span>Quản lý</span>
               </button>
             </div>
           )}
 
-          {/* Ngăn kéo Sửa Lời Mẫu Gốc */}
+          {/* Ngăn Sửa Lời Mẫu Gốc */}
           {selectedProfile && showTranscriptEditor && (
             <div className="sub-drawer">
               <div
@@ -620,45 +654,37 @@ export default function VoiceSelector({
                   justifyContent: 'space-between',
                   alignItems: 'center',
                   gap: '0.5rem',
-                  marginBottom: '0.38rem',
+                  marginBottom: '0.42rem',
                 }}
               >
-                <span style={{ fontSize: '0.73rem', fontWeight: 600, color: '#bae6fd' }}>
-                  Lời thoại chuẩn của mẫu "{selectedProfile}"
+                <span style={{ fontSize: '0.77rem', fontWeight: 700, color: 'var(--cs-text)' }}>
+                  Lời thoại chuẩn của mẫu &ldquo;{selectedProfile}&rdquo;
                 </span>
-                <span className="readonly-badge" style={{ fontSize: '0.63rem' }}>
-                  {isCustomTranscript ? 'Đã chuẩn hóa' : 'ChaoStudio AI nhận diện'}
+                <span className="readonly-badge" style={{ fontSize: '0.65rem' }}>
+                  {isCustomTranscript ? 'Đã chuẩn hóa' : 'AI nhận diện'}
                 </span>
               </div>
 
               {isLoadingTranscript ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.45rem',
-                      fontSize: '0.76rem',
-                      color: '#7dd3fc',
-                    }}
-                  >
-                    <Loader2 size={14} color="#38bdf8" className="loader" />
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.78rem', color: 'var(--cs-primary-ink)' }}>
+                    <Loader2 size={14} className="loader" />
                     <span>ChaoStudio AI đang nhận diện lời thoại từ file mẫu...</span>
                   </div>
-                  <div className="skeleton-shimmer" style={{ height: '54px' }} />
+                  <div className="skeleton-shimmer" style={{ height: '56px' }} />
                 </div>
               ) : (
                 <>
                   <textarea
                     className="control-textarea"
                     rows={2}
-                    style={{ minHeight: '62px', fontSize: '0.8rem', padding: '0.45rem 0.65rem' }}
+                    style={{ minHeight: '66px', fontSize: '0.82rem', padding: '0.5rem 0.7rem', background: 'var(--cs-card-bg)' }}
                     placeholder="Nhập chính xác nội dung câu nói trong file mẫu (để trống nếu muốn AI tự nhận diện lại)..."
                     value={refTranscript}
                     onChange={(e) => setRefTranscript(e.target.value)}
                   />
                   {transcriptError && (
-                    <div style={{ fontSize: '0.72rem', color: 'var(--danger)', marginTop: '0.3rem' }}>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--cs-error)', marginTop: '0.32rem' }}>
                       {transcriptError}
                     </div>
                   )}
@@ -668,10 +694,10 @@ export default function VoiceSelector({
                       justifyContent: 'space-between',
                       alignItems: 'center',
                       gap: '0.5rem',
-                      marginTop: '0.45rem',
+                      marginTop: '0.48rem',
                     }}
                   >
-                    <span style={{ fontSize: '0.69rem', color: 'var(--text-muted)', lineHeight: 1.35 }}>
+                    <span style={{ fontSize: '0.72rem', color: 'var(--cs-text-muted)', lineHeight: 1.4 }}>
                       Khớp đúng dấu câu Tiếng Việt giúp giọng Clone giống mẫu rõ rệt.
                     </span>
                     <button
@@ -680,21 +706,14 @@ export default function VoiceSelector({
                       disabled={isSavingTranscript}
                       className="btn-secondary"
                       style={{
-                        padding: '0.32rem 0.68rem',
-                        fontSize: '0.74rem',
-                        background: transcriptSavedDone
-                          ? 'rgba(16, 185, 129, 0.20)'
-                          : 'rgba(14, 165, 233, 0.20)',
-                        borderColor: transcriptSavedDone
-                          ? 'rgba(16, 185, 129, 0.48)'
-                          : 'rgba(56, 189, 248, 0.42)',
-                        color: transcriptSavedDone ? '#6ee7b7' : '#f0f9ff',
+                        borderColor: transcriptSavedDone ? 'var(--cs-success)' : 'var(--cs-primary)',
+                        color: transcriptSavedDone ? 'var(--cs-success)' : 'var(--cs-primary-ink)',
                       }}
                     >
                       {isSavingTranscript ? (
                         <Loader2 size={13} className="loader" />
                       ) : transcriptSavedDone ? (
-                        <Check size={13} color="#10b981" />
+                        <Check size={13} />
                       ) : (
                         <Save size={13} />
                       )}
@@ -706,19 +725,19 @@ export default function VoiceSelector({
             </div>
           )}
 
-          {/* Ngăn kéo Quản lý Nhân vật: Đổi tên, Phân nhóm thẻ, Xóa giọng */}
+          {/* Ngăn Quản lý Nhân vật */}
           {selectedProfile && showManageDrawer && (
-            <div className="sub-drawer" style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+            <div className="sub-drawer" style={{ display: 'flex', flexDirection: 'column', gap: '0.58rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.74rem', fontWeight: 600, color: '#bae6fd' }}>
-                  Quản lý hồ sơ "{selectedProfile}"
+                <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--cs-text)' }}>
+                  Quản lý hồ sơ &ldquo;{selectedProfile}&rdquo;
                 </span>
                 {manageFeedback && (
-                  <span style={{ fontSize: '0.71rem', color: '#34d399', fontWeight: 600 }}>{manageFeedback}</span>
+                  <span style={{ fontSize: '0.74rem', color: 'var(--cs-success)', fontWeight: 700 }}>{manageFeedback}</span>
                 )}
               </div>
 
-              <div className="responsive-2col" style={{ gap: '0.5rem' }}>
+              <div className="responsive-2col" style={{ gap: '0.55rem' }}>
                 <div>
                   <label className="field-label">Đổi tên nhân vật</label>
                   <input
@@ -726,7 +745,7 @@ export default function VoiceSelector({
                     value={renameInput}
                     onChange={(e) => setRenameInput(e.target.value)}
                     className="control-input"
-                    style={{ height: '33px', fontSize: '0.79rem' }}
+                    style={{ background: 'var(--cs-card-bg)' }}
                   />
                 </div>
                 <div>
@@ -735,7 +754,7 @@ export default function VoiceSelector({
                     value={categoryInput}
                     onChange={(e) => setCategoryInput(e.target.value)}
                     className="control-select"
-                    style={{ height: '33px', fontSize: '0.79rem' }}
+                    style={{ background: 'var(--cs-card-bg)' }}
                   >
                     <option value="">Chưa gắn nhóm</option>
                     {VOICE_CATEGORY_OPTIONS.filter((c) => c.id !== 'all').map((cat) => (
@@ -748,7 +767,7 @@ export default function VoiceSelector({
               </div>
 
               {manageError && (
-                <div style={{ fontSize: '0.72rem', color: '#fca5a5' }}>{manageError}</div>
+                <div style={{ fontSize: '0.75rem', color: 'var(--cs-error)' }}>{manageError}</div>
               )}
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
@@ -761,14 +780,15 @@ export default function VoiceSelector({
                         disabled={isMutatingProfile}
                         className="btn-secondary"
                         style={{
-                          padding: '0.28rem 0.55rem',
-                          fontSize: '0.71rem',
-                          borderColor: 'rgba(248, 113, 113, 0.35)',
-                          color: '#fca5a5',
+                          padding: '0.3rem 0.58rem',
+                          minHeight: '32px',
+                          fontSize: '0.73rem',
+                          borderColor: 'color-mix(in srgb, var(--cs-error) 38%, var(--cs-border))',
+                          color: 'var(--cs-error)',
                         }}
                       >
                         <Trash2 size={12} />
-                        <span>Xóa sắc thái "{selectedEmotion}"</span>
+                        <span>Xóa sắc thái &ldquo;{selectedEmotion}&rdquo;</span>
                       </button>
                     )}
 
@@ -778,10 +798,11 @@ export default function VoiceSelector({
                       disabled={isMutatingProfile || profileKeys.length <= 1}
                       className="btn-secondary"
                       style={{
-                        padding: '0.28rem 0.55rem',
-                        fontSize: '0.71rem',
-                        borderColor: 'rgba(248, 113, 113, 0.35)',
-                        color: '#fca5a5',
+                        padding: '0.3rem 0.58rem',
+                        minHeight: '32px',
+                        fontSize: '0.73rem',
+                        borderColor: 'color-mix(in srgb, var(--cs-error) 38%, var(--cs-border))',
+                        color: 'var(--cs-error)',
                       }}
                       title={profileKeys.length <= 1 ? 'Cần giữ ít nhất 1 nhân vật trong kho' : 'Xóa toàn bộ nhân vật này'}
                     >
@@ -790,8 +811,8 @@ export default function VoiceSelector({
                     </button>
                   </div>
                 ) : (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.38rem', flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: '0.71rem', color: '#fecaca', fontWeight: 600 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '0.74rem', color: 'var(--cs-error)', fontWeight: 700 }}>
                       {confirmDeleteScope === 'emotion'
                         ? `Xóa riêng mẫu "${selectedEmotion}"?`
                         : `Xóa vĩnh viễn "${selectedProfile}"?`}
@@ -802,11 +823,12 @@ export default function VoiceSelector({
                       disabled={isMutatingProfile}
                       className="btn-secondary"
                       style={{
-                        padding: '0.24rem 0.55rem',
-                        fontSize: '0.71rem',
-                        background: 'rgba(239, 68, 68, 0.24)',
-                        borderColor: 'rgba(248, 113, 113, 0.6)',
-                        color: '#fee2e2',
+                        padding: '0.28rem 0.58rem',
+                        minHeight: '30px',
+                        fontSize: '0.73rem',
+                        background: 'var(--cs-error-surface)',
+                        borderColor: 'var(--cs-error)',
+                        color: 'var(--cs-error)',
                       }}
                     >
                       {isMutatingProfile ? <Loader2 size={12} className="loader" /> : <span>Chắc chắn xóa</span>}
@@ -815,7 +837,7 @@ export default function VoiceSelector({
                       type="button"
                       onClick={() => setConfirmDeleteScope('')}
                       className="btn-secondary"
-                      style={{ padding: '0.24rem 0.48rem', fontSize: '0.71rem' }}
+                      style={{ padding: '0.28rem 0.52rem', minHeight: '30px', fontSize: '0.73rem' }}
                     >
                       Hủy
                     </button>
@@ -827,13 +849,7 @@ export default function VoiceSelector({
                   onClick={handleSaveProfileMeta}
                   disabled={isMutatingProfile}
                   className="btn-secondary"
-                  style={{
-                    padding: '0.3rem 0.68rem',
-                    fontSize: '0.74rem',
-                    background: 'rgba(14, 165, 233, 0.22)',
-                    borderColor: 'rgba(56, 189, 248, 0.45)',
-                    color: '#f0f9ff',
-                  }}
+                  style={{ borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
                 >
                   {isMutatingProfile ? <Loader2 size={13} className="loader" /> : <Save size={13} />}
                   <span>Lưu hồ sơ</span>
@@ -843,8 +859,8 @@ export default function VoiceSelector({
           )}
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.68rem' }}>
-          <div className="responsive-2col" style={{ gap: '0.55rem' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.72rem' }}>
+          <div className="responsive-2col" style={{ gap: '0.58rem' }}>
             <div>
               <label className="field-label">Tên nhân vật</label>
               <input
@@ -872,7 +888,7 @@ export default function VoiceSelector({
             </div>
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: '0.55rem', flexWrap: 'wrap' }}>
             <div style={{ flex: '1 1 130px' }}>
               <label className="field-label">Sắc thái mẫu</label>
               <select
@@ -900,8 +916,8 @@ export default function VoiceSelector({
                     setSampleReport(null);
                   }}
                 >
-                  <UploadCloud size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
-                  Tải file
+                  <UploadCloud size={13} />
+                  <span>Tải file</span>
                 </button>
                 <button
                   type="button"
@@ -912,8 +928,8 @@ export default function VoiceSelector({
                     setSampleReport(null);
                   }}
                 >
-                  <Mic size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
-                  Thu Micro
+                  <Mic size={13} />
+                  <span>Thu Micro</span>
                 </button>
               </div>
             </div>
@@ -925,8 +941,14 @@ export default function VoiceSelector({
                 className={`upload-dropzone ${file ? 'active' : ''}`}
                 onClick={() => fileInputRef.current?.click()}
               >
-                <UploadCloud size={20} color="#38bdf8" />
-                <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                <img
+                  src={chaoAsset(`illustrations/upload-audio-${theme}.svg`)}
+                  alt=""
+                  width="68"
+                  height="50"
+                  style={{ objectFit: 'contain' }}
+                />
+                <span style={{ fontSize: '0.82rem', fontWeight: 600, color: file ? 'var(--cs-primary-ink)' : 'var(--cs-text-muted)' }}>
                   {file ? file.name : 'Chọn file mẫu (.wav, .mp3 — khuyên dùng 4–10s rõ tiếng)'}
                 </span>
               </div>
@@ -948,7 +970,6 @@ export default function VoiceSelector({
             />
           )}
 
-          {/* Thẻ Chấm Điểm Chất Lượng Mẫu Giọng Tự Động (0-100 điểm) */}
           {file && isEvaluatingSample && (
             <div className="skeleton-shimmer" style={{ height: '58px' }} />
           )}
@@ -957,86 +978,75 @@ export default function VoiceSelector({
             <div
               className="sub-drawer"
               style={{
-                padding: '0.55rem 0.72rem',
+                padding: '0.62rem 0.78rem',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '0.35rem',
+                gap: '0.36rem',
                 borderColor:
                   sampleReport.score >= 85
-                    ? 'rgba(16, 185, 129, 0.42)'
+                    ? 'var(--cs-success)'
                     : sampleReport.score >= 68
-                      ? 'rgba(56, 189, 248, 0.36)'
-                      : 'rgba(245, 158, 11, 0.42)',
+                      ? 'var(--cs-primary)'
+                      : 'var(--cs-warning)',
                 background:
                   sampleReport.score >= 85
-                    ? 'rgba(16, 185, 129, 0.08)'
+                    ? 'var(--cs-success-surface)'
                     : sampleReport.score >= 68
-                      ? 'rgba(14, 165, 233, 0.08)'
-                      : 'rgba(245, 158, 11, 0.08)',
+                      ? 'var(--cs-primary-soft)'
+                      : 'var(--cs-warning-surface)',
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
                 <span
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '0.35rem',
-                    fontSize: '0.75rem',
+                    fontSize: '0.77rem',
                     fontWeight: 700,
                     color:
                       sampleReport.score >= 85
-                        ? '#6ee7b7'
+                        ? 'var(--cs-success)'
                         : sampleReport.score >= 68
-                          ? '#7dd3fc'
-                          : '#fde68a',
+                          ? 'var(--cs-primary-ink)'
+                          : 'var(--cs-warning)',
                   }}
                 >
-                  {sampleReport.score >= 68 ? (
-                    <ShieldCheck size={14} />
-                  ) : (
-                    <AlertTriangle size={14} />
-                  )}
+                  {sampleReport.score >= 68 ? <ShieldCheck size={14} /> : <AlertTriangle size={14} />}
                   <span>
                     Điểm mẫu giọng: {sampleReport.score}/100 • {sampleReport.tier_label}
                   </span>
                 </span>
-                <span className="mono" style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                <span className="mono" style={{ fontSize: '0.7rem', color: 'var(--cs-text-muted)' }}>
                   Thoại: {sampleReport.speech_sec}s • Sạch: {sampleReport.snr_db}dB
                 </span>
               </div>
 
-              <div
-                style={{
-                  height: '5px',
-                  borderRadius: '999px',
-                  background: 'rgba(15, 23, 42, 0.85)',
-                  overflow: 'hidden',
-                }}
-              >
+              <div className="job-progress-track" style={{ height: '6px' }}>
                 <div
                   style={{
                     height: '100%',
                     width: `${sampleReport.score}%`,
                     background:
                       sampleReport.score >= 85
-                        ? 'linear-gradient(90deg, #059669, #10b981, #34d399)'
+                        ? 'var(--cs-success)'
                         : sampleReport.score >= 68
-                          ? 'linear-gradient(90deg, #0284c7, #38bdf8, #2dd4bf)'
-                          : 'linear-gradient(90deg, #d97706, #f59e0b)',
+                          ? 'var(--cs-primary)'
+                          : 'var(--cs-warning)',
                   }}
                 />
               </div>
 
               {sampleReport.warnings?.length > 0 ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.16rem' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.18rem' }}>
                   {sampleReport.warnings.map((w, idx) => (
-                    <span key={idx} style={{ fontSize: '0.7rem', color: '#fde68a', lineHeight: 1.38 }}>
+                    <span key={idx} style={{ fontSize: '0.72rem', color: 'var(--cs-warning)', lineHeight: 1.4 }}>
                       • {w}
                     </span>
                   ))}
                 </div>
               ) : (
-                <span style={{ fontSize: '0.7rem', color: '#cbd5e1', lineHeight: 1.38 }}>
+                <span style={{ fontSize: '0.72rem', color: 'var(--cs-text-muted)', lineHeight: 1.4 }}>
                   {sampleReport.recommendation}
                 </span>
               )}
@@ -1053,7 +1063,7 @@ export default function VoiceSelector({
               value={newProfileTranscript}
               onChange={(e) => setNewProfileTranscript(e.target.value)}
               className="control-input"
-              style={{ fontSize: '0.81rem' }}
+              style={{ fontSize: '0.83rem' }}
             />
           </div>
 
@@ -1062,19 +1072,19 @@ export default function VoiceSelector({
             style={{
               justifyContent: 'flex-start',
               alignItems: 'flex-start',
-              gap: '0.5rem',
-              padding: '0.48rem 0.65rem',
-              background: voiceConsent ? 'rgba(16, 185, 129, 0.10)' : 'rgba(14, 165, 233, 0.06)',
-              borderColor: voiceConsent ? 'rgba(16, 185, 129, 0.38)' : 'rgba(56, 189, 248, 0.22)',
+              gap: '0.55rem',
+              padding: '0.55rem 0.72rem',
+              background: voiceConsent ? 'var(--cs-success-surface)' : 'var(--cs-well-bg)',
+              borderColor: voiceConsent ? 'var(--cs-success)' : 'var(--cs-border-control)',
             }}
           >
             <input
               type="checkbox"
               checked={Boolean(voiceConsent)}
               onChange={(e) => setVoiceConsent?.(e.target.checked)}
-              style={{ width: '15px', height: '15px', accentColor: '#0ea5e9', flexShrink: 0, marginTop: '2px' }}
+              style={{ width: '16px', height: '16px', accentColor: 'var(--cs-success)', flexShrink: 0, marginTop: '2px' }}
             />
-            <span style={{ fontSize: '0.73rem', color: '#cbd5e1', lineHeight: 1.4 }}>
+            <span style={{ fontSize: '0.75rem', color: 'var(--cs-text-muted)', lineHeight: 1.45 }}>
               Tôi xác nhận có quyền sử dụng hợp pháp giọng mẫu này (theo Nghị định 13/2023/NĐ-CP) và chịu trách nhiệm trước pháp luật.
             </span>
           </label>
@@ -1084,18 +1094,12 @@ export default function VoiceSelector({
               type="button"
               onClick={onSaveNewProfile}
               disabled={isSavingSample || !voiceConsent}
-              className="btn-secondary"
-              style={{
-                width: '100%',
-                justifyContent: 'center',
-                background: 'rgba(14, 165, 233, 0.22)',
-                borderColor: 'rgba(56, 189, 248, 0.48)',
-                color: '#f0f9ff',
-              }}
+              className="btn-generate"
+              style={{ minHeight: '44px', fontSize: '0.88rem' }}
               title={!voiceConsent ? 'Vui lòng tích xác nhận quyền sử dụng giọng mẫu ở trên' : undefined}
             >
-              {isSavingSample ? <Loader2 key="ld" size={14} className="loader" /> : <Save key="sv" size={14} />}
-              <span>Lưu mẫu vào Kho Giọng "{newProfileName || 'Mới'}"</span>
+              {isSavingSample ? <Loader2 size={15} className="loader" /> : <Save size={15} />}
+              <span>Lưu mẫu vào Kho Giọng &ldquo;{newProfileName || 'Mới'}&rdquo;</span>
             </button>
           )}
         </div>
