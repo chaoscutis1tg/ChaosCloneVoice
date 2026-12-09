@@ -1787,13 +1787,8 @@ export default function VoiceStudio() {
             {isJobRunning && currentJob && (
               <div className="job-progress-banner" style={{ marginBottom: '0.75rem' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', fontSize: '0.79rem' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', color: 'var(--cs-primary-ink)', fontWeight: 700, minWidth: 0 }}>
-                    <span className="mini-eq" aria-hidden="true">
-                      <span />
-                      <span />
-                      <span />
-                      <span />
-                    </span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.48rem', color: 'var(--cs-primary-ink)', fontWeight: 700, minWidth: 0 }}>
+                    <ChaoMascot state="loading" theme={theme} width={26} height={26} orbit={false} decorative />
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {isCancelling
                         ? 'Đang dừng an toàn & lưu câu đã xong...'
@@ -2199,31 +2194,55 @@ export default function VoiceStudio() {
               </div>
             </div>
 
-            {isJobRunning && activeTab === 'cloned' && currentDisplay && !showBatchSection && (
+            {activeTab === 'reference' && isLoadingRef ? (
               <div
-                className="job-progress-banner"
+                className="fade-in-result"
                 style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  marginBottom: '0.8rem',
-                  padding: '0.55rem 0.88rem',
+                  borderRadius: '16px',
+                  border: '1px dashed var(--cs-border-control)',
+                  background: 'var(--cs-well-bg)',
                 }}
               >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.55rem', fontSize: '0.8rem', color: 'var(--cs-primary-ink)', fontWeight: 700 }}>
-                  <ChaoMascot state="loading" theme={theme} width={34} height={34} decorative />
-                  <span>Đang kết xuất bản thu AI mới...</span>
-                </span>
-                <span className="mono" style={{ fontSize: '0.76rem', color: 'var(--cs-primary-ink)', fontWeight: 700 }}>
-                  {Math.max(10, progressPercent)}%
-                </span>
+                <div className="synth-stage" style={{ minHeight: '230px' }}>
+                  <ChaoMascot state="loading" theme={theme} width={96} height={96} loading="eager" />
+                  <strong style={{ fontSize: '0.92rem', color: 'var(--cs-text)' }}>
+                    Chao đang nạp mẫu giọng gốc...
+                  </strong>
+                </div>
               </div>
-            )}
+            ) : isJobRunning && activeTab === 'cloned' && !showBatchSection ? (
+              <div
+                className="fade-in-result"
+                style={{
+                  borderRadius: '16px',
+                  border: '1px dashed var(--cs-border-control)',
+                  background: 'var(--cs-well-bg)',
+                }}
+              >
+                <div className="synth-stage" style={{ minHeight: '290px' }}>
+                  <ChaoMascot
+                    state="loading"
+                    theme={theme}
+                    width={128}
+                    height={128}
+                    loading="eager"
+                  />
 
-            {activeTab === 'reference' && isLoadingRef ? (
-              <div className="fade-in-result" style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                <div className="skeleton-shimmer" style={{ height: '76px' }} />
-                <div className="skeleton-shimmer" style={{ height: '140px' }} />
+                  <div className="synth-wave-bars" aria-hidden="true">
+                    {Array.from({ length: 12 }).map((_, i) => (
+                      <span key={i} className="synth-wave-bar" />
+                    ))}
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', alignItems: 'center' }}>
+                    <h3 style={{ fontSize: '1.04rem', fontWeight: 700, color: 'var(--cs-text)' }}>
+                      Chao đang tổng hợp giọng nói AI ({Math.max(10, progressPercent)}%)...
+                    </h3>
+                    <p style={{ fontSize: '0.81rem', color: 'var(--cs-text-muted)', maxWidth: '400px', lineHeight: 1.52 }}>
+                      Âm thanh chuẩn phòng thu kèm phụ đề .SRT sẽ hiển thị ngay khi hoàn tất.
+                    </p>
+                  </div>
+                </div>
               </div>
             ) : currentDisplay ? (
               <div key={currentDisplay.url} className="fade-in-result" style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>

@@ -68,21 +68,23 @@
   --cs-waveform-played: #F4B8A8;
 }
 
-/* Loading Animation cho linh vật Cáo Chao */
+/* Loading Animation cho linh vật Cáo Chao (luôn xoay vòng tròn 360° mượt mà trên mọi cấu hình Windows) */
 @keyframes cs-fox-spin {
-  from { transform: rotate(0deg); }
-  to   { transform: rotate(360deg); }
+  0%   { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
 }
 @keyframes cs-fox-float {
   0%, 100% { transform: translateY(0px); }
   50%      { transform: translateY(-6px); }
 }
 .cs-mascot-spin {
-  animation: cs-fox-spin 2.2s linear infinite;
+  animation: cs-fox-spin 1.8s linear infinite !important;
+  transform-origin: 50% 50%;
+  will-change: transform;
 }
 .cs-mascot-float {
   animation: cs-fox-float 2.4s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .cs-mascot-spin, .cs-mascot-float { animation: none; }
+  .cs-mascot-float { animation: none; }
 }

@@ -470,18 +470,23 @@ export default function DashboardLayout({ children }) {
 
           <div className="cs-sidebar-spacer" />
 
-          {/* Thẻ Linh vật Cáo Chao góc dưới Sidebar */}
+          {/* Thẻ Linh vật Cáo Chao góc dưới Sidebar (tự xoay tròn khi có tiến trình tạo giọng đang chạy) */}
           <div className="cs-sidebar-mascot-card">
             <ChaoMascot
-              state={activeJob ? 'listening' : 'welcome'}
+              state={activeJob ? 'loading' : 'welcome'}
               theme={theme}
-              width={56}
-              height={56}
+              width={48}
+              height={48}
+              orbit={false}
               decorative
             />
             <div style={{ minWidth: 0 }}>
-              <strong>Mỗi giọng nói, một dấu ấn.</strong>
-              <p>Xử lý cục bộ an toàn 100% trên thiết bị của bạn.</p>
+              <strong>{activeJob ? 'Chao đang xử lý âm thanh...' : 'Mỗi giọng nói, một dấu ấn.'}</strong>
+              <p>
+                {activeJob
+                  ? 'Tiến trình tạo giọng đang chạy ngầm ổn định.'
+                  : 'Xử lý cục bộ an toàn 100% trên thiết bị của bạn.'}
+              </p>
             </div>
           </div>
 
@@ -595,7 +600,7 @@ export default function DashboardLayout({ children }) {
                     textAlign: 'center',
                   }}
                 >
-                  <ChaoMascot state="loading" theme={theme} width={96} height={96} loading="eager" />
+                  <ChaoMascot state="loading" theme={theme} width={104} height={104} loading="eager" />
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', fontWeight: 600 }}>
                     <Loader2 size={17} className="loader" style={{ color: 'var(--cs-primary)' }} />
                     <span>Đang khởi động & kiểm tra bản quyền ChaoStudio...</span>

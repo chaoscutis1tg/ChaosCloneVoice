@@ -7,7 +7,7 @@
 
 import { useEffect, useState } from 'react';
 import { Wifi, Copy, Check, AlertTriangle, X, Loader2, RefreshCw } from 'lucide-react';
-import { ChaoIcon } from './brand';
+import { ChaoIcon, ChaoMascot } from './brand';
 import { copyTextSafe } from '../services/api';
 
 export default function StudioHeader({
@@ -142,12 +142,16 @@ export default function StudioHeader({
               color: statusTone,
             }}
           >
-            <span
-              className="status-beacon"
-              style={{
-                background: statusTone,
-              }}
-            />
+            {!serverStatus.ready && !isEngineFailed ? (
+              <ChaoMascot state="loading" width={20} height={20} orbit={false} decorative />
+            ) : (
+              <span
+                className="status-beacon"
+                style={{
+                  background: statusTone,
+                }}
+              />
+            )}
             <span>{statusText}</span>
             {isEngineFailed && onRetryEngine && (
               <button

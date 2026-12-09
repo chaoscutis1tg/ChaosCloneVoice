@@ -22,7 +22,8 @@ const ILLUSTRATED_STATES = new Set([
  * appearance="3d" (mặc định): dùng bộ minh họa Cáo đeo tai nghe xanh biển pastel (WebP 512px trong suốt).
  * appearance="animated": dùng ảnh động WebP quay mượt cho trạng thái loading.
  * appearance="flat": dùng bộ SVG phẳng gọn nhẹ.
- * spin={true}: tự động bật hiệu ứng CSS quay 360° (mặc định bật khi state="loading").
+ * spin={true}: tự động bật hiệu ứng CSS xoay vòng tròn 360° (mặc định bật khi state="loading").
+ * orbit: hiển thị thêm vòng quỹ đạo tròn xoay quanh linh vật khi state="loading" ở kích thước lớn (>= 72px).
  */
 export default function ChaoMascot({
   state = 'hero',
@@ -31,6 +32,7 @@ export default function ChaoMascot({
   width = 192,
   height = width,
   spin,
+  orbit,
   alt,
   decorative = false,
   loading = 'lazy',
@@ -52,9 +54,10 @@ export default function ChaoMascot({
   }
 
   const shouldSpin = spin ?? (resolvedState === 'loading' && !animated);
+  const showOrbit = orbit ?? (resolvedState === 'loading' && Number(width) >= 72);
   const classes = [className, shouldSpin ? 'cs-mascot-spin' : ''].filter(Boolean).join(' ');
 
-  return (
+  const imgElement = (
     <img
       {...imageProps}
       src={chaoAsset(source, baseUrl)}
@@ -67,7 +70,32 @@ export default function ChaoMascot({
       loading={loading}
       decoding="async"
       className={classes || undefined}
-      style={{ maxWidth: '100%', height: 'auto', objectFit: 'contain', ...style }}
+      style={{
+        width: typeof width === 'number' ? `${width}px` : width,
+        height: typeof height === 'number' ? `${height}px` : height,
+        maxWidth: '100%',
+        objectFit: 'contain',
+        borderRadius: shouldSpin ? '50%' : undefined,
+        ...style,
+      }}
     />
   );
+
+  if (showOrbit) {
+    return (
+      <div
+        className="cs-mascot-orbit-wrap"
+        style={{
+          width: typeof width === 'number' ? `${width + 24}px` : undefined,
+          height: typeof height === 'number' ? `${height + 24}px` : undefined,
+        }}
+      >
+        <span className="cs-mascot-orbit-ring" aria-hidden="true" />
+        <span className="cs-mascot-orbit-ring-inner" aria-hidden="true" />
+        {imgElement}
+      </div>
+    );
+  }
+
+  return imgElement;
 }

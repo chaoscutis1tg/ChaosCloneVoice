@@ -920,15 +920,10 @@ export default function VoiceChanger() {
 
             {isBusy && (
               <div className="job-progress-banner" style={{ marginBottom: '0.75rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.79rem' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', color: 'var(--cs-primary-ink)', fontWeight: 700 }}>
-                    <span className="mini-eq" aria-hidden="true">
-                      <span />
-                      <span />
-                      <span />
-                      <span />
-                    </span>
-                    <span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.79rem', gap: '0.5rem' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.48rem', color: 'var(--cs-primary-ink)', fontWeight: 700, minWidth: 0 }}>
+                    <ChaoMascot state="loading" theme={theme} width={26} height={26} orbit={false} decorative />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {isSubmitting
                         ? 'Đang tách lời & phân tích nhịp giọng gốc...'
                         : isCancelling
@@ -1012,7 +1007,7 @@ export default function VoiceChanger() {
               )}
             </div>
 
-            {activeJob && completedCount > 0 ? (
+            {!isSubmitting && activeJob && completedCount > 0 ? (
               <div className="fade-in-result" style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
                 {/* Thẻ nghe Giọng Đã Biến Đổi Mới */}
                 <div
@@ -1028,7 +1023,14 @@ export default function VoiceChanger() {
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.55rem' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0 }}>
-                      <ChaoMascot state="success" theme={theme} width={46} height={46} decorative />
+                      <ChaoMascot
+                        state={isBusy ? 'loading' : 'success'}
+                        theme={theme}
+                        width={46}
+                        height={46}
+                        orbit={false}
+                        decorative
+                      />
                       <div style={{ minWidth: 0 }}>
                         <strong style={{ display: 'block', fontSize: '0.88rem', color: 'var(--cs-text)' }}>
                           Giọng Mới: {activeJob.voice_label} • {activeStyleObj.label}
