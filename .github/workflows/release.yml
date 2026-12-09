@@ -83,8 +83,8 @@ jobs:
             "# ChaoStudio $env:REL_TAG — Tải Bộ Cài Chính Thức",
             "",
             "Vui lòng tải file **.ZIP** cài đặt ở mục **Assets** ngay trên trang Release:",
-            "- **ChaoStudio-Ban-Ung-Dung-1May-$env:REL_TAG.zip**: Bản Ứng Dụng Cá Nhân (Chỉ 1 Máy — Giải nén & bấm ChaoStudio.exe là dùng ngay).",
-            "- **ChaoStudio-Ban-Web-Mang-LAN-$env:REL_TAG.zip**: Bản Web Phòng Thu (Chia sẻ nhiều máy tính & điện thoại qua Mạng LAN)."
+            "- **ChaoStudioApplication.zip**: Bản Ứng Dụng Cá Nhân (Chỉ 1 Máy — Giải nén & bấm ChaoStudio.exe là dùng ngay).",
+            "- **ChaoStudioWebsite.zip**: Bản Web Phòng Thu (Chia sẻ nhiều máy tính & điện thoại qua Mạng LAN)."
           ) -join "`n"
           [System.IO.File]::WriteAllText((Join-Path (Get-Location) "README.md"), $publicReadme, [System.Text.UTF8Encoding]::new($false))
 

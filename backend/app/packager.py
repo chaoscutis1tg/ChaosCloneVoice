@@ -13,8 +13,8 @@ MODULE: packager.py (Trình Biên Dịch & Mã Hóa Kín 100% Nhị Phân Vào 1
        (`Anonymous Stdin Pipe`) thẳng vào bộ nạp `In-Memory MetaPathFinder` trên RAM
        (`sys.dont_write_bytecode = True`) -> 0% mã nguồn hay `.pyc` chạm xuống ổ cứng máy khách!
     4. Tự động lưu riêng 2 bản thương mại vào thư mục `production/`:
-       - `production/Ban_Ung_Dung_1_May/ChaoStudio_Ban_Ung_Dung_1May.zip` -> Chỉ chứa `ChaoStudio.exe`
-       - `production/Ban_Web_Mang_LAN/ChaoStudio_Ban_Web_Mang_LAN.zip`  -> Chỉ chứa `ChaoStudio_WebLAN.exe`
+       - `production/Ban_Ung_Dung_1_May/ChaoStudioApplication.zip` -> Chỉ chứa `ChaoStudio.exe`
+       - `production/Ban_Web_Mang_LAN/ChaoStudioWebsite.zip`      -> Chỉ chứa `ChaoStudio_WebLAN.exe`
 ================================================================================
 """
 
@@ -1566,13 +1566,17 @@ def _compile_standalone_customer_exe(
             raise RuntimeError(f"Lỗi biên dịch nhị phân thương mại:\n{res.stdout}\n{res.stderr}")
 
 
+DESKTOP_PRODUCTION_ZIP_NAME = "ChaoStudioApplication.zip"
+WEB_LAN_PRODUCTION_ZIP_NAME = "ChaoStudioWebsite.zip"
+
+
 def get_production_packages_status() -> Dict[str, Dict]:
     """Đọc trạng thái hiện có của 2 gói `.ZIP` thương mại không lộ mã nguồn trong `production/`."""
     os.makedirs(PRODUCTION_DESKTOP_DIR, exist_ok=True)
     os.makedirs(PRODUCTION_WEB_LAN_DIR, exist_ok=True)
 
-    desktop_zip = os.path.join(PRODUCTION_DESKTOP_DIR, f"{BRAND_NAME}_Ban_Ung_Dung_1May.zip")
-    web_zip = os.path.join(PRODUCTION_WEB_LAN_DIR, f"{BRAND_NAME}_Ban_Web_Mang_LAN.zip")
+    desktop_zip = os.path.join(PRODUCTION_DESKTOP_DIR, DESKTOP_PRODUCTION_ZIP_NAME)
+    web_zip = os.path.join(PRODUCTION_WEB_LAN_DIR, WEB_LAN_PRODUCTION_ZIP_NAME)
 
     def _stat_zip(p: str, rel_folder: str) -> Dict:
         exists = os.path.isfile(p)
@@ -1598,9 +1602,9 @@ def build_commercial_package_zip(
 ) -> Tuple[str, str]:
     """
     Biên dịch bộ cài `.ZIP` thương mại KHÉP KÍN 100% (0% thư mục `backend`/`frontend`/`.py`/`.pyc`/`.js` trên đĩa):
-    - `package_mode == 'desktop'` -> `production/Ban_Ung_Dung_1_May/ChaoStudio_Ban_Ung_Dung_1May.zip`
+    - `package_mode == 'desktop'` -> `production/Ban_Ung_Dung_1_May/ChaoStudioApplication.zip`
       (Chỉ gồm `ChaoStudio.exe` + `README.md` [+ `samples/*.wav` nếu tặng kèm giọng Demo]).
-    - `package_mode == 'web_lan'` -> `production/Ban_Web_Mang_LAN/ChaoStudio_Ban_Web_Mang_LAN.zip`
+    - `package_mode == 'web_lan'` -> `production/Ban_Web_Mang_LAN/ChaoStudioWebsite.zip`
       (Chỉ gồm `ChaoStudio_WebLAN.exe` + `README.md` [+ `samples/*.wav` nếu tặng kèm giọng Demo]).
     """
     from fastapi import HTTPException
@@ -1631,8 +1635,7 @@ def build_commercial_package_zip(
             except OSError:
                 pass
 
-    mode_slug = "Ban_Ung_Dung_1May" if is_desktop_pkg else "Ban_Web_Mang_LAN"
-    zip_filename = f"{BRAND_NAME}_{mode_slug}.zip"
+    zip_filename = DESKTOP_PRODUCTION_ZIP_NAME if is_desktop_pkg else WEB_LAN_PRODUCTION_ZIP_NAME
     out_zip_path = os.path.join(target_dir, zip_filename)
     tmp_zip_path = f"{out_zip_path}.tmp"
     root_arc = BRAND_NAME
@@ -1743,8 +1746,8 @@ def build_ci_release_assets(version_tag: str, out_dir: str) -> Dict[str, str]:
             pass
 
     specs = [
-        ("desktop", "ChaoStudio.exe", f"{BRAND_NAME}-Ban-Ung-Dung-1May-{clean_ver}.zip", CUSTOMER_README_DESKTOP),
-        ("web_lan", "ChaoStudio_WebLAN.exe", f"{BRAND_NAME}-Ban-Web-Mang-LAN-{clean_ver}.zip", CUSTOMER_README_WEB_LAN),
+        ("desktop", "ChaoStudio.exe", DESKTOP_PRODUCTION_ZIP_NAME, CUSTOMER_README_DESKTOP),
+        ("web_lan", "ChaoStudio_WebLAN.exe", WEB_LAN_PRODUCTION_ZIP_NAME, CUSTOMER_README_WEB_LAN),
     ]
 
     built_files: List[Tuple[str, str, str, float]] = []

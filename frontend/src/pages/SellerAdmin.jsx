@@ -279,7 +279,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         setProdPackages(data.production_packages);
       }
       setExportMsg(
-        `Đã cập nhật đồng thời cả 2 bản .ZIP vào thư mục "production/Ban_Ung_Dung_1_May" và "production/Ban_Web_Mang_LAN" (${selectedDemoVoices.length} giọng Demo)!`
+        `Đã cập nhật đồng thời ChaoStudioApplication.zip và ChaoStudioWebsite.zip vào thư mục "production/" (${selectedDemoVoices.length} giọng Demo)!`
       );
     } catch (err) {
       setExportErr(err.message || 'Lỗi khi lưu vào thư mục production.');
@@ -772,7 +772,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
               <span>Thư mục lưu trữ gửi khách trên ổ cứng: <code>production/</code></span>
             </span>
             <span style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
-              Tự động lưu riêng vào <code>production/Ban_Ung_Dung_1_May/</code> và <code>production/Ban_Web_Mang_LAN/</code>
+              Tự động lưu <code>ChaoStudioApplication.zip</code> (<code>production/Ban_Ung_Dung_1_May/</code>) và <code>ChaoStudioWebsite.zip</code> (<code>production/Ban_Web_Mang_LAN/</code>)
             </span>
           </div>
 
@@ -842,7 +842,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                 <Monitor size={15} color="#5eead4" />
               )}
               <span>
-                {exportingMode === 'desktop' ? 'Đang đóng gói Bản App...' : 'Xuất & Tải Bản Ứng Dụng 1 Máy (.ZIP)'}
+                {exportingMode === 'desktop' ? 'Đang đóng gói ChaoStudioApplication.zip...' : 'Xuất & Tải ChaoStudioApplication.zip'}
               </span>
             </button>
           </div>
@@ -895,7 +895,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                 <Globe size={15} color="#7dd3fc" />
               )}
               <span>
-                {exportingMode === 'web_lan' ? 'Đang đóng gói Bản Web...' : 'Xuất & Tải Bản Web Mạng LAN (.ZIP)'}
+                {exportingMode === 'web_lan' ? 'Đang đóng gói ChaoStudioWebsite.zip...' : 'Xuất & Tải ChaoStudioWebsite.zip'}
               </span>
             </button>
           </div>

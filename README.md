@@ -17,12 +17,12 @@
 ### 2. Hướng dẫn Cấp Key & Xuất 2 Bộ Cài Mã Hóa (`production/`)
 
 1. Mở mục **`Phát hành & Cấp Key`** (`/seller`) trên thanh Header (chỉ xuất hiện trên `localhost` của máy có khóa bí mật `.seller_private_key.json`):
-   - **Tạo / Gia hạn License Key**: Nhập Mã Thiết Bị (`HWID`) khách gửi -> chọn đúng **Loại phiên bản** (*Bản Ứng Dụng — Chỉ 1 Máy* hoặc *Bản Web — Chia sẻ Mạng LAN*) + **Thời hạn** (*7 ngày / 1 Tháng / 1 Năm / Tùy chỉnh ngày / Vĩnh viễn*) -> bấm **Tạo License Key**. *(Key gói "Chỉ 1 Máy" bị khóa chéo, không thể đem kích hoạt cho "Bản Web Mạng LAN")*.
+   - **Tạo / Gia hạn License Key**: Nhập Mã Thiết Bị (`HWID`) khách gửi -> chọn đúng **Loại phiên bản** (*Bản Ứng Dụng 1 Máy — `CHAO1-APP`* hoặc *Bản Web Mạng LAN — `CHAO1-WEB`*) + **Thời hạn** (*3 ngày / 7 ngày / 1 Tháng / 1 Năm / Tùy chỉnh ngày / Vĩnh viễn*) -> bấm **Tạo License Key**. *(Hai loại Key `CHAO1-APP` và `CHAO1-WEB` tách biệt 2 chiều, không thể dùng chéo cho nhau; Key cũ/hết hạn tự động thu hồi vĩnh viễn)*.
    - **Thông Tin Liên Hệ Admin**: Cập nhật *Tên đơn vị, SĐT/Zalo, Link hỗ trợ* để hiển thị trên màn hình kích hoạt/gia hạn của khách.
    - **Đóng Gói 2 Bộ Cài Mã Hóa Kín vào `production/`**:
      - Toàn bộ mã Backend & giao diện Frontend được biên dịch bytecode (`optimize=2`), nén và **mã hóa 256-bit (`SHA-256 CTR + HMAC-SHA256`) nhúng thẳng vào 1 file `.EXE` duy nhất** (giải mã & nạp 100% trên RAM qua `MetaPathFinder`, không ghi `.py`/`.pyc`/`.js` ra ổ đĩa máy khách):
-       - `production/Ban_Ung_Dung_1_May/ChaoStudio_Ban_Ung_Dung_1May.zip` (Chỉ gồm **`ChaoStudio.exe`** + `README.md`).
-       - `production/Ban_Web_Mang_LAN/ChaoStudio_Ban_Web_Mang_LAN.zip` (Chỉ gồm **`ChaoStudio_WebLAN.exe`** + `README.md`).
+       - `production/Ban_Ung_Dung_1_May/ChaoStudioApplication.zip` (Chỉ gồm **`ChaoStudio.exe`** + `README.md` + 7 giọng miễn bản quyền).
+       - `production/Ban_Web_Mang_LAN/ChaoStudioWebsite.zip` (Chỉ gồm **`ChaoStudio_WebLAN.exe`** + `README.md` + 7 giọng miễn bản quyền).
 
 ### 3. Tự Động Phát Hành `.ZIP` Lên GitHub Releases (CI/CD)
 
