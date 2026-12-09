@@ -162,6 +162,8 @@ export default function DashboardLayout({ children }) {
           simulatedScope === 'single_pc'
             ? 'Bản Ứng Dụng (Chỉ 1 Máy)'
             : 'Bản Web (Mạng LAN Đa Máy)',
+        required_scope: simulatedScope,
+        required_key_prefix: simulatedScope === 'single_pc' ? 'CHAO1-APP' : 'CHAO1-WEB',
       }
     : null;
 

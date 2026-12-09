@@ -35,6 +35,7 @@ import { apiFetch, buildApiUrl, copyTextSafe } from '../services/api';
 export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
   const navigate = useNavigate();
   const [myHwid, setMyHwid] = useState(licenseInfo?.hwid || '');
+  const [serverDeploymentMode, setServerDeploymentMode] = useState('web_lan');
   const [allVoices, setAllVoices] = useState([]);
   const [royaltyFreeVoices, setRoyaltyFreeVoices] = useState([]);
 
@@ -73,6 +74,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         const data = await res.json();
         if (active) {
           if (data.hwid) setMyHwid(data.hwid);
+          if (data.deployment_mode) setServerDeploymentMode(data.deployment_mode);
           if (Array.isArray(data.voices)) setAllVoices(data.voices);
           if (Array.isArray(data.royalty_free_voices)) setRoyaltyFreeVoices(data.royalty_free_voices);
           if (data.vendor_contact) {
@@ -288,6 +290,10 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
 
   const isIssuedForCurrentPc =
     issuedResult && (issuedResult.hwid === myHwid || issuedResult.hwid === 'ANY');
+  const currentRunningScope = serverDeploymentMode === 'desktop' ? 'single_pc' : 'lan_server';
+  const canActivateDirectlyHere = Boolean(
+    isIssuedForCurrentPc && issuedResult?.scope === currentRunningScope
+  );
 
   return (
     <div style={{ maxWidth: '920px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.05rem' }}>
@@ -389,7 +395,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                   onClick={() => {
                     setBuyerHwid(myHwid);
                     if (!buyerName.trim()) setBuyerName('Chủ sở hữu ChaoStudio');
-                    setBuyerScope('lan_server');
+                    setBuyerScope(serverDeploymentMode === 'desktop' ? 'single_pc' : 'lan_server');
                   }}
                   style={{
                     background: 'transparent',
@@ -436,8 +442,8 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
               className="control-select"
               style={{ height: '38px', fontSize: '0.83rem' }}
             >
-              <option value="single_pc">Bản Ứng Dụng — Chỉ sử dụng trên 1 Máy</option>
-              <option value="lan_server">Bản Web — Cho phép chia sẻ Mạng LAN nhiều máy</option>
+              <option value="single_pc">Bản Ứng Dụng (Chỉ 1 Máy) — Mã CHAO1-APP...</option>
+              <option value="lan_server">Bản Web (Mạng LAN Đa Máy) — Mã CHAO1-WEB...</option>
             </select>
           </div>
 
@@ -453,6 +459,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
               <option value="yearly">Gói 1 Năm (365 ngày)</option>
               <option value="monthly">Gói 1 Tháng (30 ngày)</option>
               <option value="trial">Gói Dùng thử (7 ngày)</option>
+              <option value="days_3">Gói 3 Ngày (72 giờ)</option>
               <option value="custom">Tùy chỉnh số ngày...</option>
             </select>
           </div>
@@ -491,10 +498,24 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         {issuedResult && (
           <div className="sub-drawer" style={{ marginTop: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
-              <span style={{ fontSize: '0.79rem', color: '#6ee7b7', fontWeight: 600 }}>
-                Key "{issuedResult.customer_name}" • {issuedResult.scope_label} •{' '}
-                {issuedResult.duration_days > 0 ? `${issuedResult.duration_days} ngày` : 'Vĩnh viễn'} ({issuedResult.hwid})
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                <span
+                  className="readonly-badge"
+                  style={{
+                    color: issuedResult.scope === 'single_pc' ? '#5eead4' : '#7dd3fc',
+                    borderColor:
+                      issuedResult.scope === 'single_pc'
+                        ? 'rgba(45, 212, 191, 0.45)'
+                        : 'rgba(56, 189, 248, 0.45)',
+                  }}
+                >
+                  {issuedResult.key_prefix || (issuedResult.scope === 'single_pc' ? 'CHAO1-APP' : 'CHAO1-WEB')}
+                </span>
+                <span style={{ fontSize: '0.79rem', color: '#6ee7b7', fontWeight: 600 }}>
+                  Key "{issuedResult.customer_name}" • {issuedResult.scope_label} •{' '}
+                  {issuedResult.plan_label} ({issuedResult.duration_days > 0 ? `${issuedResult.duration_days} ngày` : 'Vĩnh viễn'} • {issuedResult.hwid})
+                </span>
+              </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
                 <button
@@ -513,7 +534,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                   <span>{copiedKey ? 'Đã sao chép Key!' : 'Sao chép Key gửi khách'}</span>
                 </button>
 
-                {isIssuedForCurrentPc && (
+                {canActivateDirectlyHere ? (
                   <button
                     type="button"
                     onClick={handleActivateDirectlyOnThisMachine}
@@ -529,8 +550,14 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                     }}
                   >
                     {activatingThisPc ? <Loader2 size={13} className="loader" /> : <ShieldCheck size={13} color="#6ee7b7" />}
-                    <span>Kích hoạt luôn cho máy này</span>
+                    <span>Kích hoạt luôn cho bản này</span>
                   </button>
+                ) : (
+                  isIssuedForCurrentPc && (
+                    <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
+                      (Mã {issuedResult.scope === 'single_pc' ? 'CHAO1-APP chỉ kích hoạt trên Bản Ứng Dụng' : 'CHAO1-WEB chỉ kích hoạt trên Bản Web LAN'})
+                    </span>
+                  )
                 )}
               </div>
             </div>

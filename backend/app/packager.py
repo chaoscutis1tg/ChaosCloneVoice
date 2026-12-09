@@ -101,7 +101,7 @@ Cảm ơn bạn đã sử dụng **ChaoStudio** — ứng dụng nhân bản gi�
    - **Lần mở đầu tiên (chỉ 1 lần duy nhất)**: Ứng dụng tự động hiển thị giao diện cài đặt môi trường & tối ưu phần cứng, tự tạo biểu tượng **ChaoStudio** trên Màn hình chính (Desktop) rồi mở thẳng vào ứng dụng.
    - **Từ lần mở thứ 2 trở đi**: Nhấp đúp biểu tượng **ChaoStudio** là mở thẳng Phòng Thu ngay lập tức.
 3. **Kích hoạt hoặc Gia hạn Bản quyền**:
-   - Bấm **Sao chép Mã máy** (`CS-XXXX-XXXX-XXXX`) gửi cho Admin theo thông tin liên hệ trên màn hình để nhận **License Key (`CHAO1...`)**.
+   - Bấm **Sao chép Mã máy** (`CS-XXXX-XXXX-XXXX`) gửi cho Admin theo thông tin liên hệ trên màn hình để nhận **License Key Bản Ứng Dụng (`CHAO1-APP...`)**.
    - Dán License Key, tích xác nhận cam kết pháp lý và bấm **Kích Hoạt** để sử dụng.
    - *Lưu ý*: Đây là **Bản Ứng Dụng Cá Nhân (Chỉ 1 Máy)**; khi hết hạn gói cũ, toàn bộ Kho Giọng & dữ liệu trong thư mục `samples/` vẫn giữ nguyên 100%, chỉ cần dán Key mới từ Admin là dùng tiếp ngay.
 """
@@ -119,7 +119,7 @@ Cảm ơn bạn đã sử dụng **ChaoStudio (Bản Web Mạng LAN)** — hệ 
    - **Lần mở đầu tiên (chỉ 1 lần duy nhất)**: Ứng dụng tự động hiển thị giao diện cài đặt môi trường & tối ưu phần cứng, sau đó tự bật **Bảng Điều Khiển Máy Chủ Web Mạng LAN** và mở trình duyệt tại `http://localhost:5173`.
    - Nếu lần đầu mở trên mạng nhiều dải IP, bấm nút **Mở Tường Lửa LAN (Admin)** ngay trên cửa sổ máy chủ để cấp quyền kết nối nội bộ.
 3. **Kích hoạt & Chia sẻ cho các máy khác trong phòng thu**:
-   - Sao chép **Mã Thiết Bị** (`CS-XXXX-XXXX-XXXX`) gửi cho Admin để nhận **License Key gói Bản Web Mạng LAN** (`CHAO1...`) và kích hoạt trên trình duyệt.
+   - Sao chép **Mã Thiết Bị** (`CS-XXXX-XXXX-XXXX`) gửi cho Admin để nhận **License Key Bản Web Mạng LAN** (`CHAO1-WEB...`) và kích hoạt trên trình duyệt.
    - Sao chép đường dẫn mạng LAN hiển thị trên cửa sổ máy chủ (ví dụ `http://192.168.1.x:5173`) gửi cho các máy tính, laptop hoặc điện thoại khác trong cùng văn phòng mở trên trình duyệt để dùng chung Kho Giọng & Từ điển phát âm.
 """
 

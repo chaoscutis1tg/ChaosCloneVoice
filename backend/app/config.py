@@ -44,8 +44,12 @@ PROFILES_FILE = os.path.join(SAMPLES_DIR, "profiles.json")
 PRONUNCIATION_DICT_FILE = os.path.join(SAMPLES_DIR, "pronunciation_dict.json")
 VENDOR_CONTACT_FILE = os.path.join(SAMPLES_DIR, "vendor_contact.json")
 LICENSE_FILE = os.path.join(SAMPLES_DIR, ".license.json")
+LICENSE_APP_FILE = os.path.join(SAMPLES_DIR, ".license_app.json")
+LICENSE_WEB_FILE = os.path.join(SAMPLES_DIR, ".license_web.json")
 LICENSE_LEDGER_FILE = os.path.join(SAMPLES_DIR, ".license_ledger.json")
 LEGAL_CONSENT_FILE = os.path.join(SAMPLES_DIR, ".legal_consent.json")
+LEGAL_CONSENT_APP_FILE = os.path.join(SAMPLES_DIR, ".legal_consent_app.json")
+LEGAL_CONSENT_WEB_FILE = os.path.join(SAMPLES_DIR, ".legal_consent_web.json")
 SELLER_PRIVATE_KEY_FILE = os.path.join(PROJECT_ROOT, ".seller_private_key.json")
 _ENV_ICON = os.environ.get("CHAOS_ICON_PATH", "").strip()
 APP_ICON_FILE = (
@@ -86,6 +90,18 @@ def get_deployment_mode() -> str:
     if env_mode in ("desktop", "web_lan"):
         return env_mode
     return "web_lan"
+
+
+def get_active_license_file(deployment_mode: str = "") -> str:
+    """Trả về đường dẫn file lưu License riêng biệt của Bản Ứng Dụng (`desktop`) hoặc Bản Web (`web_lan`)."""
+    mode = (deployment_mode or get_deployment_mode()).strip().lower()
+    return LICENSE_APP_FILE if mode == "desktop" else LICENSE_WEB_FILE
+
+
+def get_active_legal_consent_file(deployment_mode: str = "") -> str:
+    """Trả về đường dẫn file lưu biên bản đồng ý Điều khoản riêng theo từng phiên bản."""
+    mode = (deployment_mode or get_deployment_mode()).strip().lower()
+    return LEGAL_CONSENT_APP_FILE if mode == "desktop" else LEGAL_CONSENT_WEB_FILE
 
 # Giới hạn an toàn Production chống quá tải RAM / VRAM khi chạy thương mại dài ngày
 MAX_SCRIPT_CHARS = 45000

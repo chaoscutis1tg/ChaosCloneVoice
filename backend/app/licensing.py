@@ -5,11 +5,13 @@ MODULE: licensing.py (Quản lý Bản quyền Mã máy HWID RSA-2048 & Pháp l�
     Bảo vệ bản quyền phần mềm thương mại ChaoStudio và tuân thủ pháp luật Việt Nam:
     1. Mã Thiết Bị (HWID `CS-XXXX-XXXX-XXXX`): Trích xuất định danh phần cứng/hệ điều hành
        cố định của máy khách (không thay đổi khi đổi mạng Wi-Fi / LAN).
-    2. Chữ ký số Bất đối xứng RSA-2048 (`CHAO1.<payload>.<signature>`):
+    2. Chữ ký số Bất đối xứng RSA-2048 tách biệt hoàn toàn 2 dòng sản phẩm:
+       - Bản Ứng Dụng 1 Máy (`single_pc`): `CHAO1-APP.<payload>.<signature>`
+       - Bản Web Mạng LAN (`lan_server`):  `CHAO1-WEB.<payload>.<signature>`
        - Trong mã nguồn giao khách CHỈ chứa Khóa Công Khai (`PUBLIC_MODULUS_N`),
-         khách hàng không thể tự sinh hay làm giả License Key dù đọc mã nguồn.
+         khách hàng không thể tự sinh, làm giả hay dùng chéo Key giữa 2 phiên bản.
        - Chỉ máy Chủ sở hữu có file `.seller_private_key.json` (đã chặn trong `.gitignore`)
-         mới có quyền cấp Mã Bản Quyền (Dùng thử / Tháng / Năm / Vĩnh viễn).
+         mới có quyền cấp Mã Bản Quyền (3 Ngày / 7 Ngày / Tháng / Năm / Vĩnh viễn).
     3. Lưu trữ bằng chứng chấp thuận Điều khoản Pháp lý & Nghị định 13/2023/NĐ-CP
        về dữ liệu sinh trắc học giọng nói (`samples/.legal_consent.json`).
 ================================================================================
@@ -37,6 +39,8 @@ from .config import (
     LICENSE_LEDGER_FILE,
     SELLER_PRIVATE_KEY_FILE,
     VENDOR_CONTACT_FILE,
+    get_active_legal_consent_file,
+    get_active_license_file,
     get_deployment_mode,
 )
 
@@ -59,14 +63,16 @@ SIGNATURE_DOMAIN = b"ChaoStudio-Commercial-License-RSA2048-SHA256:"
 LEGAL_TERMS_VERSION = "2026.2"
 
 PLAN_LABELS = {
-    "trial": "Gói Dùng thử",
-    "monthly": "Gói Tháng",
-    "yearly": "Gói Năm",
+    "days_3": "Gói 3 Ngày",
+    "trial": "Gói Dùng thử (7 ngày)",
+    "monthly": "Gói 1 Tháng",
+    "yearly": "Gói 1 Năm",
     "custom": "Gói Tùy chỉnh",
     "lifetime": "Bản quyền Vĩnh viễn",
 }
 
 PLAN_DEFAULT_DAYS = {
+    "days_3": 3,
     "trial": 7,
     "monthly": 30,
     "yearly": 365,
@@ -74,9 +80,27 @@ PLAN_DEFAULT_DAYS = {
     "lifetime": 0,
 }
 
+PLAN_ALIASES = {
+    "3d": "days_3",
+    "3days": "days_3",
+    "trial_3d": "days_3",
+    "pro_monthly": "monthly",
+    "studio_yearly": "yearly",
+}
+
 SCOPE_LABELS = {
     "single_pc": "Bản Ứng Dụng (Chỉ 1 Máy)",
     "lan_server": "Bản Web (Mạng LAN Đa Máy)",
+}
+
+KEY_PREFIX_BY_SCOPE = {
+    "single_pc": "CHAO1-APP",
+    "lan_server": "CHAO1-WEB",
+}
+
+EDITION_REQUIRED_SCOPE = {
+    "desktop": "single_pc",
+    "web_lan": "lan_server",
 }
 
 DEFAULT_VENDOR_CONTACT = {
@@ -106,6 +130,42 @@ def _compute_key_hashes(raw_key: str) -> tuple[str, str]:
         return "", ""
     digest = hashlib.sha256(clean.encode("utf-8")).hexdigest()
     return digest, digest[:16]
+
+
+def _resolve_edition_storage_unlocked(target_edition: Optional[str] = None) -> tuple[str, str, str]:
+    """
+    Xác định cặp file lưu License & Pháp lý tách biệt hoàn toàn giữa 2 phiên bản:
+    - `desktop` (Bản Ứng Dụng 1 Máy): `.license_app.json` & `.legal_consent_app.json`
+    - `web_lan` (Bản Web Mạng LAN):   `.license_web.json` & `.legal_consent_web.json`
+    Tự động di trú file `.license.json` cũ (nếu có) sang đúng phiên bản khớp chữ ký `scope`.
+    """
+    edition = (target_edition or get_deployment_mode() or "web_lan").strip().lower()
+    if edition not in ("desktop", "web_lan"):
+        edition = "web_lan"
+    lic_path = get_active_license_file(edition)
+    legal_path = get_active_legal_consent_file(edition)
+    req_scope = EDITION_REQUIRED_SCOPE[edition]
+
+    if not os.path.isfile(lic_path) and os.path.isfile(LICENSE_FILE):
+        try:
+            with open(LICENSE_FILE, "r", encoding="utf-8") as f:
+                legacy_saved = json.load(f)
+            legacy_key = re.sub(r"\s+", "", str(legacy_saved.get("license_key") or "").strip())
+            parts = legacy_key.split(".")
+            if len(parts) == 3:
+                payload = json.loads(_b64url_decode(parts[1]).decode("utf-8"))
+                if str(payload.get("s", "")).strip().lower() == req_scope:
+                    with open(lic_path, "w", encoding="utf-8") as wf:
+                        json.dump(legacy_saved, wf, ensure_ascii=False, indent=2)
+                    if not os.path.isfile(legal_path) and os.path.isfile(LEGAL_CONSENT_FILE):
+                        with open(LEGAL_CONSENT_FILE, "r", encoding="utf-8") as lf:
+                            legacy_legal = json.load(lf)
+                        with open(legal_path, "w", encoding="utf-8") as wlf:
+                            json.dump(legacy_legal, wlf, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+
+    return edition, lic_path, legal_path
 
 
 def _load_license_ledger_unlocked() -> Dict:
@@ -281,7 +341,8 @@ def issue_license_key(
         )
 
     clean_customer = (customer_name or "Khách hàng ChaoStudio").strip()[:80]
-    plan_key = (plan or "lifetime").strip().lower()
+    raw_plan = (plan or "lifetime").strip().lower()
+    plan_key = PLAN_ALIASES.get(raw_plan, raw_plan)
     if plan_key not in PLAN_LABELS:
         plan_key = "lifetime"
 
@@ -321,9 +382,11 @@ def issue_license_key(
     sig_int = pow(block_int, priv_d, mod_n)
     sig_bytes = sig_int.to_bytes(RSA_BLOCK_LEN, "big")
 
-    license_key = f"CHAO1.{_b64url_encode(payload_bytes)}.{_b64url_encode(sig_bytes)}"
+    key_prefix = KEY_PREFIX_BY_SCOPE[scope_key]
+    license_key = f"{key_prefix}.{_b64url_encode(payload_bytes)}.{_b64url_encode(sig_bytes)}"
     return {
         "license_key": license_key,
+        "key_prefix": key_prefix,
         "hwid": norm_hwid,
         "customer_name": clean_customer,
         "plan": plan_key,
@@ -340,12 +403,21 @@ def verify_license_key(
     license_key: str,
     current_hwid: Optional[str] = None,
     last_seen_ts: float = 0.0,
+    target_edition: Optional[str] = None,
 ) -> Dict:
-    """Xác thực chữ ký RSA-2048, đối chiếu Mã Thiết Bị (HWID), sổ cái thu hồi và thời hạn bản quyền Offline."""
+    """
+    Xác thực chữ ký RSA-2048, kiểm tra tách biệt 2 chiều Key Bản Web (`CHAO1-WEB`) vs Key Bản App (`CHAO1-APP`),
+    đối chiếu Mã Thiết Bị (HWID), sổ cái thu hồi và thời hạn bản quyền Offline.
+    """
     hwid = current_hwid or get_machine_hwid()
     raw = re.sub(r"\s+", "", (license_key or "").strip())
     full_hash, key_fp = _compute_key_hashes(raw)
-    default_scope = "single_pc" if get_deployment_mode() == "desktop" else "lan_server"
+    edition = (target_edition or get_deployment_mode() or "web_lan").strip().lower()
+    if edition not in ("desktop", "web_lan"):
+        edition = "web_lan"
+    required_scope = EDITION_REQUIRED_SCOPE[edition]
+    required_prefix = KEY_PREFIX_BY_SCOPE[required_scope]
+
     base_fail = {
         "valid": False,
         "state": "invalid",
@@ -354,8 +426,10 @@ def verify_license_key(
         "customer_name": "",
         "plan": "",
         "plan_label": "Chưa kích hoạt",
-        "scope": default_scope,
-        "scope_label": SCOPE_LABELS[default_scope],
+        "scope": required_scope,
+        "scope_label": SCOPE_LABELS[required_scope],
+        "required_scope": required_scope,
+        "required_key_prefix": required_prefix,
         "expires_at": 0,
         "expires_date_vn": "",
         "days_remaining": 0,
@@ -367,8 +441,11 @@ def verify_license_key(
         return {**base_fail, "reason": "Chưa nhập Mã Bản Quyền."}
 
     parts = raw.split(".")
-    if len(parts) != 3 or parts[0] != "CHAO1":
-        return {**base_fail, "reason": "Định dạng Mã Bản Quyền không hợp lệ."}
+    if len(parts) != 3 or parts[0] not in ("CHAO1-APP", "CHAO1-WEB", "CHAO1"):
+        return {
+            **base_fail,
+            "reason": f"Định dạng Mã Bản Quyền không hợp lệ (phiên bản này sử dụng mã bắt đầu bằng {required_prefix}.).",
+        }
 
     try:
         payload_bytes = _b64url_decode(parts[1])
@@ -389,6 +466,45 @@ def verify_license_key(
     except Exception:
         return {**base_fail, "reason": "Không thể giải mã Mã Bản Quyền."}
 
+    raw_scope = str(payload.get("s", "")).strip().lower()
+    if raw_scope not in SCOPE_LABELS:
+        return {**base_fail, "reason": "Mã Bản Quyền thiếu định danh phiên bản hợp lệ."}
+
+    if (parts[0] == "CHAO1-APP" and raw_scope != "single_pc") or (
+        parts[0] == "CHAO1-WEB" and raw_scope != "lan_server"
+    ):
+        return {
+            **base_fail,
+            "reason": "Mã Bản Quyền không hợp lệ (tiền tố phiên bản bị chỉnh sửa không khớp chữ ký số).",
+        }
+
+    scope_key = raw_scope
+
+    # CHỐT CHẶN 2 CHIỀU TUYỆT ĐỐI: Key Bản Web (CHAO1-WEB) và Key Bản Ứng Dụng (CHAO1-APP) KHÔNG ĐƯỢC DÙNG CHÉO
+    if edition == "desktop" and scope_key != "single_pc":
+        return {
+            **base_fail,
+            "state": "wrong_edition",
+            "scope": scope_key,
+            "scope_label": SCOPE_LABELS[scope_key],
+            "reason": (
+                "Mã Bản Quyền này là Key của Bản Web Mạng LAN (CHAO1-WEB), không sử dụng được cho Bản Ứng Dụng 1 Máy. "
+                "Vui lòng nhập đúng Key Bản Ứng Dụng (CHAO1-APP) do Admin cấp."
+            ),
+        }
+
+    if edition == "web_lan" and scope_key != "lan_server":
+        return {
+            **base_fail,
+            "state": "wrong_edition",
+            "scope": scope_key,
+            "scope_label": SCOPE_LABELS[scope_key],
+            "reason": (
+                "Mã Bản Quyền này là Key của Bản Ứng Dụng 1 Máy (CHAO1-APP), không sử dụng được cho Bản Web Mạng LAN. "
+                "Vui lòng nhập đúng Key Bản Web (CHAO1-WEB) do Admin cấp."
+            ),
+        }
+
     lic_hwid = normalize_hwid(str(payload.get("h", "")))
     if lic_hwid != "ANY" and lic_hwid != hwid:
         return {
@@ -399,21 +515,8 @@ def verify_license_key(
     now_ts = time.time()
     issued_ts = float(payload.get("i", 0))
     exp_ts = int(payload.get("e", 0))
-    plan_key = str(payload.get("p", "lifetime"))
-    raw_scope = str(payload.get("s", "")).strip().lower()
-    scope_key = raw_scope if raw_scope in SCOPE_LABELS else default_scope
-
-    # Kiểm tra tương thích loại Bản cài đặt vs loại Key
-    if get_deployment_mode() == "web_lan" and not is_seller_machine() and scope_key == "single_pc":
-        return {
-            **base_fail,
-            "scope": scope_key,
-            "scope_label": SCOPE_LABELS[scope_key],
-            "reason": (
-                "Mã Bản Quyền này thuộc gói Bản Ứng Dụng (Chỉ 1 Máy), không dùng được cho Bản Web Mạng LAN. "
-                "Vui lòng liên hệ Admin để nâng cấp Key Bản Web Mạng LAN."
-            ),
-        }
+    raw_plan = str(payload.get("p", "lifetime")).strip().lower()
+    plan_key = PLAN_ALIASES.get(raw_plan, raw_plan)
 
     exp_date_vn = (
         time.strftime("%d/%m/%Y %H:%M", time.localtime(exp_ts))
@@ -497,7 +600,9 @@ def verify_license_key(
         rem_sec = max(1.0, float(exp_ts) - effective_now)
         days_rem = max(1, int(math.ceil(rem_sec / 86400.0)))
         hours_rem = max(1, int(math.ceil(rem_sec / 3600.0)))
-        expiring_soon = rem_sec <= (3 * 86400)
+        total_dur = max(1.0, float(exp_ts) - float(issued_ts)) if issued_ts > 0 else float(days_rem * 86400)
+        warn_window = 86400.0 if total_dur <= (3 * 86400 + 60) else (3 * 86400.0)
+        expiring_soon = rem_sec <= warn_window
     else:
         days_rem = -1  # Vĩnh viễn
         hours_rem = -1
@@ -509,6 +614,9 @@ def verify_license_key(
         "hwid": hwid,
         "licensed_hwid": lic_hwid,
         "key_fingerprint": key_fp,
+        "key_prefix": KEY_PREFIX_BY_SCOPE[scope_key],
+        "required_scope": required_scope,
+        "required_key_prefix": required_prefix,
         "customer_name": str(payload.get("c", "Khách hàng ChaoStudio")),
         "plan": plan_key,
         "plan_label": resolved_plan_label,
@@ -526,16 +634,19 @@ def verify_license_key(
 
 def get_license_status(is_local_request: bool = True) -> Dict:
     """
-    Đọc và kiểm tra trạng thái bản quyền hiện tại của máy chủ:
+    Đọc và kiểm tra trạng thái bản quyền hiện tại của đúng phiên bản đang chạy (`desktop` vs `web_lan`):
     - KHÔNG tự động mở khóa ngầm: Mọi thiết bị khi chưa nhập Mã Bản Quyền hợp lệ đều ở trạng thái Khóa (`valid=False`).
+    - Bản Ứng Dụng (`desktop`) đọc `.license_app.json` (chỉ nhận `CHAO1-APP`); Bản Web (`web_lan`) đọc `.license_web.json` (chỉ nhận `CHAO1-WEB`).
     - Cờ `is_seller_machine` chỉ bật khi truy cập trực tiếp tại máy Chủ sở hữu (`localhost`) có chứa khóa bí mật.
     """
     with _LICENSE_LOCK:
         hwid = get_machine_hwid()
         seller_mode = bool(is_seller_machine() and is_local_request)
+        edition, lic_path, _ = _resolve_edition_storage_unlocked()
+        def_sc = EDITION_REQUIRED_SCOPE[edition]
+        req_prefix = KEY_PREFIX_BY_SCOPE[def_sc]
 
-        if not os.path.isfile(LICENSE_FILE):
-            def_sc = "single_pc" if get_deployment_mode() == "desktop" else "lan_server"
+        if not os.path.isfile(lic_path):
             return {
                 "valid": False,
                 "state": "unactivated",
@@ -545,14 +656,18 @@ def get_license_status(is_local_request: bool = True) -> Dict:
                 "plan_label": "Chưa kích hoạt",
                 "scope": def_sc,
                 "scope_label": SCOPE_LABELS[def_sc],
+                "required_scope": def_sc,
+                "required_key_prefix": req_prefix,
                 "expires_at": 0,
                 "days_remaining": 0,
-                "reason": "Phần mềm chưa kích hoạt bản quyền. Vui lòng nhập License Key hợp lệ để mở khóa sử dụng.",
+                "reason": (
+                    f"Phần mềm chưa kích hoạt bản quyền. Vui lòng nhập License Key {req_prefix} hợp lệ để mở khóa sử dụng."
+                ),
                 "is_seller_machine": seller_mode,
             }
 
         try:
-            with open(LICENSE_FILE, "r", encoding="utf-8") as f:
+            with open(lic_path, "r", encoding="utf-8") as f:
                 saved = json.load(f)
             raw_key = str(saved.get("license_key", ""))
             last_seen = float(saved.get("last_seen_ts", 0.0))
@@ -560,7 +675,7 @@ def get_license_status(is_local_request: bool = True) -> Dict:
             raw_key = ""
             last_seen = 0.0
 
-        info = verify_license_key(raw_key, current_hwid=hwid, last_seen_ts=last_seen)
+        info = verify_license_key(raw_key, current_hwid=hwid, last_seen_ts=last_seen, target_edition=edition)
         info["is_seller_machine"] = seller_mode
 
         # Cập nhật mốc thời gian hoạt động hợp lệ gần nhất & sổ cái chống lùi giờ
@@ -572,7 +687,7 @@ def get_license_status(is_local_request: bool = True) -> Dict:
 
         if info["valid"] and now_cur > last_seen + 1800:
             try:
-                tmp = f"{LICENSE_FILE}.tmp"
+                tmp = f"{lic_path}.tmp"
                 with open(tmp, "w", encoding="utf-8") as f:
                     json.dump(
                         {
@@ -584,7 +699,7 @@ def get_license_status(is_local_request: bool = True) -> Dict:
                         ensure_ascii=False,
                         indent=2,
                     )
-                os.replace(tmp, LICENSE_FILE)
+                os.replace(tmp, lic_path)
             except Exception:
                 pass
         return info
@@ -596,15 +711,16 @@ def activate_license_key(
     is_local_request: bool = True,
 ) -> Dict:
     """
-    Kích hoạt Mã Bản Quyền mới xuống đĩa:
-    - Từ chối ngay lập tức nếu Key đã hết hạn hoặc là Key cũ đã bị thay thế/gỡ bỏ.
-    - Tự động thu hồi Key cũ trước đó vào sổ cái để không bao giờ dùng lại được Key cũ.
+    Kích hoạt Mã Bản Quyền mới xuống đĩa (tách biệt theo từng phiên bản `desktop` vs `web_lan`):
+    - Từ chối ngay lập tức nếu nhập sai loại Key phiên bản (`CHAO1-APP` vs `CHAO1-WEB`), Key hết hạn hoặc Key cũ đã thu hồi.
+    - Tự động thu hồi Key cũ trước đó của phiên bản hiện tại vào sổ cái để không bao giờ dùng lại được Key cũ.
     - Mặc định `accept_terms=False` để bắt buộc hiển thị Modal Điều khoản & Miễn trừ trách nhiệm
       (yêu cầu người dùng cuộn đọc hết 100% rồi mới bấm Đồng ý & Xác nhận).
     """
     with _LICENSE_LOCK:
+        edition, lic_path, legal_path = _resolve_edition_storage_unlocked()
         clean_key = re.sub(r"\s+", "", (license_key or "").strip())
-        info = verify_license_key(clean_key)
+        info = verify_license_key(clean_key, target_edition=edition)
         if not info["valid"]:
             if info.get("state") == "expired":
                 exp_str = f" (hết hạn lúc {info['expires_date_vn']})" if info.get("expires_date_vn") else ""
@@ -617,18 +733,18 @@ def activate_license_key(
                 )
             raise HTTPException(status_code=400, detail=info["reason"] or "Mã Bản Quyền không hợp lệ.")
 
-        # Nếu trên máy đang có một Key cũ khác với Key mới vừa nhập -> Đưa Key cũ vào sổ cái thu hồi vĩnh viễn
+        # Nếu trên phiên bản này đang có một Key cũ khác với Key mới vừa nhập -> Đưa Key cũ vào sổ cái thu hồi vĩnh viễn
         old_raw_key = ""
-        if os.path.isfile(LICENSE_FILE):
+        if os.path.isfile(lic_path):
             try:
-                with open(LICENSE_FILE, "r", encoding="utf-8") as f:
+                with open(lic_path, "r", encoding="utf-8") as f:
                     prev_saved = json.load(f)
                 old_raw_key = re.sub(r"\s+", "", str(prev_saved.get("license_key") or "").strip())
             except Exception:
                 old_raw_key = ""
 
         if old_raw_key and old_raw_key != clean_key:
-            old_check = verify_license_key(old_raw_key)
+            old_check = verify_license_key(old_raw_key, target_edition=edition)
             old_reason = "expired" if old_check.get("state") == "expired" else "replaced"
             _retire_key_in_ledger_unlocked(
                 old_raw_key,
@@ -642,12 +758,14 @@ def activate_license_key(
         ledger["highest_seen_ts"] = max(float(ledger.get("highest_seen_ts") or 0.0), float(now_ts))
         _save_license_ledger_unlocked(ledger)
 
-        tmp = f"{LICENSE_FILE}.tmp"
+        tmp = f"{lic_path}.tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(
                 {
                     "license_key": clean_key,
                     "key_fingerprint": info["key_fingerprint"],
+                    "key_prefix": info.get("key_prefix", ""),
+                    "scope": info["scope"],
                     "hwid": info["hwid"],
                     "customer_name": info["customer_name"],
                     "activated_at": now_ts,
@@ -657,7 +775,7 @@ def activate_license_key(
                 ensure_ascii=False,
                 indent=2,
             )
-        os.replace(tmp, LICENSE_FILE)
+        os.replace(tmp, lic_path)
 
         # Mỗi lần nhập Key mới thành công: đặt lại trạng thái chờ cuộn đọc & đồng ý Modal Pháp lý cho Key này
         if accept_terms:
@@ -666,9 +784,9 @@ def activate_license_key(
                 scrolled_to_end=True,
             )
         else:
-            if os.path.isfile(LEGAL_CONSENT_FILE):
+            if os.path.isfile(legal_path):
                 try:
-                    os.remove(LEGAL_CONSENT_FILE)
+                    os.remove(legal_path)
                 except OSError:
                     pass
 
@@ -677,15 +795,16 @@ def activate_license_key(
 
 
 def deactivate_license_key(is_local_request: bool = True) -> Dict:
-    """Gỡ Mã Bản Quyền hiện tại, thu hồi vào sổ cái chống dùng lại và đưa phần mềm về trạng thái Khóa."""
+    """Gỡ Mã Bản Quyền hiện tại của phiên bản đang chạy, thu hồi vào sổ cái chống dùng lại và khóa phần mềm."""
     with _LICENSE_LOCK:
-        if os.path.isfile(LICENSE_FILE):
+        edition, lic_path, legal_path = _resolve_edition_storage_unlocked()
+        if os.path.isfile(lic_path):
             try:
-                with open(LICENSE_FILE, "r", encoding="utf-8") as f:
+                with open(lic_path, "r", encoding="utf-8") as f:
                     prev_saved = json.load(f)
                 old_raw_key = re.sub(r"\s+", "", str(prev_saved.get("license_key") or "").strip())
                 if old_raw_key:
-                    old_check = verify_license_key(old_raw_key)
+                    old_check = verify_license_key(old_raw_key, target_edition=edition)
                     old_reason = "expired" if old_check.get("state") == "expired" else "deactivated"
                     _retire_key_in_ledger_unlocked(
                         old_raw_key,
@@ -696,21 +815,21 @@ def deactivate_license_key(is_local_request: bool = True) -> Dict:
             except Exception:
                 pass
             try:
-                os.remove(LICENSE_FILE)
+                os.remove(lic_path)
             except OSError:
                 pass
-        if os.path.isfile(LEGAL_CONSENT_FILE):
+        if os.path.isfile(legal_path):
             try:
-                os.remove(LEGAL_CONSENT_FILE)
+                os.remove(legal_path)
             except OSError:
                 pass
         return get_license_status(is_local_request=is_local_request)
 
 
-def _get_active_key_fingerprint_unlocked() -> str:
-    if os.path.isfile(LICENSE_FILE):
+def _get_active_key_fingerprint_unlocked(lic_path: str) -> str:
+    if os.path.isfile(lic_path):
         try:
-            with open(LICENSE_FILE, "r", encoding="utf-8") as f:
+            with open(lic_path, "r", encoding="utf-8") as f:
                 saved = json.load(f)
             raw_key = str(saved.get("license_key") or "")
             _, fp = _compute_key_hashes(raw_key)
@@ -726,10 +845,11 @@ def get_legal_consent_status() -> Dict:
     Miễn trừ trách nhiệm đối với **chính License Key đang kích hoạt hiện tại** hay chưa.
     """
     with _LICENSE_LOCK:
-        active_fp = _get_active_key_fingerprint_unlocked()
-        if os.path.isfile(LEGAL_CONSENT_FILE):
+        _, lic_path, legal_path = _resolve_edition_storage_unlocked()
+        active_fp = _get_active_key_fingerprint_unlocked(lic_path)
+        if os.path.isfile(legal_path):
             try:
-                with open(LEGAL_CONSENT_FILE, "r", encoding="utf-8") as f:
+                with open(legal_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
                 saved_fp = str(data.get("key_fingerprint") or "")
                 fp_matches = (not active_fp) or (saved_fp == active_fp)
@@ -765,12 +885,14 @@ def accept_legal_terms(accepted_by: str = "", scrolled_to_end: bool = True) -> D
             detail="Vui lòng kéo đọc hết toàn bộ nội dung Điều khoản Dịch vụ & Miễn trừ trách nhiệm xuống cuối trang trước khi xác nhận.",
         )
     with _LICENSE_LOCK:
+        edition, lic_path, legal_path = _resolve_edition_storage_unlocked()
         now_ts = int(time.time())
-        active_fp = _get_active_key_fingerprint_unlocked()
+        active_fp = _get_active_key_fingerprint_unlocked(lic_path)
         record = {
             "accepted": True,
             "scrolled_to_end": True,
             "terms_version": LEGAL_TERMS_VERSION,
+            "edition": edition,
             "key_fingerprint": active_fp,
             "accepted_at": now_ts,
             "accepted_iso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now_ts)),
@@ -783,10 +905,10 @@ def accept_legal_terms(accepted_by: str = "", scrolled_to_end: bool = True) -> D
                 "Nghĩa vụ tự bồi thường: Người sử dụng chịu 100% trách nhiệm pháp lý độc lập và bồi thường toàn bộ thiệt hại nếu vi phạm quyền bên thứ ba",
             ],
         }
-        tmp = f"{LEGAL_CONSENT_FILE}.tmp"
+        tmp = f"{legal_path}.tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(record, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, LEGAL_CONSENT_FILE)
+        os.replace(tmp, legal_path)
         return {
             "accepted": True,
             "terms_version": LEGAL_TERMS_VERSION,
@@ -835,7 +957,11 @@ if __name__ == "__main__":
     p_issue = sub.add_parser("issue", help="Cấp Mã Bản Quyền mới cho khách hàng")
     p_issue.add_argument("--hwid", required=True, help="Mã thiết bị khách gửi (VD: CS-8A4F-29D1-E7C0 hoặc ANY)")
     p_issue.add_argument("--customer", default="Khách hàng ChaoStudio", help="Tên khách hàng / đơn vị mua")
-    p_issue.add_argument("--plan", default="lifetime", choices=["trial", "monthly", "yearly", "custom", "lifetime"])
+    p_issue.add_argument(
+        "--plan",
+        default="lifetime",
+        choices=["days_3", "trial", "monthly", "yearly", "custom", "lifetime"],
+    )
     p_issue.add_argument("--scope", default="single_pc", choices=["single_pc", "lan_server"])
     p_issue.add_argument("--days", type=int, default=None, help="Số ngày tùy chỉnh (0 = Vĩnh viễn)")
 

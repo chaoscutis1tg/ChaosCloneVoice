@@ -280,6 +280,7 @@ def seller_management_info(request: Request):
     profs = voice_engine.load_profiles()
     return {
         "hwid": get_machine_hwid(),
+        "deployment_mode": get_deployment_mode(),
         "voices": list(profs.keys()),
         "royalty_free_voices": [
             k for k, v in profs.items() if isinstance(v, dict) and v.get("royalty_free")

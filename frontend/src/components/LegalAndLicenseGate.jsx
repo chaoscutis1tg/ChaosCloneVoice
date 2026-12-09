@@ -98,7 +98,7 @@ export function LegalContractContent({ showEndMarker = false }) {
           Điều 5. Quy định Quản lý Mã Bản Quyền (License Key) & Hiệu lực Thời hạn
         </strong>
         <p>
-          Mã Bản Quyền được cấp gắn cố định với Mã Thiết Bị phần cứng (<code>HWID</code>) và phạm vi phiên bản đã đăng ký (Bản Ứng Dụng 1 Máy hoặc Bản Web Mạng LAN). Khi hết thời hạn sử dụng hoặc khi đã thay thế sang Mã Bản Quyền mới, Mã Bản Quyền cũ tự động chấm dứt hiệu lực vĩnh viễn và không thể kích hoạt lại.
+          Mã Bản Quyền được cấp gắn cố định với Mã Thiết Bị phần cứng (<code>HWID</code>) và tách biệt độc lập giữa hai dòng sản phẩm: Bản Ứng Dụng 1 Máy (<code>CHAO1-APP</code>) và Bản Web Mạng LAN (<code>CHAO1-WEB</code>), không được sử dụng chéo giữa hai phiên bản. Khi hết thời hạn sử dụng hoặc khi đã thay thế sang Mã Bản Quyền mới, Mã Bản Quyền cũ tự động chấm dứt hiệu lực vĩnh viễn và không thể kích hoạt lại.
         </p>
       </div>
 
@@ -521,16 +521,36 @@ export default function LegalAndLicenseGate({
     );
   }
 
+  const requiredPrefix =
+    license?.required_key_prefix ||
+    (license?.required_scope === 'single_pc' || license?.scope === 'single_pc' ? 'CHAO1-APP' : 'CHAO1-WEB');
+  const isAppEdition = requiredPrefix === 'CHAO1-APP';
+  const expectedEditionLabel = isAppEdition ? 'Bản Ứng Dụng 1 Máy' : 'Bản Web Mạng LAN';
+  const otherPrefix = isAppEdition ? 'CHAO1-WEB' : 'CHAO1-APP';
+  const otherEditionLabel = isAppEdition ? 'Bản Web Mạng LAN' : 'Bản Ứng Dụng 1 Máy';
+
   const trimmedKey = licenseInput.trim();
   const hasKeyText = trimmedKey.length > 0;
-  const isKeyFormatValid = trimmedKey.startsWith('CHAO1.') && trimmedKey.split('.').length === 3;
-  const isMalformedKey = hasKeyText && !trimmedKey.startsWith('CHAO1.');
+  const keyParts = trimmedKey.split('.');
+  const hasKnownPrefix =
+    trimmedKey.startsWith('CHAO1-APP.') ||
+    trimmedKey.startsWith('CHAO1-WEB.') ||
+    trimmedKey.startsWith('CHAO1.');
+  const isWrongEditionPrefix =
+    (isAppEdition && trimmedKey.startsWith('CHAO1-WEB.')) ||
+    (!isAppEdition && trimmedKey.startsWith('CHAO1-APP.'));
+  const isKeyFormatValid =
+    hasKnownPrefix && keyParts.length === 3 && keyParts[1].length > 4 && keyParts[2].length > 10;
+  const isMalformedKey = hasKeyText && (!hasKnownPrefix || keyParts.length !== 3);
   const canSubmitActivation = !activating && isKeyFormatValid;
 
   const hasHardInvalidAlert =
     license &&
     !license.valid &&
-    (license.state === 'invalid' || license.state === 'clock_tamper' || license.state === 'revoked') &&
+    (license.state === 'invalid' ||
+      license.state === 'wrong_edition' ||
+      license.state === 'clock_tamper' ||
+      license.state === 'revoked') &&
     Boolean(license.reason);
   const topAlertMessage = errorMsg || (hasHardInvalidAlert ? license.reason : '');
 
@@ -847,7 +867,7 @@ export default function LegalAndLicenseGate({
             {showRenewBox && (
               <div className="sub-drawer" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                 <label className="field-label">
-                  Dán Mã Bản Quyền (License Key) mới từ Admin vào đây (Key cũ sẽ tự động bị thu hồi):
+                  Dán Mã Bản Quyền ({requiredPrefix}) mới từ Admin vào đây (Key cũ sẽ tự động bị thu hồi):
                 </label>
                 <textarea
                   rows={2}
@@ -856,13 +876,18 @@ export default function LegalAndLicenseGate({
                     setLicenseInput(e.target.value);
                     setErrorMsg('');
                   }}
-                  placeholder="CHAO1.eyJoIjoiQ1Mt..."
+                  placeholder={`${requiredPrefix}.eyJoIjoiQ1Mt...`}
                   className="control-textarea mono"
                   style={{ minHeight: '66px', fontSize: '0.78rem', resize: 'none' }}
                 />
+                {isWrongEditionPrefix && (
+                  <div style={{ fontSize: '0.74rem', color: '#fca5a5' }}>
+                    ⚠ Mã bạn vừa dán thuộc <strong>{otherEditionLabel} ({otherPrefix})</strong>, không dùng được cho <strong>{expectedEditionLabel}</strong>. Vui lòng nhập mã bắt đầu bằng <code>{requiredPrefix}.</code>
+                  </div>
+                )}
                 {isMalformedKey && (
                   <div style={{ fontSize: '0.74rem', color: '#fcd34d' }}>
-                    ⚠ Định dạng chưa đúng: Mã Bản Quyền hợp lệ luôn bắt đầu bằng <code>CHAO1.</code>
+                    ⚠ Định dạng chưa đúng: Mã của {expectedEditionLabel} bắt đầu bằng <code>{requiredPrefix}.</code>
                   </div>
                 )}
                 {errorMsg && <div style={{ fontSize: '0.75rem', color: '#fca5a5' }}>{errorMsg}</div>}
@@ -1043,12 +1068,31 @@ export default function LegalAndLicenseGate({
 
           {/* BƯỚC 2: Ô DÁN LICENSE KEY MỚI */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.38rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
-              <label className="field-label" style={{ margin: 0, color: '#cbd5e1', fontWeight: 600 }}>
-                {isExpired
-                  ? 'Bước 2 — Nhập License Key mới do Admin cấp (Key cũ không còn hiệu lực)'
-                  : 'Bước 2 — Nhập Mã Bản Quyền (License Key)'}
-              </label>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                <label className="field-label" style={{ margin: 0, color: '#cbd5e1', fontWeight: 600 }}>
+                  {isExpired
+                    ? 'Bước 2 — Nhập License Key mới do Admin cấp'
+                    : 'Bước 2 — Nhập Mã Bản Quyền (License Key)'}
+                </label>
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.28rem',
+                    fontSize: '0.68rem',
+                    fontWeight: 700,
+                    padding: '0.12rem 0.5rem',
+                    borderRadius: '999px',
+                    color: isAppEdition ? '#5eead4' : '#7dd3fc',
+                    background: isAppEdition ? 'rgba(45, 212, 191, 0.12)' : 'rgba(14, 165, 233, 0.14)',
+                    border: `1px solid ${isAppEdition ? 'rgba(45, 212, 191, 0.36)' : 'rgba(56, 189, 248, 0.36)'}`,
+                  }}
+                >
+                  {isAppEdition ? <Monitor size={11} /> : <Globe size={11} />}
+                  <span>Chỉ nhận Key {requiredPrefix} ({expectedEditionLabel})</span>
+                </span>
+              </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.38rem' }}>
                 {hasKeyText && (
@@ -1090,7 +1134,7 @@ export default function LegalAndLicenseGate({
                 setLicenseInput(e.target.value);
                 if (errorMsg) setErrorMsg('');
               }}
-              placeholder="Dán mã kích hoạt bắt đầu bằng CHAO1..."
+              placeholder={`Dán mã kích hoạt ${expectedEditionLabel} bắt đầu bằng ${requiredPrefix}...`}
               className="control-textarea mono"
               style={{
                 minHeight: '72px',
@@ -1099,13 +1143,32 @@ export default function LegalAndLicenseGate({
                 fontSize: '0.78rem',
                 lineHeight: 1.48,
                 background: 'rgba(6, 12, 22, 0.90)',
-                borderColor: isMalformedKey
-                  ? 'rgba(245, 158, 11, 0.55)'
-                  : isKeyFormatValid
-                    ? 'rgba(52, 211, 153, 0.48)'
-                    : undefined,
+                borderColor: isWrongEditionPrefix
+                  ? 'rgba(248, 113, 113, 0.65)'
+                  : isMalformedKey
+                    ? 'rgba(245, 158, 11, 0.55)'
+                    : isKeyFormatValid
+                      ? 'rgba(52, 211, 153, 0.48)'
+                      : undefined,
               }}
             />
+
+            {isWrongEditionPrefix && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.38rem',
+                  fontSize: '0.73rem',
+                  color: '#fca5a5',
+                }}
+              >
+                <AlertTriangle size={13} style={{ flexShrink: 0 }} />
+                <span>
+                  Mã vừa dán là Key của <strong>{otherEditionLabel} ({otherPrefix})</strong>, không dùng được cho <strong>{expectedEditionLabel}</strong>. Hãy nhập Key bắt đầu bằng <code>{requiredPrefix}.</code>
+                </span>
+              </div>
+            )}
 
             {isMalformedKey && (
               <div
@@ -1119,7 +1182,7 @@ export default function LegalAndLicenseGate({
               >
                 <AlertTriangle size={13} style={{ flexShrink: 0 }} />
                 <span>
-                  Định dạng mã chưa đúng: License Key hợp lệ luôn bắt đầu bằng <code>CHAO1.</code>
+                  Định dạng mã chưa đúng: License Key của {expectedEditionLabel} luôn bắt đầu bằng <code>{requiredPrefix}.</code>
                 </span>
               </div>
             )}
@@ -1182,7 +1245,7 @@ export default function LegalAndLicenseGate({
                     ? 'Nhập License Key mới để Mở khóa'
                     : 'Nhập License Key để Tiếp tục'
                   : !isKeyFormatValid
-                    ? 'License Key chưa đúng định dạng CHAO1...'
+                    ? `License Key chưa đúng định dạng ${requiredPrefix}...`
                     : isExpired
                       ? 'Xác Thực Key Mới & Xem Điều Khoản'
                       : 'Xác Thực License Key & Xem Điều Khoản'}
