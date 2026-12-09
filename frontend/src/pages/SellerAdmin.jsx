@@ -109,18 +109,9 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
   }
 
   const toggleKeyAllowedVoice = (vName) => {
-    setKeyAllowedVoices((prev) => {
-      const exists = prev.includes(vName);
-      const next = exists ? prev.filter((x) => x !== vName) : [...prev, vName];
-      if (!exists) {
-        setSelectedDemoVoices((curDemo) => {
-          if (curDemo.includes(vName)) return curDemo;
-          setNeedsPackageSyncHint(true);
-          return [...curDemo, vName];
-        });
-      }
-      return next;
-    });
+    setKeyAllowedVoices((prev) =>
+      prev.includes(vName) ? prev.filter((x) => x !== vName) : [...prev, vName]
+    );
   };
 
   const handleIssueKey = async () => {
@@ -143,15 +134,6 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
       };
       if (buyerPlan === 'custom') {
         payload.duration_days = Math.max(1, Math.min(3650, Number(customDays) || 30));
-      }
-      if (keyVoiceMode === 'selected') {
-        setSelectedDemoVoices((curDemo) => {
-          const merged = Array.from(new Set([...curDemo, ...keyAllowedVoices]));
-          if (merged.length !== curDemo.length) {
-            setNeedsPackageSyncHint(true);
-          }
-          return merged;
-        });
       }
       const res = await apiFetch('/api/license/issue', {
         method: 'POST',
@@ -572,16 +554,13 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
               <>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.35rem' }}>
                   <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                    Khách nhập Key này sẽ <strong>chỉ thấy và dùng được đúng {keyAllowedVoices.length} giọng</strong> bạn tích dưới đây (+ giọng riêng khách tự thu):
+                    Toàn bộ {allVoices.length} giọng đã nhúng mã hóa sẵn trong <code>.EXE</code> — khách dán Key mới là <strong>tự động lấy được ngay {keyAllowedVoices.length} giọng</strong> bạn tích (+ giữ nguyên 100% giọng riêng khách đã tạo trên máy họ):
                   </span>
                   <div style={{ display: 'flex', gap: '0.32rem', flexWrap: 'wrap' }}>
                     {royaltyFreeVoices.length > 0 && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setKeyAllowedVoices(royaltyFreeVoices);
-                          setSelectedDemoVoices((prev) => Array.from(new Set([...prev, ...royaltyFreeVoices])));
-                        }}
+                        onClick={() => setKeyAllowedVoices(royaltyFreeVoices)}
                         className="tag-pill"
                         style={{ fontSize: '0.68rem', color: '#99f6e4', borderColor: 'rgba(45, 212, 191, 0.4)' }}
                       >
@@ -590,11 +569,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                     )}
                     <button
                       type="button"
-                      onClick={() => {
-                        setKeyAllowedVoices(allVoices);
-                        setSelectedDemoVoices(allVoices);
-                        setNeedsPackageSyncHint(true);
-                      }}
+                      onClick={() => setKeyAllowedVoices(allVoices)}
                       className="tag-pill"
                       style={{ fontSize: '0.68rem' }}
                     >
@@ -740,12 +715,12 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
             <div style={{ fontSize: '0.74rem', color: '#99f6e4' }}>
               {issuedResult.allowed_voices_mode === 'selected' ? (
                 <>
-                  <strong>Giọng cấp phép cho Key này ({issuedResult.allowed_voices?.length || 0} giọng):</strong>{' '}
+                  <strong>Giọng mở khóa tự động theo Key này ({issuedResult.allowed_voices?.length || 0} giọng + giữ nguyên giọng riêng của khách):</strong>{' '}
                   {(issuedResult.allowed_voices || []).join(', ')}
                 </>
               ) : (
                 <>
-                  <strong>Giọng cấp phép:</strong> Mở toàn bộ các giọng có trong bộ cài phát hành
+                  <strong>Giọng cấp phép:</strong> Mở toàn bộ {selectedDemoVoices.length} giọng mặc định của bộ cài (+ giữ nguyên giọng riêng của khách)
                 </>
               )}
             </div>

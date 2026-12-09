@@ -200,6 +200,8 @@ async def get_system_status(request: Request):
     lic_status = get_license_status(is_local_request=is_local)
     legal_status = get_legal_consent_status()
     is_unlocked = bool(lic_status.get("valid") and legal_status.get("accepted"))
+    if lic_status.get("valid"):
+        voice_engine.sync_licensed_voices_from_vault(lic_status)
     all_profiles = voice_engine.load_profiles()
     accessible_profiles = filter_profiles_by_license(all_profiles, lic_status) if is_unlocked else {}
     total_profiles = len(accessible_profiles)
@@ -282,6 +284,7 @@ def activate_commercial_license(payload: LicenseActivatePayload, request: Reques
         accept_terms=False,
         is_local_request=_is_loopback_request(request),
     )
+    voice_engine.sync_licensed_voices_from_vault(info)
     return {
         "success": True,
         "license": info,
@@ -478,6 +481,7 @@ def update_custom_pronunciation_dict(payload: PronunciationDictPayload):
 async def get_profiles(request: Request):
     require_commercial_access()
     lic_status = get_license_status(is_local_request=_is_loopback_request(request))
+    voice_engine.sync_licensed_voices_from_vault(lic_status)
     return {"profiles": filter_profiles_by_license(voice_engine.load_profiles(), lic_status)}
 
 
@@ -903,6 +907,7 @@ def clone_voice_endpoint(
     has_dedicated = False
     saved_ref_text = (custom_ref_text or "").strip() or None
     if sample_name:
+        voice_engine.sync_licensed_voices_from_vault(get_license_status())
         if not is_voice_permitted_by_license(sample_name, voice_engine.load_profiles()):
             raise HTTPException(
                 status_code=403,

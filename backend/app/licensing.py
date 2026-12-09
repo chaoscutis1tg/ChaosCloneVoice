@@ -26,8 +26,10 @@ import math
 import os
 import platform
 import re
+import sys
 import threading
 import time
+import zlib
 from typing import Dict, List, Optional
 
 from fastapi import HTTPException
@@ -132,6 +134,14 @@ def _compute_key_hashes(raw_key: str) -> tuple[str, str]:
     return digest, digest[:16]
 
 
+def _decode_signed_payload_json(payload_bytes: bytes) -> Dict:
+    """Giải nén (nếu payload nén zlib cho danh sách nhiều giọng) và đọc JSON an toàn."""
+    raw = zlib.decompress(payload_bytes) if payload_bytes[:1] == b"\x78" else payload_bytes
+    if len(raw) > 65536:
+        raise ValueError("Kích thước dữ liệu Key vượt ngưỡng cho phép.")
+    return json.loads(raw.decode("utf-8"))
+
+
 def _resolve_edition_storage_unlocked(target_edition: Optional[str] = None) -> tuple[str, str, str]:
     """
     Xác định cặp file lưu License & Pháp lý tách biệt hoàn toàn giữa 2 phiên bản:
@@ -153,7 +163,7 @@ def _resolve_edition_storage_unlocked(target_edition: Optional[str] = None) -> t
             legacy_key = re.sub(r"\s+", "", str(legacy_saved.get("license_key") or "").strip())
             parts = legacy_key.split(".")
             if len(parts) == 3:
-                payload = json.loads(_b64url_decode(parts[1]).decode("utf-8"))
+                payload = _decode_signed_payload_json(_b64url_decode(parts[1]))
                 if str(payload.get("s", "")).strip().lower() == req_scope:
                     with open(lic_path, "w", encoding="utf-8") as wf:
                         json.dump(legacy_saved, wf, ensure_ascii=False, indent=2)
@@ -397,7 +407,8 @@ def issue_license_key(
         "e": exp_ts,
         "v": clean_voices,
     }
-    payload_bytes = json.dumps(payload_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    raw_json_bytes = json.dumps(payload_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    payload_bytes = zlib.compress(raw_json_bytes, level=9) if len(raw_json_bytes) > 320 else raw_json_bytes
     block_int = int.from_bytes(_build_pkcs1_digest_block(payload_bytes), "big")
     sig_int = pow(block_int, priv_d, mod_n)
     sig_bytes = sig_int.to_bytes(RSA_BLOCK_LEN, "big")
@@ -484,7 +495,7 @@ def verify_license_key(
         if not hmac.compare_digest(recovered_bytes, expected_bytes):
             return {**base_fail, "reason": "Mã Bản Quyền không hợp lệ (sai chữ ký xác thực)."}
 
-        payload = json.loads(payload_bytes.decode("utf-8"))
+        payload = _decode_signed_payload_json(payload_bytes)
     except Exception:
         return {**base_fail, "reason": "Không thể giải mã Mã Bản Quyền."}
 
@@ -969,16 +980,31 @@ def is_lan_sharing_allowed(lic_info: Optional[Dict] = None) -> bool:
 
 def filter_profiles_by_license(all_profiles: Dict, lic_info: Optional[Dict] = None) -> Dict:
     """
-    Lọc danh sách Giọng mẫu được phép sử dụng theo đúng quyền đã ký trong License Key đang kích hoạt:
-    - Với Key chế độ `'all'` (`"v": ["*"]` hoặc Key quản trị mặc định): mở toàn bộ giọng có sẵn trong bộ cài.
-    - Với Key giới hạn danh sách giọng (`allowed_voices_mode == 'selected'`): chỉ trả về đúng các giọng Admin
-      đã tích cấp quyền trong Key CỘNG VỚI các giọng do chính người dùng tự thu âm / tải lên (`user_created: True`).
+    Lọc danh sách Giọng mẫu được phép sử dụng theo đúng quyền đã ký trong License Key đang kích hoạt,
+    ĐỒNG THỜI BẢO TOÀN 100% MỌI GIỌNG RIÊNG DO KHÁCH HÀNG ĐÃ TẠO TRÊN MÁY HỌ KHI HẾT HẠN ĐỔI KEY MỚI:
+    - Mọi giọng do khách hàng tự thu âm / tải lên / chép vào máy (`user_created: True` hoặc không thuộc kho đóng gói Admin)
+      LUÔN LUÔN được giữ nguyên 100% trên máy khách qua mọi lần hết hạn & nhập Key mới.
+    - Với Key chế độ `'selected'`: mở đúng danh sách các giọng Admin đã tích cấp quyền cho Key đó + toàn bộ giọng riêng của khách.
+    - Với Key chế độ `'all'` (`"v": ["*"]`): mở các giọng mặc định của bộ cài (Mục 3) + toàn bộ giọng riêng của khách.
     """
     if not isinstance(all_profiles, dict) or not all_profiles:
         return {}
 
     info = lic_info if lic_info is not None else get_license_status(is_local_request=True)
-    if info.get("allowed_voices_mode") != "selected":
+    mode = info.get("allowed_voices_mode", "all")
+
+    catalog_mem = getattr(sys, "_chaos_voice_catalog", None)
+    has_vault_catalog = isinstance(catalog_mem, dict) and bool(catalog_mem.get("catalog_profiles"))
+    catalog_norm_names = {
+        re.sub(r"\s+", " ", str(k).strip()).lower()
+        for k in ((catalog_mem.get("catalog_profiles") or {}).keys() if has_vault_catalog else [])
+    }
+    default_norm_names = {
+        re.sub(r"\s+", " ", str(k).strip()).lower()
+        for k in ((catalog_mem.get("default_profiles") or {}).keys() if has_vault_catalog else [])
+    }
+
+    if mode != "selected" and not has_vault_catalog:
         return all_profiles
 
     allowed_norm = {
@@ -986,26 +1012,39 @@ def filter_profiles_by_license(all_profiles: Dict, lic_info: Optional[Dict] = No
         for v in (info.get("allowed_voices") or [])
         if str(v).strip()
     }
+
+    seller_env = is_seller_machine()
     filtered: Dict = {}
     for cname, pdata in all_profiles.items():
         if not isinstance(pdata, dict):
             continue
-        is_user_own = bool(pdata.get("user_created")) or (
-            bool(pdata.get("consent_verified_at")) and not bool(pdata.get("bundled_demo"))
-        )
         cname_norm = re.sub(r"\s+", " ", str(cname).strip()).lower()
-        if is_user_own or cname_norm in allowed_norm:
+
+        if seller_env:
+            is_user_own = bool(pdata.get("user_created")) or (
+                bool(pdata.get("consent_verified_at")) and not bool(pdata.get("bundled_demo"))
+            )
+        else:
+            is_catalog_voice = bool(pdata.get("bundled_demo")) or (
+                has_vault_catalog and (cname_norm in catalog_norm_names) and not bool(pdata.get("user_created"))
+            )
+            is_user_own = bool(pdata.get("user_created")) or (not is_catalog_voice)
+
+        if is_user_own:
             filtered[cname] = pdata
+        elif mode == "selected" and cname_norm in allowed_norm:
+            filtered[cname] = pdata
+        elif mode != "selected" and (not has_vault_catalog or cname_norm in default_norm_names):
+            filtered[cname] = pdata
+
     return filtered
 
 
 def is_voice_permitted_by_license(sample_name: Optional[str], all_profiles: Dict, lic_info: Optional[Dict] = None) -> bool:
-    """Kiểm tra một tên nhân vật cụ thể có nằm trong phạm vi giọng được cấp quyền cho Key hiện tại hay không."""
+    """Kiểm tra một tên nhân vật cụ thể có nằm trong phạm vi giọng được cấp quyền (hoặc giọng riêng của khách) hay không."""
     if not sample_name:
         return True
     info = lic_info if lic_info is not None else get_license_status(is_local_request=True)
-    if info.get("allowed_voices_mode") != "selected":
-        return True
     permitted = filter_profiles_by_license(all_profiles, info)
     if sample_name in permitted:
         return True

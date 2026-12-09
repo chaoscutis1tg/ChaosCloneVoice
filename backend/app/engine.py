@@ -13,11 +13,13 @@ MODULE: engine.py (Động cơ AI OmniVoice, Quản lý Lời Mẫu Gốc & Ch�
 ================================================================================
 """
 
+import base64
 import gc
 import hashlib
 import json
 import os
 import re
+import sys
 import threading
 import time
 from typing import Callable, Dict, List, Optional, Tuple
@@ -88,6 +90,7 @@ class VoiceCloneEngine:
         self._asr_lock = threading.Lock()
         self.profile_lock = threading.RLock()
         self._init_started: bool = False
+        self._last_vault_sync_sig = None
         self.max_memory_cached_voices: int = 16
         self.prompt_memory_cache: Dict[str, object] = {}
         self.ref_wav_memory_cache: Dict[str, np.ndarray] = {}
@@ -355,6 +358,179 @@ class VoiceCloneEngine:
                 json.dump(profiles, f, ensure_ascii=False, indent=2)
             os.replace(tmp_path, PROFILES_FILE)
 
+    def sync_licensed_voices_from_vault(self, lic_info: Optional[Dict]) -> None:
+        """
+        Đồng bộ thông minh kho giọng mẫu nhúng mã hóa trong `.EXE` (`sys._chaos_voice_catalog`) theo License Key:
+        1. Khi khách hàng nhập Key mới (kể cả sau khi Key cũ hết hạn), TỰ ĐỘNG GIẢI MÃ & LẤY ĐẦY ĐỦ 100%
+           các giọng mà Admin đã tích cấp quyền cho Key mới đó mà không cần gửi lại bộ cài `.EXE`.
+        2. BẢO TOÀN TUYỆT ĐỐI 100% mọi giọng riêng do khách hàng đã tự tải lên / thu âm trên máy của họ
+           (`user_created: True` hoặc không thuộc kho đóng gói Admin) qua mọi lần hết hạn và đổi Key mới.
+        3. Tự động thu hồi các file giọng đóng gói của Key cũ nếu Key mới không còn cấp quyền giọng đó
+           (tuyệt đối không chạm vào file âm thanh riêng của khách).
+        """
+        cat = getattr(sys, "_chaos_voice_catalog", None)
+        if not isinstance(cat, dict) or not lic_info or not lic_info.get("valid"):
+            return
+
+        catalog_profiles: Dict = cat.get("catalog_profiles") or {}
+        default_profiles: Dict = cat.get("default_profiles") or {}
+        bundled_wavs_b64: Dict = cat.get("bundled_wavs") or {}
+        if not catalog_profiles:
+            return
+
+        def _norm_v(s: str) -> str:
+            return re.sub(r"\s+", " ", str(s or "").strip()).lower()
+
+        norm_to_cat: Dict[str, str] = {_norm_v(k): k for k in catalog_profiles.keys()}
+
+        if lic_info.get("allowed_voices_mode") == "selected":
+            desired_admin_keys: List[str] = []
+            for req_v in lic_info.get("allowed_voices") or []:
+                matched_k = norm_to_cat.get(_norm_v(req_v))
+                if matched_k and matched_k not in desired_admin_keys:
+                    desired_admin_keys.append(matched_k)
+        else:
+            desired_admin_keys = [k for k in default_profiles.keys() if k in catalog_profiles]
+
+        desired_wavs: set[str] = set()
+        for ak in desired_admin_keys:
+            for wf in ((catalog_profiles.get(ak) or {}).get("emotions") or {}).values():
+                if wf:
+                    desired_wavs.add(os.path.basename(wf))
+
+        disk_wavs = (
+            tuple(sorted(f for f in os.listdir(SAMPLES_DIR) if f.lower().endswith(".wav")))
+            if os.path.isdir(SAMPLES_DIR)
+            else ()
+        )
+        sig = (str(lic_info.get("key_fingerprint") or ""), tuple(desired_admin_keys), disk_wavs)
+        if sig == self._last_vault_sync_sig and os.path.isfile(PROFILES_FILE):
+            if all(os.path.isfile(os.path.join(SAMPLES_DIR, wf)) for wf in desired_wavs):
+                return
+
+        with self.profile_lock:
+            os.makedirs(SAMPLES_DIR, exist_ok=True)
+            raw_disk_profs: Dict = {}
+            if os.path.isfile(PROFILES_FILE):
+                try:
+                    with open(PROFILES_FILE, "r", encoding="utf-8") as f:
+                        loaded = json.load(f)
+                    if isinstance(loaded, dict):
+                        raw_disk_profs = loaded
+                except Exception:
+                    raw_disk_profs = {}
+
+            # Tách biệt rõ 100% các hồ sơ giọng riêng của khách hàng để bảo toàn vĩnh viễn trên máy khách
+            customer_profiles: Dict[str, Dict] = {}
+            protected_customer_wavs: set[str] = set()
+            previous_custom_transcripts: Dict[str, Dict[str, str]] = {}
+
+            for pname, pdata in raw_disk_profs.items():
+                if not isinstance(pdata, dict):
+                    continue
+                p_norm = _norm_v(pname)
+                is_cat_entry = bool(pdata.get("bundled_demo")) or (
+                    (p_norm in norm_to_cat) and not bool(pdata.get("user_created"))
+                )
+                if not is_cat_entry:
+                    clean_cust = dict(pdata)
+                    clean_cust["user_created"] = True
+                    clean_cust.pop("bundled_demo", None)
+                    customer_profiles[pname] = clean_cust
+                    for wf in (clean_cust.get("emotions") or {}).values():
+                        if wf:
+                            protected_customer_wavs.add(os.path.basename(wf))
+                else:
+                    if isinstance(pdata.get("transcripts"), dict) and pdata["transcripts"]:
+                        previous_custom_transcripts[p_norm] = dict(pdata["transcripts"])
+
+            # Quét thêm các file .wav khách chép thủ công vào samples/ (không nằm trong danh sách bundled_wavs)
+            all_catalog_wav_names = {os.path.basename(k) for k in bundled_wavs_b64.keys()}
+            referenced_cust_wavs = set(protected_customer_wavs)
+            for fname in sorted(os.listdir(SAMPLES_DIR)):
+                if not fname.lower().endswith(".wav"):
+                    continue
+                if fname in all_catalog_wav_names or fname in referenced_cust_wavs:
+                    continue
+                stem = fname[:-4]
+                emo = "normal"
+                cname = stem
+                for known_emo in ("normal", "happy", "angry", "sad", "crying", "surprised", "whisper"):
+                    suf = f"_{known_emo}"
+                    if stem.lower().endswith(suf):
+                        cname = stem[: -len(suf)].replace("_", " ").strip()
+                        emo = known_emo
+                        break
+                if cname:
+                    entry = customer_profiles.setdefault(
+                        cname,
+                        {
+                            "emotions": {},
+                            "transcripts": {},
+                            "category": self._infer_default_category(cname),
+                            "user_created": True,
+                        },
+                    )
+                    entry["emotions"][emo] = fname
+                    protected_customer_wavs.add(fname)
+
+            # Bung đúng các file .wav của các giọng được License Key mới cấp phép từ Vault mã hóa trong RAM
+            for wf in sorted(desired_wavs):
+                if wf in protected_customer_wavs:
+                    continue
+                b64_data = bundled_wavs_b64.get(wf)
+                if not b64_data:
+                    continue
+                dst_wav = os.path.join(SAMPLES_DIR, wf)
+                if not os.path.isfile(dst_wav) or os.path.getsize(dst_wav) < 256:
+                    try:
+                        tmp_w = f"{dst_wav}.tmp"
+                        with open(tmp_w, "wb") as out_wf:
+                            out_wf.write(base64.b64decode(b64_data))
+                        os.replace(tmp_w, dst_wav)
+                    except OSError:
+                        pass
+
+            # Gộp 100% giọng riêng của khách + đúng danh sách giọng được Key mới cấp quyền
+            merged_profs: Dict[str, Dict] = {}
+            for cust_name, cust_data in customer_profiles.items():
+                merged_profs[cust_name] = cust_data
+
+            cust_norm_set = {_norm_v(k) for k in customer_profiles.keys()}
+            for ak in desired_admin_keys:
+                if _norm_v(ak) in cust_norm_set:
+                    continue
+                cat_entry = dict(catalog_profiles[ak])
+                cat_tx = dict(cat_entry.get("transcripts") or {})
+                prev_tx = previous_custom_transcripts.get(_norm_v(ak)) or {}
+                cat_tx.update(prev_tx)
+                cat_entry["transcripts"] = cat_tx
+                cat_entry["bundled_demo"] = True
+                merged_profs[ak] = cat_entry
+
+            # Dọn sạch các file .wav thuộc kho đóng gói cũ không còn nằm trong quyền của Key mới (không chạm file của khách)
+            for cat_wf in all_catalog_wav_names:
+                if cat_wf in desired_wavs or cat_wf in protected_customer_wavs:
+                    continue
+                old_p = os.path.join(SAMPLES_DIR, cat_wf)
+                if os.path.isfile(old_p):
+                    try:
+                        os.remove(old_p)
+                    except OSError:
+                        pass
+
+            self.save_profiles(merged_profs)
+            final_disk_wavs = (
+                tuple(sorted(f for f in os.listdir(SAMPLES_DIR) if f.lower().endswith(".wav")))
+                if os.path.isdir(SAMPLES_DIR)
+                else ()
+            )
+            self._last_vault_sync_sig = (
+                str(lic_info.get("key_fingerprint") or ""),
+                tuple(desired_admin_keys),
+                final_disk_wavs,
+            )
+
     def add_or_update_profile_audio(
         self,
         name: str,
@@ -402,6 +578,7 @@ class VoiceCloneEngine:
 
             profiles[clean_name]["emotions"][emotion] = safe_filename
             profiles[clean_name]["user_created"] = True
+            profiles[clean_name].pop("bundled_demo", None)
             if consent_confirmed:
                 profiles[clean_name]["consent_verified_at"] = int(time.time())
             if ref_transcript and ref_transcript.strip():

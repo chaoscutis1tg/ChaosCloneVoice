@@ -43,6 +43,7 @@ if __package__ in (None, ""):
         APP_ICON_FILE,
         BACKEND_DIR,
         BRAND_NAME,
+        EXPORTS_DIR,
         FRONTEND_DIST_DIR,
         PRODUCTION_DESKTOP_DIR,
         PRODUCTION_WEB_LAN_DIR,
@@ -56,6 +57,7 @@ else:
         APP_ICON_FILE,
         BACKEND_DIR,
         BRAND_NAME,
+        EXPORTS_DIR,
         FRONTEND_DIST_DIR,
         PRODUCTION_DESKTOP_DIR,
         PRODUCTION_WEB_LAN_DIR,
@@ -208,48 +210,44 @@ except OSError:
     sys.stdout = _devnull
     sys.stderr = _devnull
 
-# Khởi tạo & tự phục hồi kho giọng mẫu nhúng sẵn trong samples/ (bảo toàn 100% giọng riêng của khách)
+# Lưu toàn bộ danh mục giọng mẫu mã hóa trên RAM (chỉ giải nén ra đĩa đúng giọng được License Key cấp phép)
+_defaults = _vault.get("defaults") or {}
+sys._chaos_voice_catalog = {
+    "catalog_profiles": _vault.get("catalog_profiles") or (_defaults.get("demo_profiles") or {}),
+    "default_profiles": _defaults.get("demo_profiles") or {},
+    "bundled_wavs": _vault.get("bundled_wavs") or {},
+}
+
+# Khởi tạo dữ liệu cơ bản trong samples/ (bảo toàn tuyệt đối 100% mọi giọng riêng của khách hàng trên máy)
 if _role != "desktop_ui":
     os.makedirs(_samples_dir, exist_ok=True)
-    _defaults = _vault.get("defaults") or {}
-
-    for _wfn, _wb64 in (_vault.get("bundled_wavs") or {}).items():
-        _safe_wfn = os.path.basename(str(_wfn or "")).strip()
-        if not _safe_wfn:
-            continue
-        _dst_wav = os.path.join(_samples_dir, _safe_wfn)
-        if not os.path.isfile(_dst_wav) or os.path.getsize(_dst_wav) < 256:
-            try:
-                _tmp_wav = f"{_dst_wav}.tmp"
-                with open(_tmp_wav, "wb") as _wf:
-                    _wf.write(base64.b64decode(_wb64))
-                os.replace(_tmp_wav, _dst_wav)
-            except OSError:
-                pass
+    _default_profs = _defaults.get("demo_profiles") or {}
+    _default_wav_set = set()
+    for _dp in _default_profs.values():
+        if isinstance(_dp, dict):
+            for _dw in (_dp.get("emotions") or {}).values():
+                if _dw:
+                    _default_wav_set.add(os.path.basename(str(_dw)))
 
     _prof_file = os.path.join(_samples_dir, "profiles.json")
-    _cur_profs = {}
-    _had_prof_file = os.path.isfile(_prof_file)
-    if _had_prof_file:
-        try:
-            with open(_prof_file, "r", encoding="utf-8") as _f:
-                _loaded_p = json.load(_f)
-            if isinstance(_loaded_p, dict):
-                _cur_profs = _loaded_p
-        except Exception:
-            _cur_profs = {}
-
-    _dirty_profs = not _had_prof_file
-    for _pname, _pdata in (_defaults.get("demo_profiles") or {}).items():
-        if _pname not in _cur_profs or not isinstance(_cur_profs.get(_pname), dict):
-            _cur_profs[_pname] = _pdata
-            _dirty_profs = True
-
-    if _dirty_profs:
+    if not os.path.isfile(_prof_file):
+        for _wfn in sorted(_default_wav_set):
+            _wb64 = (_vault.get("bundled_wavs") or {}).get(_wfn)
+            if not _wb64:
+                continue
+            _dst_wav = os.path.join(_samples_dir, _wfn)
+            if not os.path.isfile(_dst_wav) or os.path.getsize(_dst_wav) < 256:
+                try:
+                    _tmp_wav = f"{_dst_wav}.tmp"
+                    with open(_tmp_wav, "wb") as _wf:
+                        _wf.write(base64.b64decode(_wb64))
+                    os.replace(_tmp_wav, _dst_wav)
+                except OSError:
+                    pass
         try:
             _tmp_prof = f"{_prof_file}.tmp"
             with open(_tmp_prof, "w", encoding="utf-8") as _f:
-                json.dump(_cur_profs, _f, ensure_ascii=False, indent=2)
+                json.dump(_default_profs, _f, ensure_ascii=False, indent=2)
             os.replace(_tmp_prof, _prof_file)
         except OSError:
             pass
@@ -311,10 +309,25 @@ def _xor_sha256_ctr_stream(data: bytes, key32: bytes, nonce16: bytes) -> bytes:
 def _build_compact_demo_wav_bytes(src_wav_path: str) -> bytes:
     """
     Chuẩn hóa & cắt gọn file giọng mẫu đóng gói kèm bộ cài về đoạn tham chiếu tối ưu (~9.5 giây, 24kHz PCM_16):
-    - Nén gọn các file mẫu thô dung lượng lớn (VD: 60 MB -> ~360 KB) để nhúng trực tiếp vào trong `.EXE`,
-      giúp khách hàng dù chỉ copy mỗi file `.EXE` ra Desktop vẫn có đầy đủ 100% giọng được cấp và nạp cực nhanh.
+    - Nén gọn các file mẫu thô dung lượng lớn (VD: 60 MB -> ~360 KB) và lưu cache đĩa theo mtime/size
+      để nhúng toàn bộ danh mục giọng mã hóa 256-bit vào `.EXE` chỉ trong dưới 1 giây.
     - Tự động fallback về thư viện chuẩn `wave` khi chạy trên môi trường CI không cài `soundfile`/`numpy`.
     """
+    cache_file = ""
+    try:
+        st = os.stat(src_wav_path)
+        cache_dir = os.path.join(EXPORTS_DIR, ".compact_wav_cache")
+        os.makedirs(cache_dir, exist_ok=True)
+        cache_key = hashlib.sha256(
+            f"v2:{os.path.basename(src_wav_path)}:{st.st_size}:{st.st_mtime_ns}".encode("utf-8")
+        ).hexdigest()[:24]
+        cache_file = os.path.join(cache_dir, f"{cache_key}.wav")
+        if os.path.isfile(cache_file) and os.path.getsize(cache_file) > 256:
+            with open(cache_file, "rb") as cf:
+                return cf.read()
+    except Exception:
+        cache_file = ""
+
     try:
         import soundfile as _sf
 
@@ -331,6 +344,12 @@ def _build_compact_demo_wav_bytes(src_wav_path: str) -> bytes:
         _sf.write(buf, trimmed, DEFAULT_SAMPLE_RATE, format="WAV", subtype="PCM_16")
         data = buf.getvalue()
         if len(data) > 256:
+            if cache_file:
+                try:
+                    with open(cache_file, "wb") as wf_c:
+                        wf_c.write(data)
+                except OSError:
+                    pass
             return data
     except Exception:
         pass
@@ -359,6 +378,7 @@ def _build_encrypted_core_pak(
     mode_clean: str,
     demo_profiles_out: Dict[str, Dict],
     bundled_wavs_bytes: Optional[Dict[str, bytes]] = None,
+    catalog_profiles_out: Optional[Dict[str, Dict]] = None,
 ) -> Tuple[bytes, bytes, bytes]:
     """
     Biên dịch toàn bộ Backend (`app/*.py`, loại bỏ `packager.py`) + Giao diện (`frontend/dist`)
@@ -404,6 +424,7 @@ def _build_encrypted_core_pak(
         "modules": modules_payload,
         "assets": assets_payload,
         "bundled_wavs": bundled_wavs_b64,
+        "catalog_profiles": catalog_profiles_out if catalog_profiles_out is not None else demo_profiles_out,
         "defaults": {
             "demo_profiles": demo_profiles_out,
             "pronunciation_dict": {"entries": DEFAULT_PRONUNCIATION_ENTRIES},
@@ -1645,6 +1666,7 @@ def _compile_standalone_customer_exe(
     demo_profiles_out: Dict[str, Dict],
     out_exe_path: str,
     bundled_wavs_bytes: Optional[Dict[str, bytes]] = None,
+    catalog_profiles_out: Optional[Dict[str, Dict]] = None,
 ) -> None:
     """Biên dịch file `.EXE` độc lập nhúng toàn bộ gói lõi đã mã hóa 256-bit `core.pak`."""
     if not os.path.isfile(CSC_COMPILER_PATH):
@@ -1656,6 +1678,7 @@ def _compile_standalone_customer_exe(
         mode_clean,
         demo_profiles_out,
         bundled_wavs_bytes=bundled_wavs_bytes,
+        catalog_profiles_out=catalog_profiles_out,
     )
     boot_compressed = zlib.compress(IN_MEMORY_PYTHON_BOOTSTRAP.encode("utf-8"), level=9)
     bootstrap_b64 = base64.b64encode(boot_compressed).decode("ascii")
@@ -1777,32 +1800,44 @@ def build_commercial_package_zip(
     tmp_zip_path = f"{out_zip_path}.tmp"
     root_arc = BRAND_NAME
 
+    from .engine import voice_engine
+
     wanted_names = set(selected_demo_profiles or [])
-    all_profiles: Dict = {}
-    if wanted_names:
-        from .engine import voice_engine
-        all_profiles = voice_engine.load_profiles()
+    all_profiles: Dict = voice_engine.load_profiles()
+
+    # 1. `catalog_profiles_out` + `catalog_wav_bytes_map`: Nhúng mã hóa 256-bit TOÀN BỘ danh mục giọng của Admin
+    #    vào bên trong `core.pak` của `.EXE` (TUYỆT ĐỐI KHÔNG giải nén ra thư mục `samples/` trong `.ZIP` khi chưa có Key).
+    #    Nhờ đó về sau khi khách hết hạn và nhập Key mới có gắn thêm bất kỳ giọng nào, máy khách tự mở khóa lấy được giọng đó ngay!
+    catalog_profiles_out: Dict[str, Dict] = {}
+    catalog_wav_bytes_map: Dict[str, bytes] = {}
+
+    # 2. `demo_profiles_out` + `public_zip_wav_names`: Chỉ các giọng mặc định Admin tích ở Mục 3 mới được mở cho Key chung ("all")
     demo_profiles_out: Dict[str, Dict] = {}
-    demo_wav_bytes_map: Dict[str, bytes] = {}
+    public_zip_wav_names: set[str] = set()
 
     for pname, pdata in all_profiles.items():
-        if pname not in wanted_names or not isinstance(pdata, dict):
+        if not isinstance(pdata, dict):
             continue
         clean_emotions: Dict[str, str] = {}
         for emo_k, wav_fn in (pdata.get("emotions") or {}).items():
             full_wav_p = os.path.join(SAMPLES_DIR, wav_fn) if wav_fn else ""
             if wav_fn and os.path.isfile(full_wav_p):
                 clean_emotions[emo_k] = wav_fn
-                if wav_fn not in demo_wav_bytes_map:
-                    demo_wav_bytes_map[wav_fn] = _build_compact_demo_wav_bytes(full_wav_p)
+                if wav_fn not in catalog_wav_bytes_map:
+                    catalog_wav_bytes_map[wav_fn] = _build_compact_demo_wav_bytes(full_wav_p)
         if clean_emotions:
-            demo_profiles_out[pname] = {
+            prof_item = {
                 "emotions": clean_emotions,
                 "transcripts": dict(pdata.get("transcripts") or {}),
                 "category": pdata.get("category", ""),
                 "royalty_free": bool(pdata.get("royalty_free")),
                 "bundled_demo": True,
             }
+            catalog_profiles_out[pname] = prof_item
+            if pname in wanted_names:
+                demo_profiles_out[pname] = prof_item
+                for wfn in clean_emotions.values():
+                    public_zip_wav_names.add(wfn)
 
     exe_arc_name = "ChaoStudio.exe" if is_desktop_pkg else "ChaoStudio_WebLAN.exe"
     readme_text = CUSTOMER_README_DESKTOP if is_desktop_pkg else CUSTOMER_README_WEB_LAN
@@ -1813,23 +1848,24 @@ def build_commercial_package_zip(
             mode_clean=mode_clean,
             demo_profiles_out=demo_profiles_out,
             out_exe_path=compiled_exe_path,
-            bundled_wavs_bytes=demo_wav_bytes_map,
+            bundled_wavs_bytes=catalog_wav_bytes_map,
+            catalog_profiles_out=catalog_profiles_out,
         )
 
         with zipfile.ZipFile(tmp_zip_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-            # Đóng gói file thực thi .EXE độc lập đã nhúng sẵn lõi mã hóa + kho giọng mẫu rút gọn bên trong
+            # Đóng gói file thực thi .EXE độc lập đã nhúng sẵn lõi mã hóa + toàn bộ kho giọng chờ mở khóa theo Key
             zf.write(compiled_exe_path, arcname=f"{root_arc}/{exe_arc_name}")
             zf.writestr(f"{root_arc}/README.md", readme_text.encode("utf-8"))
 
-            if demo_wav_bytes_map:
+            if public_zip_wav_names:
                 zf.writestr(
                     f"{root_arc}/samples/profiles.json",
                     json.dumps(demo_profiles_out, ensure_ascii=False, indent=2).encode("utf-8"),
                 )
-                for wav_fn in sorted(demo_wav_bytes_map.keys()):
+                for wav_fn in sorted(public_zip_wav_names):
                     zf.writestr(
                         f"{root_arc}/samples/{wav_fn}",
-                        demo_wav_bytes_map[wav_fn],
+                        catalog_wav_bytes_map[wav_fn],
                     )
 
     os.replace(tmp_zip_path, out_zip_path)

@@ -983,7 +983,7 @@ export default function LegalAndLicenseGate({
                 </span>
               </div>
               <span style={{ color: '#e2e8f0', fontSize: '0.75rem' }}>
-                <strong>Key cũ đã hết hiệu lực và không thể sử dụng lại.</strong> Toàn bộ Kho Giọng mẫu, Từ điển phát âm và Lịch sử bản thu trên máy vẫn được bảo toàn 100% — vui lòng liên hệ Admin nhận <strong>License Key mới</strong> và dán vào ô bên dưới để mở khóa tiếp tục sử dụng.
+                <strong>Key cũ đã hết hiệu lực và không thể sử dụng lại.</strong> Toàn bộ <strong>giọng mẫu riêng do bạn tạo/tải lên trên máy</strong>, Từ điển phát âm và Lịch sử bản thu vẫn được giữ nguyên 100% — khi dán <strong>License Key mới</strong> từ Admin, phần mềm sẽ giữ nguyên toàn bộ giọng của bạn đồng thời tự động mở khóa đúng các giọng theo quyền của Key mới.
               </span>
             </div>
           )}

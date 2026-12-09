@@ -52,7 +52,7 @@ from .config import (
     STUDIO_ROOM_TONE_DBFS,
 )
 from .engine import JobCancelledException, voice_engine
-from .licensing import filter_profiles_by_license, is_voice_permitted_by_license
+from .licensing import filter_profiles_by_license, get_license_status, is_voice_permitted_by_license
 from .text_processor import (
     is_srt_formatted_text,
     parse_dialogue_line,
@@ -207,13 +207,15 @@ class BackgroundJobManager:
         if is_srt_formatted_text(raw_text):
             req_mode = "srt"
 
+        lic_now = get_license_status()
+        voice_engine.sync_licensed_voices_from_vault(lic_now)
         all_profiles = voice_engine.load_profiles()
-        if sample_name and not is_voice_permitted_by_license(sample_name, all_profiles):
+        if sample_name and not is_voice_permitted_by_license(sample_name, all_profiles, lic_now):
             raise HTTPException(
                 status_code=403,
                 detail=f"Mã Bản Quyền hiện tại không bao gồm quyền sử dụng giọng mẫu '{sample_name}'.",
             )
-        profiles = filter_profiles_by_license(all_profiles)
+        profiles = filter_profiles_by_license(all_profiles, lic_now)
         fallback_profile_name = sample_name or (next(iter(profiles.keys())) if profiles else None)
         base_emotion = (emotion or "normal").strip().lower()
 
