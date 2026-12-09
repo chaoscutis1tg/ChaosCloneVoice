@@ -62,6 +62,11 @@ export default function VoiceSelector({
 }) {
   const fileInputRef = useRef(null);
   const profileKeys = Object.keys(profiles);
+  const existingNormSet = new Set(profileKeys.map((k) => k.trim().toLowerCase()));
+  const missingKeyVoices =
+    licenseInfo?.allowed_voices_mode === 'selected' && Array.isArray(licenseInfo?.allowed_voices)
+      ? licenseInfo.allowed_voices.filter((v) => v && !existingNormSet.has(String(v).trim().toLowerCase()))
+      : [];
   const [searchTerm, setSearchTerm] = useState('');
   const [activeCategory, setActiveCategory] = useState('all');
   const [addSourceMode, setAddSourceMode] = useState('upload'); // 'upload' | 'mic'
@@ -478,6 +483,22 @@ export default function VoiceSelector({
               </select>
             </div>
           </div>
+
+          {profileKeys.length > 0 && missingKeyVoices.length > 0 && connected && (
+            <div
+              style={{
+                padding: '0.52rem 0.72rem',
+                borderRadius: '8px',
+                background: 'rgba(245, 158, 11, 0.12)',
+                border: '1px solid rgba(245, 158, 11, 0.38)',
+                fontSize: '0.73rem',
+                color: '#fde68a',
+                lineHeight: 1.45,
+              }}
+            >
+              Key của bạn còn cấp thêm <strong>{missingKeyVoices.length} giọng</strong> ({missingKeyVoices.join(', ')}), nhưng file <code>.EXE</code> đang mở là bản cũ chưa nhúng các giọng này. Hãy chạy bản <code>ChaoStudio.exe</code> mới nhất từ Admin để hiển thị đủ 100%!
+            </div>
+          )}
 
           {profileKeys.length === 0 && connected && (
             <div

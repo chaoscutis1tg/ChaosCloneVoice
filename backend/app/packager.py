@@ -221,37 +221,6 @@ sys._chaos_voice_catalog = {
 # Khởi tạo dữ liệu cơ bản trong samples/ (bảo toàn tuyệt đối 100% mọi giọng riêng của khách hàng trên máy)
 if _role != "desktop_ui":
     os.makedirs(_samples_dir, exist_ok=True)
-    _default_profs = _defaults.get("demo_profiles") or {}
-    _default_wav_set = set()
-    for _dp in _default_profs.values():
-        if isinstance(_dp, dict):
-            for _dw in (_dp.get("emotions") or {}).values():
-                if _dw:
-                    _default_wav_set.add(os.path.basename(str(_dw)))
-
-    _prof_file = os.path.join(_samples_dir, "profiles.json")
-    if not os.path.isfile(_prof_file):
-        for _wfn in sorted(_default_wav_set):
-            _wb64 = (_vault.get("bundled_wavs") or {}).get(_wfn)
-            if not _wb64:
-                continue
-            _dst_wav = os.path.join(_samples_dir, _wfn)
-            if not os.path.isfile(_dst_wav) or os.path.getsize(_dst_wav) < 256:
-                try:
-                    _tmp_wav = f"{_dst_wav}.tmp"
-                    with open(_tmp_wav, "wb") as _wf:
-                        _wf.write(base64.b64decode(_wb64))
-                    os.replace(_tmp_wav, _dst_wav)
-                except OSError:
-                    pass
-        try:
-            _tmp_prof = f"{_prof_file}.tmp"
-            with open(_tmp_prof, "w", encoding="utf-8") as _f:
-                json.dump(_default_profs, _f, ensure_ascii=False, indent=2)
-            os.replace(_tmp_prof, _prof_file)
-        except OSError:
-            pass
-
     _dict_file = os.path.join(_samples_dir, "pronunciation_dict.json")
     if not os.path.isfile(_dict_file) and _defaults.get("pronunciation_dict"):
         try:
@@ -1802,18 +1771,18 @@ def build_commercial_package_zip(
 
     from .engine import voice_engine
 
-    wanted_names = set(selected_demo_profiles or [])
     all_profiles: Dict = voice_engine.load_profiles()
+    wanted_names = set(selected_demo_profiles or [])
+    if not wanted_names:
+        wanted_names = {
+            k for k, v in all_profiles.items() if isinstance(v, dict) and v.get("royalty_free")
+        }
 
-    # 1. `catalog_profiles_out` + `catalog_wav_bytes_map`: Nhúng mã hóa 256-bit TOÀN BỘ danh mục giọng của Admin
-    #    vào bên trong `core.pak` của `.EXE` (TUYỆT ĐỐI KHÔNG giải nén ra thư mục `samples/` trong `.ZIP` khi chưa có Key).
-    #    Nhờ đó về sau khi khách hết hạn và nhập Key mới có gắn thêm bất kỳ giọng nào, máy khách tự mở khóa lấy được giọng đó ngay!
+    # Nhúng mã hóa 256-bit TOÀN BỘ danh mục giọng của Admin trực tiếp vào bên trong `core.pak` của 1 file `.EXE` duy nhất
+    # (0% file `.wav` lộ ngoài `.ZIP` khi chưa nhập Key — nhập Key nào tự giải mã mở đúng danh sách giọng của Key đó!)
     catalog_profiles_out: Dict[str, Dict] = {}
     catalog_wav_bytes_map: Dict[str, bytes] = {}
-
-    # 2. `demo_profiles_out` + `public_zip_wav_names`: Chỉ các giọng mặc định Admin tích ở Mục 3 mới được mở cho Key chung ("all")
     demo_profiles_out: Dict[str, Dict] = {}
-    public_zip_wav_names: set[str] = set()
 
     for pname, pdata in all_profiles.items():
         if not isinstance(pdata, dict):
@@ -1836,8 +1805,6 @@ def build_commercial_package_zip(
             catalog_profiles_out[pname] = prof_item
             if pname in wanted_names:
                 demo_profiles_out[pname] = prof_item
-                for wfn in clean_emotions.values():
-                    public_zip_wav_names.add(wfn)
 
     exe_arc_name = "ChaoStudio.exe" if is_desktop_pkg else "ChaoStudio_WebLAN.exe"
     readme_text = CUSTOMER_README_DESKTOP if is_desktop_pkg else CUSTOMER_README_WEB_LAN
@@ -1853,20 +1820,9 @@ def build_commercial_package_zip(
         )
 
         with zipfile.ZipFile(tmp_zip_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-            # Đóng gói file thực thi .EXE độc lập đã nhúng sẵn lõi mã hóa + toàn bộ kho giọng chờ mở khóa theo Key
+            # Bộ cài .ZIP thương mại chỉ gồm ĐÚNG 1 file thực thi .EXE mã hóa kín + Hướng dẫn ngắn gọn
             zf.write(compiled_exe_path, arcname=f"{root_arc}/{exe_arc_name}")
             zf.writestr(f"{root_arc}/README.md", readme_text.encode("utf-8"))
-
-            if public_zip_wav_names:
-                zf.writestr(
-                    f"{root_arc}/samples/profiles.json",
-                    json.dumps(demo_profiles_out, ensure_ascii=False, indent=2).encode("utf-8"),
-                )
-                for wav_fn in sorted(public_zip_wav_names):
-                    zf.writestr(
-                        f"{root_arc}/samples/{wav_fn}",
-                        catalog_wav_bytes_map[wav_fn],
-                    )
 
     os.replace(tmp_zip_path, out_zip_path)
     return out_zip_path, zip_filename

@@ -48,3 +48,4 @@ samples/.legal_consent*.json
 samples/vendor_contact.json
 backend/app/edition_mode.json
 production/
+*.xlsx
