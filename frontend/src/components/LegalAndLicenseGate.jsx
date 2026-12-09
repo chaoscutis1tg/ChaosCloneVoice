@@ -188,6 +188,7 @@ export function LegalTermsScrollModal({ license, legal, onAccepted }) {
       }
       window.dispatchEvent(new CustomEvent('chaostudio-license-updated'));
       await onAccepted?.();
+      window.dispatchEvent(new CustomEvent('chaostudio-license-updated'));
     } catch (err) {
       setErrMsg(err.message || 'Lỗi kết nối máy chủ khi xác nhận điều khoản.');
     } finally {
@@ -246,6 +247,26 @@ export function LegalTermsScrollModal({ license, legal, onAccepted }) {
         </div>
 
         {/* Thanh tiến độ đọc */}
+        {license?.allowed_voices_mode === 'selected' && Array.isArray(license?.allowed_voices) && (
+          <div
+            style={{
+              padding: '0.62rem 0.85rem',
+              borderRadius: '10px',
+              background: 'var(--cs-success-surface)',
+              border: '1px solid color-mix(in srgb, var(--cs-success) 38%, var(--cs-border))',
+              fontSize: '0.76rem',
+              color: 'var(--cs-text)',
+              lineHeight: 1.48,
+            }}
+          >
+            <strong style={{ color: 'var(--cs-success)' }}>
+              ✓ Giọng bản quyền đi kèm Key ({license.allowed_voices.length} giọng):
+            </strong>{' '}
+            {license.allowed_voices.length > 0
+              ? license.allowed_voices.join(', ')
+              : 'Chỉ sử dụng giọng riêng do bạn tự thêm trên máy'}
+          </div>
+        )}
         <div className="job-progress-track" style={{ height: '6px' }}>
           <div
             style={{
@@ -518,7 +539,7 @@ export default function LegalAndLicenseGate({
   const otherPrefix = isAppEdition ? 'CHAO1-WEB' : 'CHAO1-APP';
   const otherEditionLabel = isAppEdition ? 'Bản Web Mạng LAN' : 'Bản Ứng Dụng 1 Máy';
 
-  const trimmedKey = licenseInput.trim();
+  const trimmedKey = licenseInput.replace(/\s+/g, '');
   const hasKeyText = trimmedKey.length > 0;
   const keyParts = trimmedKey.split('.');
   const hasKnownPrefix =
@@ -782,6 +803,53 @@ export default function LegalAndLicenseGate({
             </div>
           </div>
 
+          {license?.allowed_voices_mode === 'selected' && Array.isArray(license?.allowed_voices) && (
+            <div
+              className="sub-drawer"
+              style={{
+                padding: '0.68rem 0.88rem',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.38rem',
+              }}
+            >
+              <span style={{ fontSize: '0.77rem', fontWeight: 700, color: 'var(--cs-text)' }}>
+                Giọng mẫu đi kèm License Key hiện tại ({license.allowed_voices.length} giọng):
+              </span>
+              {license.allowed_voices.length > 0 ? (
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: '0.32rem',
+                    maxHeight: '96px',
+                    overflowY: 'auto',
+                  }}
+                >
+                  {license.allowed_voices.map((vName) => (
+                    <span
+                      key={vName}
+                      className="tag-pill"
+                      style={{
+                        cursor: 'default',
+                        fontSize: '0.72rem',
+                        background: 'var(--cs-success-surface)',
+                        borderColor: 'color-mix(in srgb, var(--cs-success) 42%, var(--cs-border))',
+                        color: 'var(--cs-success)',
+                      }}
+                    >
+                      ✓ {vName}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <span style={{ fontSize: '0.75rem', color: 'var(--cs-text-muted)' }}>
+                  Key này không đính kèm giọng mẫu sẵn (vẫn giữ 100% giọng riêng bạn tự thêm trên máy).
+                </span>
+              )}
+            </div>
+          )}
+
           {license?.expiring_soon && <AdminContactCard vendorContact={vendorContact} isExpired />}
 
           {successMsg && <div style={{ fontSize: '0.8rem', color: 'var(--cs-success)', fontWeight: 600 }}>{successMsg}</div>}
@@ -817,6 +885,8 @@ export default function LegalAndLicenseGate({
                 </label>
                 <textarea
                   rows={2}
+                  data-no-vn-ime="true"
+                  spellCheck={false}
                   value={licenseInput}
                   onChange={(e) => {
                     setLicenseInput(e.target.value);
@@ -1035,6 +1105,8 @@ export default function LegalAndLicenseGate({
 
             <textarea
               rows={3}
+              data-no-vn-ime="true"
+              spellCheck={false}
               value={licenseInput}
               onChange={(e) => {
                 setLicenseInput(e.target.value);

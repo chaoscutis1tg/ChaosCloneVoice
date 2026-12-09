@@ -40,6 +40,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
   const [keyAllowedVoices, setKeyAllowedVoices] = useState([]);
   const [issuingKey, setIssuingKey] = useState(false);
   const [issuedResult, setIssuedResult] = useState(null);
+  const [productionAutoSynced, setProductionAutoSynced] = useState(false);
   const [issueErr, setIssueErr] = useState('');
   const [copiedKey, setCopiedKey] = useState(false);
   const [activatingThisPc, setActivatingThisPc] = useState(false);
@@ -104,6 +105,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
     if (!buyerHwid.trim() || issuingKey) return;
     setIssuingKey(true);
     setIssueErr('');
+    setProductionAutoSynced(false);
     try {
       const payload = {
         target_hwid: buyerHwid.trim(),
@@ -123,6 +125,12 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || 'Không thể tạo Mã Bản Quyền.');
       setIssuedResult(data.issued);
+      if (data.production_packages) {
+        setProdPackages(data.production_packages);
+      }
+      if (data.production_auto_synced) {
+        setProductionAutoSynced(true);
+      }
     } catch (err) {
       setIssueErr(err.message || 'Lỗi khi tạo Mã Bản Quyền.');
     } finally {
@@ -486,8 +494,40 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                 </div>
 
                 <span style={{ fontSize: '0.75rem', color: 'var(--cs-text-muted)', lineHeight: 1.48 }}>
-                  Tích xanh giọng nào bên dưới rồi bấm <strong>Tạo License Key</strong>, mã Key sẽ ký mở khóa đúng <strong>{keyAllowedVoices.length} giọng</strong> đó trên máy khách (vẫn giữ nguyên 100% giọng riêng khách tự thêm):
+                  Tích xanh giọng nào bên dưới rồi bấm <strong>Tạo License Key</strong>, khách chạy bộ cài <code>production/</code> và nhập mã Key sẽ tự động mở khóa kèm đúng <strong>{keyAllowedVoices.length} giọng</strong> đã tích (vẫn giữ nguyên 100% giọng riêng khách tự thêm):
                 </span>
+
+                {keyAllowedVoices.length === 0 && (
+                  <div
+                    style={{
+                      padding: '0.52rem 0.72rem',
+                      borderRadius: '9px',
+                      background: 'var(--cs-warning-surface)',
+                      border: '1px solid color-mix(in srgb, var(--cs-warning) 42%, var(--cs-border))',
+                      fontSize: '0.75rem',
+                      color: 'var(--cs-warning)',
+                      lineHeight: 1.45,
+                    }}
+                  >
+                    ⚠ Bạn đang bỏ trống <strong>0 giọng mẫu</strong> — khách nhập Key này sẽ không có giọng mẫu đi kèm (chỉ giữ giọng khách tự tải lên). Hãy tích chọn các giọng muốn gửi kèm Key!
+                  </div>
+                )}
+
+                {prodPackages && Array.isArray(prodPackages.missing_voices) && prodPackages.missing_voices.length > 0 && (
+                  <div
+                    style={{
+                      padding: '0.52rem 0.72rem',
+                      borderRadius: '9px',
+                      background: 'var(--cs-primary-soft)',
+                      border: '1px solid color-mix(in srgb, var(--cs-primary) 42%, var(--cs-border))',
+                      fontSize: '0.74rem',
+                      color: 'var(--cs-primary-ink)',
+                      lineHeight: 1.45,
+                    }}
+                  >
+                    ↻ Phát hiện <strong>{prodPackages.missing_voices.length} giọng mới</strong> vừa thêm vào Kho Giọng: khi bạn bấm <strong>Tạo License Key</strong>, hệ thống sẽ tự động cập nhật luôn cả 2 gói <code>production/</code> để đảm bảo bản xuất ra kèm đủ 100% giọng đã tích.
+                  </div>
+                )}
 
                 <div
                   style={{
@@ -595,12 +635,18 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
 
                 <div style={{ fontSize: '0.76rem', color: 'var(--cs-text-muted)', lineHeight: 1.5 }}>
                   <strong style={{ color: 'var(--cs-text)' }}>
-                    Giọng đã ký trong Key ({issuedResult.allowed_voices?.length || 0} giọng):
+                    Giọng đi kèm Key khi khách nhập ({issuedResult.allowed_voices?.length || 0} giọng):
                   </strong>{' '}
                   {(issuedResult.allowed_voices || []).length > 0
                     ? (issuedResult.allowed_voices || []).join(', ')
                     : 'Chỉ giữ giọng riêng của khách'}
                 </div>
+
+                {productionAutoSynced && (
+                  <div style={{ fontSize: '0.74rem', color: 'var(--cs-success)', fontWeight: 600 }}>
+                    ✓ Đã tự động cập nhật lại cả 2 gói .ZIP trong thư mục production/ để nhúng đủ các giọng mới vừa tích!
+                  </div>
+                )}
 
                 <code
                   style={{
@@ -779,7 +825,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                   </p>
                   {prodPackages?.desktop?.exists && (
                     <p style={{ fontSize: '0.72rem', color: 'var(--cs-success)', fontWeight: 600, marginTop: '0.3rem' }}>
-                      ✓ Sẵn sàng: {prodPackages.desktop.size_kb} KB
+                      ✓ Sẵn sàng: {prodPackages.desktop.size_kb} KB ({prodPackages.desktop.embedded_voice_count ?? allVoices.length}/{allVoices.length} giọng nhúng sẵn)
                     </p>
                   )}
                 </div>
@@ -820,7 +866,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                   </p>
                   {prodPackages?.web_lan?.exists && (
                     <p style={{ fontSize: '0.72rem', color: 'var(--cs-success)', fontWeight: 600, marginTop: '0.3rem' }}>
-                      ✓ Sẵn sàng: {prodPackages.web_lan.size_kb} KB
+                      ✓ Sẵn sàng: {prodPackages.web_lan.size_kb} KB ({prodPackages.web_lan.embedded_voice_count ?? allVoices.length}/{allVoices.length} giọng nhúng sẵn)
                     </p>
                   )}
                 </div>

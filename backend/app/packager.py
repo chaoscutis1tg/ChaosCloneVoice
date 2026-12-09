@@ -31,7 +31,9 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import unicodedata
 import wave
 import zipfile
 import zlib
@@ -1701,18 +1703,138 @@ def _compile_standalone_customer_exe(
 
 DESKTOP_PRODUCTION_ZIP_NAME = "ChaoStudioApplication.zip"
 WEB_LAN_PRODUCTION_ZIP_NAME = "ChaoStudioWebsite.zip"
+PRODUCTION_MANIFEST_FILE = os.path.join(SAMPLES_DIR, ".production_manifest.json")
+_PACKAGER_BUILD_LOCK = threading.RLock()
+
+
+def _norm_voice_label(val: str) -> str:
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(val or "")).strip()).lower()
+
+
+def _compute_current_catalog_snapshot() -> Tuple[List[str], str]:
+    """Trả về `(danh_sách_tên_giọng_hợp_lệ, mã_băm_sha256_kho_giọng)` hiện tại trên máy Admin."""
+    raw_profiles: Dict = {}
+    try:
+        if __package__ in (None, ""):
+            from app.engine import voice_engine as _ve
+        else:
+            from .engine import voice_engine as _ve
+        raw_profiles = _ve.load_profiles()
+    except Exception:
+        prof_p = os.path.join(SAMPLES_DIR, "profiles.json")
+        if os.path.isfile(prof_p):
+            try:
+                with open(prof_p, "r", encoding="utf-8") as pf:
+                    loaded = json.load(pf)
+                if isinstance(loaded, dict):
+                    raw_profiles = loaded
+            except Exception:
+                raw_profiles = {}
+
+    valid_names: List[str] = []
+    hash_records: List[Dict] = []
+    for pname, pdata in raw_profiles.items():
+        if not isinstance(pdata, dict):
+            continue
+        emo_entries: List[Tuple[str, str, int]] = []
+        for ek, wfn in sorted((pdata.get("emotions") or {}).items()):
+            full_wp = os.path.join(SAMPLES_DIR, wfn) if wfn else ""
+            if wfn and os.path.isfile(full_wp):
+                try:
+                    wsize = int(os.path.getsize(full_wp))
+                except OSError:
+                    wsize = 0
+                emo_entries.append((str(ek), str(wfn), wsize))
+        if emo_entries:
+            valid_names.append(pname)
+            hash_records.append(
+                {
+                    "name": unicodedata.normalize("NFC", pname),
+                    "category": str(pdata.get("category") or ""),
+                    "royalty_free": bool(pdata.get("royalty_free")),
+                    "emotions": emo_entries,
+                    "transcripts": sorted((pdata.get("transcripts") or {}).items()),
+                }
+            )
+
+    digest = hashlib.sha256(
+        json.dumps(hash_records, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return valid_names, digest
+
+
+def _load_production_manifest_unlocked() -> Dict:
+    if os.path.isfile(PRODUCTION_MANIFEST_FILE):
+        try:
+            with open(PRODUCTION_MANIFEST_FILE, "r", encoding="utf-8") as mf:
+                data = json.load(mf)
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return {}
+
+
+def _save_production_manifest_entry_unlocked(
+    mode_clean: str,
+    zip_path: str,
+    embedded_voices: List[str],
+    catalog_sha256: str,
+) -> None:
+    try:
+        manifest = _load_production_manifest_unlocked()
+        st = os.stat(zip_path)
+        manifest[mode_clean] = {
+            "zip_size": int(st.st_size),
+            "zip_mtime_ns": int(st.st_mtime_ns),
+            "catalog_sha256": catalog_sha256,
+            "embedded_voices": list(embedded_voices),
+            "embedded_voice_count": len(embedded_voices),
+            "updated_ts": int(time.time()),
+        }
+        tmp_m = f"{PRODUCTION_MANIFEST_FILE}.tmp"
+        with open(tmp_m, "w", encoding="utf-8") as wf:
+            json.dump(manifest, wf, ensure_ascii=False, indent=2)
+        os.replace(tmp_m, PRODUCTION_MANIFEST_FILE)
+    except Exception:
+        pass
 
 
 def get_production_packages_status() -> Dict[str, Dict]:
-    """Đọc trạng thái hiện có của 2 gói `.ZIP` thương mại không lộ mã nguồn trong `production/`."""
+    """Đọc trạng thái hiện có & mức độ đồng bộ kho giọng của 2 gói `.ZIP` thương mại trong `production/`."""
     os.makedirs(PRODUCTION_DESKTOP_DIR, exist_ok=True)
     os.makedirs(PRODUCTION_WEB_LAN_DIR, exist_ok=True)
 
     desktop_zip = os.path.join(PRODUCTION_DESKTOP_DIR, DESKTOP_PRODUCTION_ZIP_NAME)
     web_zip = os.path.join(PRODUCTION_WEB_LAN_DIR, WEB_LAN_PRODUCTION_ZIP_NAME)
+    current_voices, current_sha256 = _compute_current_catalog_snapshot()
+    manifest = _load_production_manifest_unlocked()
+    prof_file = os.path.join(SAMPLES_DIR, "profiles.json")
+    prof_mtime = os.path.getmtime(prof_file) if os.path.isfile(prof_file) else 0.0
 
-    def _stat_zip(p: str, rel_folder: str) -> Dict:
+    def _stat_zip(p: str, rel_folder: str, mode_key: str) -> Dict:
         exists = os.path.isfile(p)
+        embedded_voices: List[str] = []
+        sha_matches = False
+        if exists:
+            st = os.stat(p)
+            m_entry = manifest.get(mode_key) if isinstance(manifest.get(mode_key), dict) else None
+            if (
+                m_entry
+                and int(m_entry.get("zip_size") or -1) == int(st.st_size)
+                and isinstance(m_entry.get("embedded_voices"), list)
+            ):
+                embedded_voices = [str(x) for x in m_entry["embedded_voices"] if str(x).strip()]
+                sha_matches = str(m_entry.get("catalog_sha256") or "") == current_sha256
+            elif st.st_mtime >= prof_mtime and st.st_size > 1024 * 1024:
+                # Bản .ZIP được biên dịch sau lần sửa profiles.json gần nhất
+                embedded_voices = list(current_voices)
+                sha_matches = True
+
+        emb_norm = {_norm_voice_label(v) for v in embedded_voices}
+        missing_voices = [v for v in current_voices if _norm_voice_label(v) not in emb_norm] if exists else list(current_voices)
+        in_sync = bool(exists and sha_matches and not missing_voices)
+
         return {
             "exists": exists,
             "filename": os.path.basename(p),
@@ -1721,12 +1843,65 @@ def get_production_packages_status() -> Dict[str, Dict]:
             "full_path": p,
             "size_kb": round(os.path.getsize(p) / 1024, 1) if exists else 0,
             "updated_at": time.strftime("%d/%m/%Y %H:%M", time.localtime(os.path.getmtime(p))) if exists else "",
+            "embedded_voice_count": len(embedded_voices) if exists else 0,
+            "total_catalog_voices": len(current_voices),
+            "missing_voices": missing_voices,
+            "in_sync": in_sync,
         }
 
+    desk_stat = _stat_zip(desktop_zip, "production/Ban_Ung_Dung_1_May", "desktop")
+    web_stat = _stat_zip(web_zip, "production/Ban_Web_Mang_LAN", "web_lan")
+    union_missing: List[str] = []
+    seen_m: set[str] = set()
+    for mv in desk_stat["missing_voices"] + web_stat["missing_voices"]:
+        mv_n = _norm_voice_label(mv)
+        if mv_n not in seen_m:
+            seen_m.add(mv_n)
+            union_missing.append(mv)
+
     return {
-        "desktop": _stat_zip(desktop_zip, "production/Ban_Ung_Dung_1_May"),
-        "web_lan": _stat_zip(web_zip, "production/Ban_Web_Mang_LAN"),
+        "desktop": desk_stat,
+        "web_lan": web_stat,
+        "total_catalog_voices": len(current_voices),
+        "all_in_sync": bool(desk_stat["in_sync"] and web_stat["in_sync"]),
+        "missing_voices": union_missing,
     }
+
+
+def ensure_production_packages_include_voices(
+    required_voices: Optional[List[str]] = None,
+) -> Tuple[bool, Dict]:
+    """
+    Đảm bảo cả 2 bộ cài `.ZIP` trong `production/` luôn nhúng đầy đủ 100% các giọng
+    mà Admin vừa tích chọn khi bấm Tạo License Key (tự động đóng gói lại trong ~4 giây
+    nếu Admin vừa thêm/sửa giọng mới trong Kho Giọng mà chưa bấm Cập nhật production/).
+    """
+    with _PACKAGER_BUILD_LOCK:
+        status = get_production_packages_status()
+        if status.get("all_in_sync"):
+            return False, status
+
+        dist_index = os.path.join(FRONTEND_DIST_DIR, "index.html")
+        if not os.path.isfile(dist_index):
+            return False, status
+
+        need_rebuild = not (status["desktop"]["exists"] and status["web_lan"]["exists"])
+        if not need_rebuild:
+            if required_voices is None:
+                need_rebuild = not status.get("all_in_sync")
+            else:
+                missing_norm = {_norm_voice_label(v) for v in (status.get("missing_voices") or [])}
+                req_norm = {_norm_voice_label(v) for v in required_voices if str(v).strip()}
+                if not status.get("all_in_sync") and (not req_norm or bool(req_norm & missing_norm)):
+                    need_rebuild = True
+                elif not status.get("all_in_sync"):
+                    # Đồng bộ luôn cả kho giọng mới vào production/ để Admin gửi bản cài lúc nào cũng khớp 100%
+                    need_rebuild = True
+
+        if need_rebuild:
+            updated_status = build_both_production_packages()
+            return True, updated_status
+        return False, status
 
 
 def build_commercial_package_zip(
@@ -1759,77 +1934,85 @@ def build_commercial_package_zip(
     mode_clean = "web_lan" if (package_mode or "").strip().lower() == "web_lan" else "desktop"
     is_desktop_pkg = mode_clean == "desktop"
 
-    target_dir = PRODUCTION_DESKTOP_DIR if is_desktop_pkg else PRODUCTION_WEB_LAN_DIR
-    os.makedirs(target_dir, exist_ok=True)
-    for old_f in os.listdir(target_dir):
-        if old_f.lower().endswith(".zip"):
-            try:
-                os.remove(os.path.join(target_dir, old_f))
-            except OSError:
-                pass
+    with _PACKAGER_BUILD_LOCK:
+        target_dir = PRODUCTION_DESKTOP_DIR if is_desktop_pkg else PRODUCTION_WEB_LAN_DIR
+        os.makedirs(target_dir, exist_ok=True)
+        for old_f in os.listdir(target_dir):
+            if old_f.lower().endswith(".zip"):
+                try:
+                    os.remove(os.path.join(target_dir, old_f))
+                except OSError:
+                    pass
 
-    zip_filename = DESKTOP_PRODUCTION_ZIP_NAME if is_desktop_pkg else WEB_LAN_PRODUCTION_ZIP_NAME
-    out_zip_path = os.path.join(target_dir, zip_filename)
-    tmp_zip_path = f"{out_zip_path}.tmp"
-    root_arc = BRAND_NAME
+        zip_filename = DESKTOP_PRODUCTION_ZIP_NAME if is_desktop_pkg else WEB_LAN_PRODUCTION_ZIP_NAME
+        out_zip_path = os.path.join(target_dir, zip_filename)
+        tmp_zip_path = f"{out_zip_path}.tmp"
+        root_arc = BRAND_NAME
 
-    from .engine import voice_engine
+        from .engine import voice_engine
 
-    all_profiles: Dict = voice_engine.load_profiles()
-    wanted_names = set(selected_demo_profiles or [])
-    if not wanted_names:
-        wanted_names = {
-            k for k, v in all_profiles.items() if isinstance(v, dict) and v.get("royalty_free")
-        }
-
-    # Nhúng mã hóa 256-bit TOÀN BỘ danh mục giọng của Admin trực tiếp vào bên trong `core.pak` của 1 file `.EXE` duy nhất
-    # (0% file `.wav` lộ ngoài `.ZIP` khi chưa nhập Key — nhập Key nào tự giải mã mở đúng danh sách giọng của Key đó!)
-    catalog_profiles_out: Dict[str, Dict] = {}
-    catalog_wav_bytes_map: Dict[str, bytes] = {}
-    demo_profiles_out: Dict[str, Dict] = {}
-
-    for pname, pdata in all_profiles.items():
-        if not isinstance(pdata, dict):
-            continue
-        clean_emotions: Dict[str, str] = {}
-        for emo_k, wav_fn in (pdata.get("emotions") or {}).items():
-            full_wav_p = os.path.join(SAMPLES_DIR, wav_fn) if wav_fn else ""
-            if wav_fn and os.path.isfile(full_wav_p):
-                clean_emotions[emo_k] = wav_fn
-                if wav_fn not in catalog_wav_bytes_map:
-                    catalog_wav_bytes_map[wav_fn] = _build_compact_demo_wav_bytes(full_wav_p)
-        if clean_emotions:
-            prof_item = {
-                "emotions": clean_emotions,
-                "transcripts": dict(pdata.get("transcripts") or {}),
-                "category": pdata.get("category", ""),
-                "royalty_free": bool(pdata.get("royalty_free")),
-                "bundled_demo": True,
+        all_profiles: Dict = voice_engine.load_profiles()
+        _, catalog_sha256 = _compute_current_catalog_snapshot()
+        wanted_names = set(selected_demo_profiles or [])
+        if not wanted_names:
+            wanted_names = {
+                k for k, v in all_profiles.items() if isinstance(v, dict) and v.get("royalty_free")
             }
-            catalog_profiles_out[pname] = prof_item
-            if pname in wanted_names:
-                demo_profiles_out[pname] = prof_item
 
-    exe_arc_name = "ChaoStudio.exe" if is_desktop_pkg else "ChaoStudio_WebLAN.exe"
-    readme_text = CUSTOMER_README_DESKTOP if is_desktop_pkg else CUSTOMER_README_WEB_LAN
+        # Nhúng mã hóa 256-bit TOÀN BỘ danh mục giọng của Admin trực tiếp vào bên trong `core.pak` của 1 file `.EXE` duy nhất
+        # (0% file `.wav` lộ ngoài `.ZIP` khi chưa nhập Key — nhập Key nào tự giải mã mở đúng danh sách giọng của Key đó!)
+        catalog_profiles_out: Dict[str, Dict] = {}
+        catalog_wav_bytes_map: Dict[str, bytes] = {}
+        demo_profiles_out: Dict[str, Dict] = {}
 
-    with tempfile.TemporaryDirectory() as tmp_build_dir:
-        compiled_exe_path = os.path.join(tmp_build_dir, exe_arc_name)
-        _compile_standalone_customer_exe(
+        for pname, pdata in all_profiles.items():
+            if not isinstance(pdata, dict):
+                continue
+            clean_emotions: Dict[str, str] = {}
+            for emo_k, wav_fn in (pdata.get("emotions") or {}).items():
+                full_wav_p = os.path.join(SAMPLES_DIR, wav_fn) if wav_fn else ""
+                if wav_fn and os.path.isfile(full_wav_p):
+                    clean_emotions[emo_k] = wav_fn
+                    if wav_fn not in catalog_wav_bytes_map:
+                        catalog_wav_bytes_map[wav_fn] = _build_compact_demo_wav_bytes(full_wav_p)
+            if clean_emotions:
+                prof_item = {
+                    "emotions": clean_emotions,
+                    "transcripts": dict(pdata.get("transcripts") or {}),
+                    "category": pdata.get("category", ""),
+                    "royalty_free": bool(pdata.get("royalty_free")),
+                    "bundled_demo": True,
+                }
+                catalog_profiles_out[pname] = prof_item
+                if pname in wanted_names:
+                    demo_profiles_out[pname] = prof_item
+
+        exe_arc_name = "ChaoStudio.exe" if is_desktop_pkg else "ChaoStudio_WebLAN.exe"
+        readme_text = CUSTOMER_README_DESKTOP if is_desktop_pkg else CUSTOMER_README_WEB_LAN
+
+        with tempfile.TemporaryDirectory() as tmp_build_dir:
+            compiled_exe_path = os.path.join(tmp_build_dir, exe_arc_name)
+            _compile_standalone_customer_exe(
+                mode_clean=mode_clean,
+                demo_profiles_out=demo_profiles_out,
+                out_exe_path=compiled_exe_path,
+                bundled_wavs_bytes=catalog_wav_bytes_map,
+                catalog_profiles_out=catalog_profiles_out,
+            )
+
+            with zipfile.ZipFile(tmp_zip_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+                # Bộ cài .ZIP thương mại chỉ gồm ĐÚNG 1 file thực thi .EXE mã hóa kín + Hướng dẫn ngắn gọn
+                zf.write(compiled_exe_path, arcname=f"{root_arc}/{exe_arc_name}")
+                zf.writestr(f"{root_arc}/README.md", readme_text.encode("utf-8"))
+
+        os.replace(tmp_zip_path, out_zip_path)
+        _save_production_manifest_entry_unlocked(
             mode_clean=mode_clean,
-            demo_profiles_out=demo_profiles_out,
-            out_exe_path=compiled_exe_path,
-            bundled_wavs_bytes=catalog_wav_bytes_map,
-            catalog_profiles_out=catalog_profiles_out,
+            zip_path=out_zip_path,
+            embedded_voices=list(catalog_profiles_out.keys()),
+            catalog_sha256=catalog_sha256,
         )
-
-        with zipfile.ZipFile(tmp_zip_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-            # Bộ cài .ZIP thương mại chỉ gồm ĐÚNG 1 file thực thi .EXE mã hóa kín + Hướng dẫn ngắn gọn
-            zf.write(compiled_exe_path, arcname=f"{root_arc}/{exe_arc_name}")
-            zf.writestr(f"{root_arc}/README.md", readme_text.encode("utf-8"))
-
-    os.replace(tmp_zip_path, out_zip_path)
-    return out_zip_path, zip_filename
+        return out_zip_path, zip_filename
 
 
 def build_both_production_packages(
@@ -1855,9 +2038,11 @@ def build_ci_release_assets(version_tag: str, out_dir: str) -> Dict[str, str]:
     os.makedirs(out_dir, exist_ok=True)
     root_arc = BRAND_NAME
 
-    # Tự động đính kèm duy nhất các giọng mẫu Miễn Bản Quyền (`royalty_free: true`), tuyệt đối loại trừ giọng cá nhân
+    # Nhúng mã hóa 256-bit TOÀN BỘ kho giọng mẫu vào `core.pak` của `.EXE` (0% lộ file `.wav` ra ngoài `.ZIP`)
+    # để khách tải bản GitHub Release cũng mở khóa được 100% các giọng mà Admin đã tích chọn trong License Key!
+    ci_catalog_profiles: Dict[str, Dict] = {}
     ci_demo_profiles: Dict[str, Dict] = {}
-    ci_demo_wav_bytes: Dict[str, bytes] = {}
+    ci_catalog_wav_bytes: Dict[str, bytes] = {}
     prof_json_path = os.path.join(SAMPLES_DIR, "profiles.json")
     if os.path.isfile(prof_json_path):
         try:
@@ -1865,23 +2050,27 @@ def build_ci_release_assets(version_tag: str, out_dir: str) -> Dict[str, str]:
                 raw_profs = json.load(pf)
             if isinstance(raw_profs, dict):
                 for pname, pdata in raw_profs.items():
-                    if not isinstance(pdata, dict) or not pdata.get("royalty_free"):
+                    if not isinstance(pdata, dict):
                         continue
                     clean_emos: Dict[str, str] = {}
                     for ek, wfn in (pdata.get("emotions") or {}).items():
                         full_wp = os.path.join(SAMPLES_DIR, wfn) if wfn else ""
                         if wfn and os.path.isfile(full_wp):
                             clean_emos[ek] = wfn
-                            if wfn not in ci_demo_wav_bytes:
-                                ci_demo_wav_bytes[wfn] = _build_compact_demo_wav_bytes(full_wp)
+                            if wfn not in ci_catalog_wav_bytes:
+                                ci_catalog_wav_bytes[wfn] = _build_compact_demo_wav_bytes(full_wp)
                     if clean_emos:
-                        ci_demo_profiles[pname] = {
+                        is_rf = bool(pdata.get("royalty_free"))
+                        prof_obj = {
                             "emotions": clean_emos,
                             "transcripts": dict(pdata.get("transcripts") or {}),
                             "category": pdata.get("category", ""),
-                            "royalty_free": True,
+                            "royalty_free": is_rf,
                             "bundled_demo": True,
                         }
+                        ci_catalog_profiles[pname] = prof_obj
+                        if is_rf:
+                            ci_demo_profiles[pname] = prof_obj
         except Exception:
             pass
 
@@ -1898,8 +2087,8 @@ def build_ci_release_assets(version_tag: str, out_dir: str) -> Dict[str, str]:
                 mode_clean=mode_clean,
                 demo_profiles_out=ci_demo_profiles,
                 out_exe_path=exe_out,
-                bundled_wavs_bytes=ci_demo_wav_bytes,
-                catalog_profiles_out=ci_demo_profiles,
+                bundled_wavs_bytes=ci_catalog_wav_bytes,
+                catalog_profiles_out=ci_catalog_profiles,
             )
             zip_out = os.path.join(out_dir, zip_name)
             with zipfile.ZipFile(zip_out, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:

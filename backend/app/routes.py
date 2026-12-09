@@ -333,6 +333,8 @@ def seller_update_vendor_contact(payload: VendorContactPayload, request: Request
 @router.post("/license/issue")
 def seller_issue_commercial_license(payload: LicenseIssuePayload, request: Request):
     _require_local_seller(request)
+    from .packager import ensure_production_packages_include_voices
+
     issued = issue_license_key(
         target_hwid=payload.target_hwid,
         customer_name=payload.customer_name,
@@ -342,7 +344,15 @@ def seller_issue_commercial_license(payload: LicenseIssuePayload, request: Reque
         duration_seconds=payload.duration_seconds,
         allowed_voices=payload.allowed_voices,
     )
-    return {"success": True, "issued": issued}
+    auto_synced, prod_status = ensure_production_packages_include_voices(
+        required_voices=issued.get("allowed_voices"),
+    )
+    return {
+        "success": True,
+        "issued": issued,
+        "production_auto_synced": auto_synced,
+        "production_packages": prod_status,
+    }
 
 
 @router.post("/license/prepare-package")
@@ -441,11 +451,14 @@ def split_long_story_endpoint(payload: StorySplitPayload):
 
 
 @router.post("/legal/accept")
-def accept_commercial_legal_terms(payload: LegalAcceptPayload):
+def accept_commercial_legal_terms(payload: LegalAcceptPayload, request: Request):
     legal = accept_legal_terms(
         accepted_by=payload.accepted_by,
         scrolled_to_end=bool(payload.scrolled_to_end),
     )
+    lic_now = get_license_status(is_local_request=_is_loopback_request(request))
+    if lic_now.get("valid"):
+        voice_engine.sync_licensed_voices_from_vault(lic_now)
     return {"success": True, "legal": legal}
 
 

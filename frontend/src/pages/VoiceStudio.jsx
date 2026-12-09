@@ -166,6 +166,7 @@ export default function VoiceStudio() {
   const [playSeqTick, setPlaySeqTick] = useState(0);
 
   const analyzedCacheRef = useRef(new Map());
+  const profilesRef = useRef({});
   const referenceInspectUrlRef = useRef('');
   const userInitiatedJobIdRef = useRef(null);
   const restoredFormOnceRef = useRef(false);
@@ -257,7 +258,16 @@ export default function VoiceStudio() {
     } else {
       setScriptMode(params.is_batch ? 'batch' : 'single');
     }
-    if (params.sample_name) setSelectedProfile(params.sample_name);
+    if (params.sample_name) {
+      const permittedMap = profilesRef.current;
+      if (
+        !permittedMap ||
+        Object.keys(permittedMap).length === 0 ||
+        Object.prototype.hasOwnProperty.call(permittedMap, params.sample_name)
+      ) {
+        setSelectedProfile(params.sample_name);
+      }
+    }
     if (params.emotion) setSelectedEmotion(params.emotion);
     if (typeof params.speed === 'number') setSpeed(params.speed);
     if (typeof params.temperature === 'number') setTemperature(params.temperature);
@@ -439,6 +449,7 @@ export default function VoiceStudio() {
       if (!res.ok) return false;
       const data = await res.json();
       if (data && typeof data.profiles === 'object' && data.profiles !== null) {
+        profilesRef.current = data.profiles;
         setProfiles(data.profiles);
         const keys = Object.keys(data.profiles);
         if (preferredSelectedName && data.profiles[preferredSelectedName]) {

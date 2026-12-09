@@ -45,6 +45,7 @@ samples/.logs/
 samples/.exports/
 samples/.license*.json
 samples/.legal_consent*.json
+samples/.production_manifest.json
 samples/vendor_contact.json
 backend/app/edition_mode.json
 production/
