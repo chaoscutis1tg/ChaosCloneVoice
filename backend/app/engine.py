@@ -34,12 +34,14 @@ from .audio_dsp import (
     load_mono_waveform,
     postprocess_generated_audio,
     synthesize_acoustic_cue,
+    synthesize_natural_inhale,
     trim_clause_edges,
 )
 from .config import (
     BRAND_NAME,
     DEFAULT_SAMPLE_RATE,
     EMOTION_PROFILES,
+    OUTPUT_SAMPLE_RATE,
     PROFILES_FILE,
     PROMPT_CACHE_DIR,
     PROMPT_CACHE_VERSION,
@@ -563,18 +565,30 @@ class VoiceCloneEngine:
         return target_device
 
     def _transcribe_vi(self, wav_1d: np.ndarray, sr: int) -> Optional[str]:
+        """Nhận diện chính xác 100% lời thoại mẫu ở 16 kHz (kèm đệm 150ms hai đầu chống mất âm tiết đầu/cuối)."""
         raw_text = None
+        asr_sr = 16000
+        if sr != asr_sr and len(wav_1d) > 0:
+            from scipy import signal as sp_sig
+            g = int(np.gcd(asr_sr, int(sr)))
+            wav_asr = sp_sig.resample_poly(wav_1d, up=asr_sr // g, down=int(sr) // g).astype(np.float32)
+        else:
+            wav_asr = wav_1d.astype(np.float32)
+
+        pad_150 = np.zeros(int(0.15 * asr_sr), dtype=np.float32)
+        padded_asr = np.concatenate([pad_150, wav_asr, pad_150])
+
         try:
             if self.model._asr_pipe is None:
                 self.model.load_asr_model()
             res = self.model._asr_pipe(
-                {"array": wav_1d, "sampling_rate": sr},
+                {"array": padded_asr, "sampling_rate": asr_sr},
                 generate_kwargs={"language": "vi", "task": "transcribe"},
             )
             raw_text = res.get("text", "")
         except Exception:
             try:
-                raw_text = self.model.transcribe((wav_1d, sr))
+                raw_text = self.model.transcribe((padded_asr, asr_sr))
             except Exception:
                 return None
 
@@ -583,6 +597,104 @@ class VoiceCloneEngine:
             audio_duration_sec=len(wav_1d) / float(sr),
             weight_calculator=self.model.duration_estimator.calculate_total_weight,
         )
+
+    @staticmethod
+    def _evaluate_clause_qc(
+        raw_wav: np.ndarray,
+        trimmed_wav: np.ndarray,
+        sr: int,
+        clause_text: str,
+        effective_speed: float,
+    ) -> Tuple[float, str]:
+        """
+        Cổng Kiểm định Chất lượng Tự động (Auto-QC Anti-Garbage Gate, xử lý < 1.5ms):
+        Chấm thang điểm 0..100 dựa trên 4 tiêu chí vật lý âm học:
+        1. Không rỗng, không vỡ/NaN, biên độ thoại rõ ràng.
+        2. Tỷ lệ thời lượng thực tế khớp số âm tiết Tiếng Việt (chống nuốt chữ hoặc lặp âm kéo dài vô nghĩa).
+        3. Vào câu tức thì (không bị trễ/lầm bầm đầu câu) và mật độ tiếng nói liền mạch (không đứt gãy giữa từ).
+        4. Độ phẳng phổ Wiener (Spectral Flatness 200–4500 Hz) thấp -> hài âm giọng người rõ nét, không bị nhiễu xì/rác.
+        """
+        if trimmed_wav is None or len(trimmed_wav) < int(0.12 * sr) or not np.all(np.isfinite(trimmed_wav)):
+            return 0.0, "empty_or_nan"
+
+        peak = float(np.max(np.abs(trimmed_wav)))
+        rms = float(np.sqrt(np.mean(trimmed_wav**2)))
+        if peak < 0.020 or rms < 0.004:
+            return 10.0, "too_quiet"
+
+        score = 100.0
+        reasons: List[str] = []
+        dur_s = len(trimmed_wav) / float(sr)
+        raw_dur_s = len(raw_wav) / float(sr) if raw_wav is not None else dur_s
+        wasted_s = max(0.0, raw_dur_s - dur_s)
+
+        clean_no_tags = re.sub(r"\[[^\[\]]*\]", " ", clause_text or "")
+        words = re.findall(r"[0-9A-Za-zÀ-ỹ]+", clean_no_tags)
+        n_words = len(words)
+
+        # 1. Kiểm tra tỷ lệ thời lượng / số âm tiết Tiếng Việt
+        if n_words >= 1:
+            spd = max(0.5, float(effective_speed))
+            min_expected = max(0.20, (n_words * 0.095) / spd)
+            max_expected = max(1.65, (n_words * 0.64) / spd + 0.85)
+            if dur_s < min_expected:
+                score -= min(45.0, (min_expected - dur_s) / max(min_expected, 0.1) * 65.0 + 16.0)
+                reasons.append("swallowed_syllables")
+            elif dur_s > max_expected:
+                score -= min(45.0, (dur_s - max_expected) / max(max_expected, 0.5) * 55.0 + 16.0)
+                reasons.append("runaway_duration")
+        else:
+            if dur_s < 0.15 or dur_s > 3.8:
+                score -= 30.0
+                reasons.append("nonverbal_dur_outlier")
+
+        # 2. Phạt nếu bản thô sinh ra quá nhiều rác thừa phải cắt bỏ (> 0.65s trên câu ngắn)
+        if wasted_s > max(0.65, dur_s * 0.55):
+            score -= min(24.0, (wasted_s - 0.50) * 22.0)
+            reasons.append("excess_edge_bleed")
+
+        # 3. Kiểm tra độ trễ vào chữ đầu tiên & mật độ tiếng nói hữu ích
+        win = max(1, int(0.012 * sr))
+        n_win = len(trimmed_wav) // win
+        if n_win >= 5:
+            frms = np.sqrt(np.mean(trimmed_wav[: n_win * win].reshape(n_win, win) ** 2, axis=1))
+            p90 = float(np.percentile(frms, 90)) + 1e-8
+            strong_idx = np.where(frms >= p90 * 0.26)[0]
+            if len(strong_idx) == 0:
+                score -= 35.0
+                reasons.append("weak_vocal_core")
+            else:
+                onset_delay_s = float(strong_idx[0]) * 0.012
+                if onset_delay_s > 0.20:
+                    score -= min(30.0, (onset_delay_s - 0.15) * 75.0)
+                    reasons.append("delayed_mumble_onset")
+
+            active_ratio = float(np.mean(frms >= p90 * 0.10))
+            if n_words >= 2 and active_ratio < 0.36:
+                score -= min(32.0, (0.40 - active_ratio) * 95.0)
+                reasons.append("fragmented_dropouts")
+
+        # 4. Kiểm tra Độ phẳng phổ Wiener (Spectral Flatness 200–4500 Hz) chống tạp âm xì/rè điện tử
+        if len(trimmed_wav) >= 1024:
+            from scipy import signal as sp_sig
+            n_fft = 512
+            freqs, _, zxx = sp_sig.stft(trimmed_wav, fs=sr, nperseg=n_fft, noverlap=n_fft // 2)
+            mag = np.abs(zxx)
+            col_e = np.sqrt(np.mean(mag**2, axis=0))
+            p75_c = float(np.percentile(col_e, 75))
+            if p75_c > 1e-6:
+                voiced_mag = mag[:, col_e >= p75_c * 0.35]
+                band_mask = (freqs >= 200.0) & (freqs <= 4500.0)
+                if voiced_mag.shape[1] >= 2 and np.any(band_mask):
+                    p_band = (voiced_mag[band_mask, :] ** 2) + 1e-12
+                    geo_mean = np.exp(np.mean(np.log(p_band), axis=0))
+                    ari_mean = np.mean(p_band, axis=0) + 1e-12
+                    flatness = float(np.median(geo_mean / ari_mean))
+                    if flatness > 0.32:
+                        score -= min(38.0, (flatness - 0.28) * 140.0)
+                        reasons.append("noisy_flat_spectrum")
+
+        return round(max(0.0, score), 1), (",".join(reasons) if reasons else "clean")
 
     @staticmethod
     def _clean_asr_dialogue_line(raw_text: str) -> str:
@@ -932,10 +1044,10 @@ class VoiceCloneEngine:
 
         clamped_temp = float(np.clip(temperature, 0.05, 1.0))
         breath_liveliness = float(np.clip(class_temperature, 0.0, 0.25))
-        # Điều tiết độ tự nhiên ngữ điệu & nhịp thở qua `position_temperature` chuẩn (1.8 .. 6.2),
+        # Cân chỉnh `position_temperature` ổn định cao (1.7 .. 3.35) giúp câu ngắn vào chữ ngay lập tức 0% tạp âm đầu câu,
         # đồng thời giữ `class_temperature=0.0` cho bộ mã hóa RVQ 8 lớp để triệt tiêu hoàn toàn nhiễu hạt rè tai nghe
-        pos_temp = round(float(np.clip(1.85 + clamped_temp * 4.2 + breath_liveliness * 2.2, 1.50, 6.40)), 3)
-        clamped_cfg = round(float(np.clip(guidance_scale, 1.0, 3.6)), 2)
+        base_pos_temp = round(float(np.clip(1.65 + clamped_temp * 1.65 + breath_liveliness * 0.9, 1.45, 3.45)), 3)
+        clamped_cfg = round(float(np.clip(guidance_scale, 1.1, 3.4)), 2)
 
         base_seed = int(seed) if (seed is not None and int(seed) > 0) else None
         dsp_seed = base_seed if base_seed is not None else int(np.random.randint(1, 100000))
@@ -944,6 +1056,7 @@ class VoiceCloneEngine:
 
         sr = int(self.model.sampling_rate)
         rendered_speech_map: Dict[int, np.ndarray] = {}
+        speech_word_counts: Dict[int, int] = {}
 
         if cancel_check is not None and cancel_check():
             raise JobCancelledException("Tiến trình đã dừng theo yêu cầu.")
@@ -953,9 +1066,9 @@ class VoiceCloneEngine:
                 raise JobCancelledException("Tiến trình đã dừng theo yêu cầu.")
             active_dev = self._switch_device_if_needed(render_device)
             if num_steps is not None and int(num_steps) > 0:
-                actual_steps = int(np.clip(int(num_steps), 12, 64))
+                actual_steps = int(np.clip(int(num_steps), 16, 64))
             else:
-                actual_steps = 36 if active_dev.startswith("cuda") else 28
+                actual_steps = 38 if active_dev.startswith("cuda") else 28
 
             voice_prompt, cleaned_ref_wav = self._get_or_build_prompt(
                 ref_path=ref_path,
@@ -964,64 +1077,120 @@ class VoiceCloneEngine:
                 cacheable=not is_temp_ref,
             )
 
-            gen_config = OmniVoiceGenerationConfig(
-                num_step=actual_steps,
-                guidance_scale=clamped_cfg,
-                t_shift=0.1,
-                layer_penalty_factor=5.0,
-                position_temperature=pos_temp,
-                class_temperature=0.0,
-                denoise=denoise,
-                preprocess_prompt=False,
-                postprocess_output=False,
-                audio_chunk_duration=11.0,
-                audio_chunk_threshold=15.0,
-                pad_duration=0.015,
-                fade_duration=0.015,
-            )
-
+            max_qc_attempts = 3 if active_dev.startswith("cuda") else 2
             speech_count = 0
             for idx, ev in enumerate(events):
                 if ev["type"] != "speech":
                     continue
                 if cancel_check is not None and cancel_check():
                     raise JobCancelledException("Tiến trình đã dừng theo yêu cầu.")
-                if base_seed is not None:
-                    clause_seed = base_seed + speech_count * 31
+
+                clause_txt = ev["text"]
+                clean_words = re.findall(r"[0-9A-Za-zÀ-ỹ]+", re.sub(r"\[[^\[\]]*\]", " ", clause_txt))
+                speech_word_counts[idx] = len(clean_words)
+                is_short_clause = len(clean_words) <= 5 or len(clause_txt.strip()) <= 24
+
+                best_trimmed: Optional[np.ndarray] = None
+                best_qc_score = -1.0
+
+                for attempt in range(max_qc_attempts):
+                    if cancel_check is not None and cancel_check():
+                        raise JobCancelledException("Tiến trình đã dừng theo yêu cầu.")
+
+                    if base_seed is not None:
+                        clause_seed = base_seed + speech_count * 31 + attempt * 997
+                    else:
+                        clause_seed = dsp_seed + speech_count * 31 + attempt * 997
                     torch.manual_seed(clause_seed)
                     if torch.cuda.is_available():
                         torch.cuda.manual_seed_all(clause_seed)
 
-                print(
-                    f"[{BRAND_NAME}] Dang tong hop phan doan #{speech_count + 1} (che do={emo_key}, toc do={effective_speed:.2f}x)"
-                )
-                try:
-                    audios = self.model.generate(
-                        text=ev["text"],
-                        language="vi",
-                        voice_clone_prompt=voice_prompt,
-                        instruct=emo_instruct,
-                        speed=effective_speed,
-                        generation_config=gen_config,
-                    )
-                except RuntimeError as exc:
-                    if "out of memory" in str(exc).lower():
-                        gc.collect()
-                        if torch.cuda.is_available():
-                            torch.cuda.empty_cache()
-                        raise HTTPException(
-                            status_code=507,
-                            detail=(
-                                "Bộ nhớ Card đồ họa (VRAM) tạm đầy. Hệ thống đã tự động giải phóng bộ đệm — "
-                                "vui lòng bấm thử lại hoặc tách ngắn câu thoại."
-                            ),
-                        ) from exc
-                    raise
+                    if attempt == 0:
+                        cur_pos_temp = min(base_pos_temp, 2.25) if is_short_clause else base_pos_temp
+                        cur_cfg = max(clamped_cfg, 2.15) if is_short_clause else clamped_cfg
+                        cur_steps = actual_steps
+                        cur_t_shift = 0.10
+                    elif attempt == 1:
+                        cur_pos_temp = round(max(1.45, min(2.05, base_pos_temp * 0.72)), 3)
+                        cur_cfg = round(float(np.clip(clamped_cfg + 0.15, 2.0, 2.65)), 2)
+                        cur_steps = min(52, max(actual_steps, 42))
+                        cur_t_shift = 0.11
+                    else:
+                        cur_pos_temp = 1.50
+                        cur_cfg = 2.25
+                        cur_steps = min(56, max(actual_steps, 44))
+                        cur_t_shift = 0.12
 
-                clause_wav = trim_clause_edges(audios[0], sr=sr)
-                del audios
+                    gen_config = OmniVoiceGenerationConfig(
+                        num_step=cur_steps,
+                        guidance_scale=cur_cfg,
+                        t_shift=cur_t_shift,
+                        layer_penalty_factor=5.0,
+                        position_temperature=cur_pos_temp,
+                        class_temperature=0.0,
+                        denoise=denoise,
+                        preprocess_prompt=False,
+                        postprocess_output=False,
+                        audio_chunk_duration=11.0,
+                        audio_chunk_threshold=15.0,
+                        pad_duration=0.015,
+                        fade_duration=0.015,
+                    )
+
+                    if attempt == 0:
+                        print(
+                            f"[{BRAND_NAME}] Dang tong hop phan doan #{speech_count + 1} (che do={emo_key}, toc do={effective_speed:.2f}x)"
+                        )
+                    else:
+                        print(
+                            f"[{BRAND_NAME} Auto-QC] Tu dong tinh chinh lai phan doan #{speech_count + 1} (lan thu {attempt + 1}/{max_qc_attempts})..."
+                        )
+
+                    try:
+                        audios = self.model.generate(
+                            text=clause_txt,
+                            language="vi",
+                            voice_clone_prompt=voice_prompt,
+                            instruct=emo_instruct,
+                            speed=effective_speed,
+                            generation_config=gen_config,
+                        )
+                    except RuntimeError as exc:
+                        if "out of memory" in str(exc).lower():
+                            gc.collect()
+                            if torch.cuda.is_available():
+                                torch.cuda.empty_cache()
+                            raise HTTPException(
+                                status_code=507,
+                                detail=(
+                                    "Bộ nhớ Card đồ họa (VRAM) tạm đầy. Hệ thống đã tự động giải phóng bộ đệm — "
+                                    "vui lòng bấm thử lại hoặc tách ngắn câu thoại."
+                                ),
+                            ) from exc
+                        raise
+
+                    raw_clause = audios[0]
+                    del audios
+                    cand_trimmed = trim_clause_edges(raw_clause, sr=sr)
+                    qc_score, qc_reason = self._evaluate_clause_qc(
+                        raw_wav=raw_clause,
+                        trimmed_wav=cand_trimmed,
+                        sr=sr,
+                        clause_text=clause_txt,
+                        effective_speed=effective_speed,
+                    )
+                    if qc_score > best_qc_score or best_trimmed is None:
+                        best_qc_score = qc_score
+                        best_trimmed = cand_trimmed
+
+                    if qc_score >= 82.0:
+                        break
+                    print(
+                        f"[{BRAND_NAME} Auto-QC] Phan doan #{speech_count + 1} dat {qc_score}/100 ({qc_reason}) -> kich hoat tai tao ban sach hon."
+                    )
+
                 clause_wav = apply_emotion_contour_dsp(
-                    clause_wav,
+                    best_trimmed if best_trimmed is not None else np.zeros(int(0.1 * sr), dtype=np.float32),
                     sr=sr,
                     emotion=emo_key,
                     apply_tremor=bool(ev.get("tremor", False)),
@@ -1045,13 +1214,43 @@ class VoiceCloneEngine:
             avg_speech_rms = 0.09
 
         timeline_pieces: List[np.ndarray] = []
+        prev_speech_words = 0
+        inhale_cooldown = 0
         for idx, ev in enumerate(events):
             ev_type = ev["type"]
             if ev_type == "speech" and idx in rendered_speech_map:
                 timeline_pieces.append(rendered_speech_map[idx])
+                prev_speech_words = speech_word_counts.get(idx, 0)
+                if inhale_cooldown > 0:
+                    inhale_cooldown -= 1
             elif ev_type == "pause":
-                n_sil = max(1, int(float(ev["duration"]) * sr))
-                timeline_pieces.append(np.zeros(n_sil, dtype=np.float32))
+                pause_dur = float(ev["duration"])
+                next_is_speech = (idx + 1 < len(events)) and (events[idx + 1]["type"] == "speech")
+                # Chèn nhịp lấy hơi phòng thu cực nhẹ trước câu mới sau một câu thuyết minh dài (>= 9 chữ, nghỉ >= 0.30s)
+                if (
+                    next_is_speech
+                    and pause_dur >= 0.30
+                    and prev_speech_words >= 9
+                    and inhale_cooldown == 0
+                    and emo_key not in ("crying", "whisper")
+                    and not ev.get("explicit")
+                ):
+                    inhale_dur = min(0.145, pause_dur * 0.44)
+                    pre_sil = max(1, int((pause_dur - inhale_dur - 0.035) * sr))
+                    post_sil = max(1, int(0.035 * sr))
+                    inhale_wav = synthesize_natural_inhale(
+                        duration_sec=inhale_dur,
+                        sr=sr,
+                        target_rms=avg_speech_rms,
+                        seed=dsp_seed + idx * 19,
+                    )
+                    timeline_pieces.append(np.zeros(pre_sil, dtype=np.float32))
+                    timeline_pieces.append(inhale_wav)
+                    timeline_pieces.append(np.zeros(post_sil, dtype=np.float32))
+                    inhale_cooldown = 1
+                else:
+                    n_sil = max(1, int(pause_dur * sr))
+                    timeline_pieces.append(np.zeros(n_sil, dtype=np.float32))
             elif ev_type in ("sniffle", "shaky_breath"):
                 cue_wav = synthesize_acoustic_cue(
                     cue_type=ev_type,
@@ -1070,6 +1269,7 @@ class VoiceCloneEngine:
         lead_pause = bool(events and events[0]["type"] == "pause" and events[0].get("explicit"))
         trail_pause = bool(events and events[-1]["type"] == "pause" and events[-1].get("explicit"))
 
+        out_sr = int(OUTPUT_SAMPLE_RATE)
         final_wav = postprocess_generated_audio(
             assembled_wav,
             sr=sr,
@@ -1079,8 +1279,11 @@ class VoiceCloneEngine:
             preserve_trail_pause=trail_pause,
             normalize_lufs=normalize_lufs,
             voice_fx=voice_fx,
+            output_sr=out_sr,
+            humanize=True,
+            seed=dsp_seed,
         )
-        return final_wav, sr
+        return final_wav, out_sr
 
 
 # Khởi tạo Singleton Engine dùng chung cho toàn bộ API Router

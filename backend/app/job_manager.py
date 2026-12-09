@@ -34,6 +34,8 @@ from .audio_analyzer import analyze_audio_signal
 from .audio_dsp import (
     encode_audio_bytes,
     load_mono_waveform,
+    synthesize_natural_inhale,
+    synthesize_studio_room_tone,
     time_stretch_speech_wsola,
     trim_clause_edges,
     write_tagged_wav_file,
@@ -46,6 +48,8 @@ from .config import (
     MAX_SCRIPT_CHARS,
     MAX_SCRIPT_LINES,
     MAX_STORED_JOBS,
+    OUTPUT_SAMPLE_RATE,
+    STUDIO_ROOM_TONE_DBFS,
 )
 from .engine import JobCancelledException, voice_engine
 from .text_processor import (
@@ -695,7 +699,7 @@ class BackgroundJobManager:
             voice_label = job.get("voice_label", "Master")
 
         job_dir = os.path.join(JOBS_DIR, job_id)
-        sr = DEFAULT_SAMPLE_RATE
+        sr = int(OUTPUT_SAMPLE_RATE)
         completed_entries: List[Tuple[int, Dict, np.ndarray]] = []
 
         for item in items_snapshot:
@@ -730,7 +734,11 @@ class BackgroundJobManager:
                 desired_start = max(0, int(round(float(item["target_start_sec"]) * sr)))
                 if desired_start > cursor_samples:
                     lead_gap = desired_start - cursor_samples
-                    stitched_pieces.append(np.zeros(lead_gap, dtype=np.float32))
+                    stitched_pieces.append(
+                        synthesize_studio_room_tone(
+                            lead_gap, sr=sr, level_dbfs=STUDIO_ROOM_TONE_DBFS, seed=1700 + pos
+                        )
+                    )
                     cursor_samples += lead_gap
 
             start_sec = cursor_samples / float(sr)
@@ -765,7 +773,26 @@ class BackgroundJobManager:
                 raw_gap = gap_cfg * 0.72 if same_speaker else gap_cfg
                 extra_gap_sec = max(0.04, raw_gap - 0.10)
                 gap_samples = int(round(extra_gap_sec * sr))
-                stitched_pieces.append(np.zeros(gap_samples, dtype=np.float32))
+                gap_track = synthesize_studio_room_tone(
+                    gap_samples, sr=sr, level_dbfs=STUDIO_ROOM_TONE_DBFS, seed=2900 + pos
+                )
+                # Nếu cùng 1 người thuyết minh chuyển sang câu tiếp theo sau câu dài (>= 9 từ, nghỉ >= 0.24s),
+                # hòa trộn tiếng lấy hơi phòng thu cực nhẹ ở cuối nhịp nghỉ để liền mạch như thu Mic 1 hơi
+                cur_words = len(re.findall(r"[0-9A-Za-zÀ-ỹ]+", sub_body))
+                if same_speaker and cur_words >= 9 and extra_gap_sec >= 0.24 and (pos % 2 == 0):
+                    inh_dur = min(0.14, extra_gap_sec * 0.52)
+                    inh_wav = synthesize_natural_inhale(
+                        duration_sec=inh_dur,
+                        sr=sr,
+                        target_rms=float(np.sqrt(np.mean(wav**2)) + 1e-6),
+                        seed=4100 + pos,
+                    )
+                    tail_margin = min(int(0.025 * sr), max(0, gap_samples - len(inh_wav)))
+                    ins_start = max(0, gap_samples - len(inh_wav) - tail_margin)
+                    ins_end = min(gap_samples, ins_start + len(inh_wav))
+                    if ins_end > ins_start:
+                        gap_track[ins_start:ins_end] += inh_wav[: ins_end - ins_start]
+                stitched_pieces.append(gap_track)
                 cursor_samples += gap_samples
 
         master_wav = np.concatenate(stitched_pieces) if len(stitched_pieces) > 1 else stitched_pieces[0]
@@ -1009,9 +1036,9 @@ class BackgroundJobManager:
         with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
             if os.path.isfile(master_path):
                 if req_fmt == "mp3":
-                    m_wav = load_mono_waveform(master_path, target_sr=DEFAULT_SAMPLE_RATE)
+                    m_wav = load_mono_waveform(master_path, target_sr=OUTPUT_SAMPLE_RATE)
                     m_bytes, _, ext = encode_audio_bytes(
-                        m_wav, sr=DEFAULT_SAMPLE_RATE, fmt="mp3", trace_id=f"{job_id}-master"
+                        m_wav, sr=OUTPUT_SAMPLE_RATE, fmt="mp3", trace_id=f"{job_id}-master"
                     )
                     zf.writestr(f"00_Master_Ghep_Toan_Bo.{ext}", m_bytes)
                 else:
@@ -1028,9 +1055,9 @@ class BackgroundJobManager:
                     ln_slug = _ascii_slug(item.get("line") or "", max_len=32, fallback=f"cau_{idx + 1}")
                     prefix = f"{idx + 1:02d}_{sp_slug}_{ln_slug}" if sp_slug else f"{idx + 1:02d}_{ln_slug}"
                     if req_fmt == "mp3":
-                        i_wav = load_mono_waveform(wav_path, target_sr=DEFAULT_SAMPLE_RATE)
+                        i_wav = load_mono_waveform(wav_path, target_sr=OUTPUT_SAMPLE_RATE)
                         i_bytes, _, ext = encode_audio_bytes(
-                            i_wav, sr=DEFAULT_SAMPLE_RATE, fmt="mp3", trace_id=f"{job_id}-item{idx + 1:02d}"
+                            i_wav, sr=OUTPUT_SAMPLE_RATE, fmt="mp3", trace_id=f"{job_id}-item{idx + 1:02d}"
                         )
                         zf.writestr(f"{prefix}.{ext}", i_bytes)
                     else:

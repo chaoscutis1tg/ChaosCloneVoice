@@ -113,13 +113,15 @@ MAX_TRANSCRIBE_UPLOAD_BYTES = 120 * 1024 * 1024  # 120 MB (file âm thanh/video 
 FRONTEND_DIST_DIR = os.path.join(PROJECT_ROOT, "frontend", "dist")
 
 # Phiên bản định dạng cache (đổi chuỗi này nếu cập nhật thuật toán lọc mẫu giọng)
-PROMPT_CACHE_VERSION = "v5_headphone_clean_fp32"
+PROMPT_CACHE_VERSION = "v6_clean_onset_studio48k"
 
 # Cổng mặc định của ứng dụng ở chế độ Production (gộp Web + API trên cùng 1 cổng)
 DEFAULT_APP_PORT = int(os.environ.get("CHAOS_PORT", "5173"))
 
-# Tham số chuẩn hóa tín hiệu âm thanh (55Hz giữ trọn âm ngực trầm giọng nam/nữ tự nhiên)
+# Tham số chuẩn hóa tín hiệu âm thanh (Lõi AI 24kHz -> Xuất bản chuẩn Phòng thu Video/YouTube/CapCut 48kHz)
 DEFAULT_SAMPLE_RATE = 24000
+OUTPUT_SAMPLE_RATE = 48000
+STUDIO_ROOM_TONE_DBFS = -64.0
 REF_HIGHPASS_HZ = 55.0
 OUT_HIGHPASS_HZ = 55.0
 REF_MAX_DURATION_SEC = 10.5

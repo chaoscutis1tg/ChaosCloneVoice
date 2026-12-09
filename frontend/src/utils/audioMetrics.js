@@ -15,11 +15,40 @@
  * ============================================================================
  */
 
-function createOfflineDecoder(targetSampleRate = 24000) {
+function detectWavHeaderSampleRate(arrayBuffer) {
+  try {
+    if (!arrayBuffer || arrayBuffer.byteLength < 44) return 0;
+    const view = new DataView(arrayBuffer);
+    const riff =
+      String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3));
+    const wave =
+      String.fromCharCode(view.getUint8(8), view.getUint8(9), view.getUint8(10), view.getUint8(11));
+    if (riff !== 'RIFF' || wave !== 'WAVE') return 0;
+    let offset = 12;
+    while (offset + 8 <= arrayBuffer.byteLength) {
+      const cid = String.fromCharCode(
+        view.getUint8(offset),
+        view.getUint8(offset + 1),
+        view.getUint8(offset + 2),
+        view.getUint8(offset + 3)
+      );
+      const csz = view.getUint32(offset + 4, true);
+      if (cid === 'fmt ' && offset + 16 <= arrayBuffer.byteLength) {
+        const sr = view.getUint32(offset + 12, true);
+        if (sr >= 8000 && sr <= 96000) return sr;
+        break;
+      }
+      offset += 8 + csz + (csz % 2);
+    }
+  } catch {
+    // ignore
+  }
+  return 0;
+}
+
+function createOfflineDecoder(targetSampleRate = 48000) {
   const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
   if (OfflineCtx) {
-    // Giải mã ở đúng tần số gốc 24kHz của OmniVoice (không bị card âm thanh 48kHz kéo giãn nửa phải biểu đồ FFT,
-    // đồng thời không chiếm thiết bị âm thanh phần cứng hay bị khóa Autoplay trên iOS/Android)
     return new OfflineCtx(1, 1, targetSampleRate);
   }
   const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -81,7 +110,8 @@ function fftInPlace(real, imag) {
  */
 export async function analyzeAudioBlobForCharts(blob, serverMetrics = null, waveformColumns = 220) {
   const arrayBuffer = await blob.arrayBuffer();
-  const targetSr = serverMetrics?.sample_rate || 24000;
+  const wavSr = detectWavHeaderSampleRate(arrayBuffer);
+  const targetSr = serverMetrics?.sample_rate || wavSr || 48000;
   const ctx = createOfflineDecoder(targetSr);
   let audioBuffer;
   try {
@@ -127,9 +157,12 @@ export async function analyzeAudioBlobForCharts(blob, serverMetrics = null, wave
     });
   }
 
-  // 2. Tính Phổ tần số FFT (N = 1024) và Ma trận Ảnh phổ nhiệt (Spectrogram)
-  const fftSize = 1024;
+  // 2. Tính Phổ tần số FFT (N = 2048 cho 48kHz / 1024 cho 24kHz) và Ma trận Ảnh phổ nhiệt (Spectrogram)
+  const fftSize = sr >= 44100 ? 2048 : 1024;
   const halfFft = fftSize >> 1;
+  const nyquist = sr / 2;
+  const displayMaxHz = Math.min(nyquist, 16000);
+  const maxDisplayBin = Math.max(8, Math.min(halfFft - 1, Math.round((displayMaxHz / nyquist) * (halfFft - 1))));
   const numTimeFrames = 96;
   const numFreqBands = 56;
 
@@ -174,8 +207,8 @@ export async function analyzeAudioBlobForCharts(blob, serverMetrics = null, wave
       // Ánh xạ phi tuyến nhẹ ưu tiên độ chi tiết vùng giọng nói (0 - 6 kHz)
       const r0 = Math.pow(band / numFreqBands, 1.35);
       const r1 = Math.pow((band + 1) / numFreqBands, 1.35);
-      const b0 = Math.max(1, Math.floor(r0 * (halfFft - 1)));
-      const b1 = Math.max(b0 + 1, Math.ceil(r1 * (halfFft - 1)));
+      const b0 = Math.max(1, Math.floor(r0 * maxDisplayBin));
+      const b1 = Math.max(b0 + 1, Math.ceil(r1 * maxDisplayBin));
       let sum = 0;
       for (let b = b0; b < b1; b++) sum += frameMags[b];
       const meanMag = sum / (b1 - b0);
@@ -186,14 +219,13 @@ export async function analyzeAudioBlobForCharts(blob, serverMetrics = null, wave
     spectrogram.push(colBands);
   }
 
-  // Rút gọn đường cong phổ FFT thành 120 mốc tần số mượt từ 40 Hz -> Nyquist (12,000 Hz)
-  const nyquist = sr / 2;
+  // Rút gọn đường cong phổ FFT thành 120 mốc tần số mượt từ 40 Hz -> displayMaxHz (16,000 Hz ở bản 48 kHz)
   const numSpectrumPoints = 120;
   const spectrum = [];
 
   for (let i = 0; i < numSpectrumPoints; i++) {
     const ratio = i / (numSpectrumPoints - 1);
-    const freqHz = 40 + ratio * (nyquist - 40);
+    const freqHz = 40 + ratio * (displayMaxHz - 40);
     const exactBin = (freqHz / nyquist) * (halfFft - 1);
     const bLow = Math.max(1, Math.floor(exactBin));
     const bHigh = Math.min(halfFft - 1, bLow + 1);
@@ -243,7 +275,7 @@ export async function analyzeAudioBlobForCharts(blob, serverMetrics = null, wave
     waveform,
     spectrum,
     spectrogram,
-    nyquistHz: nyquist,
+    nyquistHz: displayMaxHz,
   };
 }
 

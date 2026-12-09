@@ -16,6 +16,7 @@ MODULE: audio_dsp.py (Xử lý Tín hiệu DSP Bảo Toàn Âm Sắc & Chống G
 """
 
 import io
+import math
 import struct
 import time
 import uuid
@@ -33,9 +34,11 @@ from .config import (
     DEFAULT_SAMPLE_RATE,
     OUT_HIGHPASS_HZ,
     OUTPUT_PEAK_LIMIT,
+    OUTPUT_SAMPLE_RATE,
     REF_HIGHPASS_HZ,
     REF_MAX_DURATION_SEC,
     REF_MIN_DURATION_SEC,
+    STUDIO_ROOM_TONE_DBFS,
     TARGET_LUFS,
     VOICE_FX_PRESETS,
 )
@@ -334,13 +337,14 @@ def clean_and_trim_reference(
         wav = wav[best_range[0] * win : best_range[1] * win]
         is_speech = is_speech[best_range[0] : best_range[1]]
 
-    # 5. Giữ khoảng nghỉ thở tự nhiên tới 400ms (20 khung), ghép nối mượt bằng Cosine Cross-fade
+    # 5. Rút gọn khoảng nghỉ giữa câu > 240ms bằng Cosine Cross-fade và khóa sạch biên đầu/cuối mẫu
+    #    (Thêm 220ms khoảng lặng số 0 tinh khiết ở cuối mẫu để CHẶN TUYỆT ĐỐI rò âm mẫu sang đầu câu mới!)
     speech_indices = np.where(is_speech)[0]
     if len(speech_indices) > 0:
         n_f = len(is_speech)
-        edge_pad, max_mid_sil = 5, 20  # 100ms rìa, 400ms nghỉ giữa câu tự nhiên
-        first_sp = max(0, int(speech_indices[0]) - edge_pad)
-        last_sp = min(n_f, int(speech_indices[-1]) + 1 + edge_pad)
+        head_pad, tail_pad, max_mid_sil = 3, 4, 12  # 60ms đầu, 80ms cuối, tối đa 240ms nghỉ giữa mẫu
+        first_sp = max(0, int(speech_indices[0]) - head_pad)
+        last_sp = min(n_f, int(speech_indices[-1]) + 1 + tail_pad)
 
         segments: List[np.ndarray] = []
         seg_start = first_sp
@@ -354,8 +358,7 @@ def clean_and_trim_reference(
                     j += 1
                 sil_len = j - i
                 if sil_len > max_mid_sil:
-                    # Giữ nửa khoảng nghỉ ở cuối đoạn trước + nửa ở đầu đoạn sau rồi cross-fade
-                    half_keep = max_mid_sil // 2
+                    half_keep = max(4, max_mid_sil // 2)
                     segments.append(wav[seg_start * win : (i + half_keep) * win])
                     seg_start = max(first_sp, j - half_keep)
                 i = j
@@ -364,15 +367,26 @@ def clean_and_trim_reference(
         if segments:
             wav = _crossfade_concat(segments, crossfade_samples=int(0.015 * sr))
 
-    # 6. Chuẩn hóa biên độ chuẩn phòng thu
+    # 6. Chuẩn hóa biên độ chuẩn phòng thu + vuốt mượt hai đầu + khóa biên lặng sạch (80ms đầu / 220ms cuối)
+    if len(wav) > 32:
+        fi = min(int(0.018 * sr), len(wav) // 6)
+        fo = min(int(0.026 * sr), len(wav) // 6)
+        wav = wav.copy()
+        if fi > 1:
+            wav[:fi] *= 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, fi, dtype=np.float32)))
+        if fo > 1:
+            wav[-fo:] *= 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, fo, dtype=np.float32)))
+
     peak = float(np.max(np.abs(wav))) if len(wav) > 0 else 0.0
     if peak > 1e-5:
-        wav = wav / peak * 0.82
+        wav = wav / peak * 0.80
     rms = float(np.sqrt(np.mean(wav**2))) if len(wav) > 0 else 0.0
-    if rms > 0.135:
-        wav = wav * (0.12 / rms)
+    if rms > 0.130:
+        wav = wav * (0.115 / rms)
 
-    return wav.astype(np.float32)
+    lead_boundary = np.zeros(int(0.080 * sr), dtype=np.float32)
+    trail_boundary = np.zeros(int(0.220 * sr), dtype=np.float32)
+    return np.concatenate([lead_boundary, wav.astype(np.float32), trail_boundary])
 
 
 def _voiced_ltas_spectrum(wav: np.ndarray, sr: int, n_fft: int = 2048) -> Optional[np.ndarray]:
@@ -847,6 +861,181 @@ def write_tagged_wav_file(
         f.write(wav_bytes)
 
 
+def synthesize_studio_room_tone(
+    num_samples: int,
+    sr: int = OUTPUT_SAMPLE_RATE,
+    level_dbfs: float = STUDIO_ROOM_TONE_DBFS,
+    seed: int = 42,
+) -> np.ndarray:
+    """
+    Tạo nền âm học buồng thu cách âm tự nhiên (Warm Treated Vocal Booth Room-Tone -64 dBFS):
+    - Xóa bỏ hoàn toàn các đoạn 'chết số học 0.000000' đặc trưng của file cắt ghép TTS.
+    - Tập trung ở dải ấm tự nhiên 55 Hz – 1,450 Hz (cắt sạch > 1.6 kHz) nên êm tuyệt đối trên tai nghe,
+      không bao giờ nghe thành tiếng xì/rè mà mang đúng đặc trưng phổ nền của micro phòng thu thật.
+    """
+    if num_samples <= 0:
+        return np.zeros(0, dtype=np.float32)
+    rng = np.random.default_rng(int(seed) & 0x7FFFFFFF)
+    white = rng.standard_normal(num_samples + 512).astype(np.float32)
+    nyq = 0.5 * float(sr)
+    lo = min(55.0 / nyq, 0.20)
+    hi = min(1450.0 / nyq, 0.45)
+    if hi > lo + 0.01:
+        sos_warm = signal.butter(2, [lo, hi], btype="bandpass", output="sos")
+        ambient = signal.sosfilt(sos_warm, white)[512:].astype(np.float32)
+    else:
+        ambient = white[512:]
+
+    cur_rms = float(np.sqrt(np.mean(ambient**2))) + 1e-12
+    target_rms = float(10.0 ** (float(level_dbfs) / 20.0))
+    ambient = (ambient * (target_rms / cur_rms)).astype(np.float32)
+
+    fade_n = min(int(0.012 * sr), num_samples // 4)
+    if fade_n > 2:
+        ramp = 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, fade_n, dtype=np.float32)))
+        ambient[:fade_n] *= ramp
+        ambient[-fade_n:] *= ramp[::-1]
+    return ambient
+
+
+def synthesize_natural_inhale(
+    duration_sec: float = 0.145,
+    sr: int = DEFAULT_SAMPLE_RATE,
+    target_rms: float = 0.08,
+    seed: int = 42,
+) -> np.ndarray:
+    """
+    Tổng hợp tiếng lấy hơi nhẹ tự nhiên của phát thanh viên phòng thu trước câu dài (-25.5 dB dưới mức thoại):
+    - Đi qua cộng hưởng vòm miệng mềm (F1 ~ 490 Hz, F2 ~ 1480 Hz, F3 ~ 2580 Hz, cắt sạch > 3800 Hz).
+    - Tạo nhịp thở sống động như người thật đọc thuyết minh / podcast mà không gây tiếng rít.
+    """
+    dur = float(np.clip(duration_sec, 0.10, 0.22))
+    n = max(64, int(round(dur * sr)))
+    rng = np.random.default_rng(int(seed) & 0x7FFFFFFF)
+    air = rng.standard_normal(n + 256).astype(np.float32)
+    nyq = 0.5 * float(sr)
+
+    sos1 = signal.butter(2, [360.0 / nyq, min(0.88, 660.0 / nyq)], btype="bandpass", output="sos")
+    sos2 = signal.butter(2, [1180.0 / nyq, min(0.90, 1850.0 / nyq)], btype="bandpass", output="sos")
+    sos3 = signal.butter(2, [2200.0 / nyq, min(0.92, 3150.0 / nyq)], btype="bandpass", output="sos")
+    shaped = (
+        signal.sosfilt(sos1, air)[256:] * 0.52
+        + signal.sosfilt(sos2, air)[256:] * 0.68
+        + signal.sosfilt(sos3, air)[256:] * 0.24
+    ).astype(np.float32)
+
+    t = np.linspace(0.0, 1.0, n, dtype=np.float32)
+    env = np.exp(-((t - 0.54) / 0.26) ** 2) * (np.maximum(0.0, np.sin(np.pi * t)) ** 0.85)
+    breath = (shaped * env).astype(np.float32)
+    cur_rms = float(np.sqrt(np.mean(breath**2))) + 1e-9
+    desired_rms = max(0.0022, min(0.012, float(target_rms) * 0.054))
+    breath = (breath * (desired_rms / cur_rms)).astype(np.float32)
+
+    fn = min(int(0.018 * sr), n // 3)
+    if fn > 2:
+        breath[:fn] *= 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, fn, dtype=np.float32)))
+        breath[-fn:] *= 0.5 * (1.0 + np.cos(np.linspace(0.0, np.pi, fn, dtype=np.float32)))
+    return breath
+
+
+def _first_order_allpass_sos(fc_hz: float, sr: int) -> np.ndarray:
+    """Bộ lọc All-Pass bậc 1 giữ nguyên 100% biên độ (0 dB mọi tần số), tạo độ tán sắc pha tự nhiên của màng Mic."""
+    w0 = np.tan(np.pi * float(np.clip(fc_hz, 40.0, 0.42 * sr)) / float(sr))
+    c = (w0 - 1.0) / (w0 + 1.0)
+    return np.array([[c, 1.0, 0.0, 1.0, c, 0.0]], dtype=np.float64)
+
+
+def humanize_studio_broadcast_48k(
+    wav_1d: np.ndarray,
+    sr_in: int = DEFAULT_SAMPLE_RATE,
+    sr_out: int = OUTPUT_SAMPLE_RATE,
+    seed: int = 42,
+) -> Tuple[np.ndarray, int]:
+    """
+    Thuật toán Tự nhiên hóa Âm học Phòng thu 48,000 Hz (Studio Condenser Organic Humanization):
+    1. Phá vỡ lưới chu kỳ cứng của bộ giải mã neural bằng dao động sinh lý vi mô dây thanh quản
+       (Aperiodic Vocal Micro-Jitter ±0.095ms ~ ±3.1 cents & Subglottal Micro-Shimmer ±2.3%) chỉ trên nguyên âm.
+    2. Nâng tần số lấy mẫu tuyến tính pha từ 24,000 Hz lên chuẩn Video/YouTube/CapCut 48,000 Hz.
+    3. Tái tạo hài âm không khí tự nhiên (9.4 – 15.6 kHz, -26 dB đóng cổng theo nguyên âm) xóa vách cắt cụt 12 kHz.
+    4. Tán sắc pha màng Micro tụ điện (Dual All-Pass Dispersion 285 Hz & 1680 Hz) + Preamp ấm ngực 130 Hz.
+    """
+    wav = np.asarray(wav_1d, dtype=np.float32).squeeze()
+    if wav.ndim != 1 or len(wav) == 0:
+        return np.zeros(int(0.1 * sr_out), dtype=np.float32), sr_out
+
+    rng = np.random.default_rng(int(seed) & 0x7FFFFFFF)
+    n_in = len(wav)
+
+    # Bước 1: Vi dao động dây thanh sinh lý (Micro-Jitter + Micro-Shimmer bảo toàn tuyệt đối Formant & phụ âm)
+    if n_in >= int(0.14 * sr_in):
+        t_in = np.arange(n_in, dtype=np.float64) / float(sr_in)
+        p1, p2, p3 = rng.uniform(0.0, 2.0 * np.pi, size=3)
+        f1 = float(rng.uniform(0.85, 1.12))
+        f2 = float(rng.uniform(2.05, 2.45))
+        f3 = float(rng.uniform(3.65, 4.25))
+        organic_lfo = (
+            0.52 * np.sin(2.0 * np.pi * f1 * t_in + p1)
+            + 0.31 * np.sin(2.0 * np.pi * f2 * t_in + p2)
+            + 0.17 * np.sin(2.0 * np.pi * f3 * t_in + p3)
+        )
+        shimmer_lfo = (
+            0.64 * np.sin(2.0 * np.pi * (f1 * 1.37) * t_in + p2)
+            + 0.36 * np.sin(2.0 * np.pi * (f2 * 1.19) * t_in + p3)
+        )
+
+        env_in = gaussian_filter1d(np.abs(wav).astype(np.float64), sigma=max(2, int(0.016 * sr_in)))
+        active_env = env_in[env_in > 1e-5]
+        if len(active_env) > 16:
+            p80 = float(np.percentile(active_env, 80)) + 1e-8
+            voiced_gate = np.clip((env_in - p80 * 0.20) / (p80 * 0.55), 0.0, 1.0)
+            max_jitter_samples = 0.000095 * float(sr_in)
+            base_idx = np.arange(n_in, dtype=np.float64)
+            warped_idx = np.clip(base_idx + organic_lfo * max_jitter_samples * voiced_gate, 0.0, float(n_in - 1))
+            warped = np.interp(warped_idx, base_idx, wav.astype(np.float64))
+            wav = (warped * (1.0 + 0.023 * shimmer_lfo * voiced_gate)).astype(np.float32)
+
+    # Bước 2: Nâng tần số lấy mẫu Polyphase sạch pha lên 48,000 Hz
+    if sr_out != sr_in:
+        g = math.gcd(int(sr_out), int(sr_in))
+        up = int(sr_out) // g
+        down = int(sr_in) // g
+        wav_out = signal.resample_poly(wav, up=up, down=down).astype(np.float32)
+    else:
+        wav_out = wav.copy()
+
+    # Bước 3: Tái tạo hài âm không khí tự nhiên (9.4 kHz – 15.6 kHz) xóa vách cắt cụt 12 kHz của TTS 24kHz
+    if sr_out >= 44100 and len(wav_out) >= int(0.12 * sr_out):
+        nyq_out = 0.5 * float(sr_out)
+        sos_drv = signal.butter(2, [4500.0 / nyq_out, min(0.85, 7700.0 / nyq_out)], btype="bandpass", output="sos")
+        drv = signal.sosfiltfilt(sos_drv, wav_out).astype(np.float32)
+        drv_peak = float(np.max(np.abs(drv))) + 1e-7
+        if drv_peak > 1e-4:
+            drv_n = drv / drv_peak
+            excited = (0.38 * (drv_n * drv_n) + 0.14 * np.abs(drv_n) * drv_n) * drv_peak
+            hi_air = min(15600.0, nyq_out * 0.72)
+            if hi_air > 9800.0:
+                sos_air_bp = signal.butter(3, [9400.0 / nyq_out, hi_air / nyq_out], btype="bandpass", output="sos")
+                air_band = signal.sosfiltfilt(sos_air_bp, excited).astype(np.float32)
+                air_rms = float(np.sqrt(np.mean(air_band**2))) + 1e-9
+                drv_rms = float(np.sqrt(np.mean(drv**2))) + 1e-9
+                air_scaled = air_band * min(4.5, (drv_rms * 0.22) / air_rms)
+                env_48 = gaussian_filter1d(np.abs(wav_out), sigma=max(4, int(0.012 * sr_out)))
+                p85_48 = float(np.percentile(env_48[env_48 > 1e-5], 85)) if np.any(env_48 > 1e-5) else 0.0
+                if p85_48 > 1e-4:
+                    air_gate = np.clip((env_48 - p85_48 * 0.16) / (p85_48 * 0.48), 0.0, 1.0)
+                    wav_out = (wav_out + air_scaled * air_gate).astype(np.float32)
+
+    # Bước 4: Tán sắc pha màng Micro tụ điện (All-Pass Dispersion) + độ ấm Preamp 130 Hz
+    if len(wav_out) >= int(0.10 * sr_out):
+        ap1 = _first_order_allpass_sos(285.0, sr_out)
+        ap2 = _first_order_allpass_sos(1680.0, sr_out)
+        warm_low = _biquad_shelf_sos(130.0, 0.65, 0.707, sr_out, kind="low")
+        chain = np.vstack([ap1, ap2, warm_low])
+        wav_out = signal.sosfilt(chain, wav_out.astype(np.float64)).astype(np.float32)
+
+    return wav_out, sr_out
+
+
 def postprocess_generated_audio(
     audio_1d: np.ndarray,
     sr: int = DEFAULT_SAMPLE_RATE,
@@ -857,15 +1046,21 @@ def postprocess_generated_audio(
     normalize_lufs: bool = True,
     target_lufs: float = TARGET_LUFS,
     voice_fx: str = "clean",
+    output_sr: int = OUTPUT_SAMPLE_RATE,
+    humanize: bool = True,
+    seed: int = 42,
 ) -> np.ndarray:
     """
-    Hậu xử lý sóng âm AI: lọc hạ âm 55Hz, khớp màu âm mẫu gốc chống robot,
-    cắt rìa nhiễu tĩnh, áp hiệu ứng không gian giọng, chuẩn hóa độ lớn -16 LUFS đồng đều
-    và giới hạn đỉnh chống rè tuyệt đối trước khi xuất WAV/MP3.
+    Hậu xử lý & Tự nhiên hóa chuẩn Phòng thu Phát sóng 48,000 Hz:
+    - Lọc hạ âm 55Hz, khử nhiễu lượng tử cao tần, khớp màu âm mẫu gốc.
+    - Cắt sạch tuyệt đối rìa nhiễu/tạp âm đầu-cuối câu.
+    - Tự nhiên hóa âm học 48kHz (Micro-Jitter/Shimmer, Tái tạo dải Air 9.4–15.6kHz, Tán sắc pha Mic).
+    - Chuẩn hóa độ lớn -16.0 LUFS Dual-Mono, giới hạn đỉnh 0% méo hài và phủ nền Room-Tone -64 dBFS.
     """
     wav = np.asarray(audio_1d, dtype=np.float32).squeeze()
+    final_sr = int(output_sr) if humanize else int(sr)
     if wav.ndim != 1 or len(wav) == 0:
-        return np.zeros(int(0.2 * sr), dtype=np.float32)
+        return np.zeros(int(0.2 * final_sr), dtype=np.float32)
 
     if not np.all(np.isfinite(wav)):
         wav = np.nan_to_num(wav, nan=0.0, posinf=0.0, neginf=0.0)
@@ -880,12 +1075,12 @@ def postprocess_generated_audio(
     if timbre_match and reference_wav is not None:
         wav = match_reference_timbre(wav, reference_wav=reference_wav, sr=sr, max_boost_cut_db=2.5)
 
-    win = max(1, int(0.015 * sr))
+    win = max(1, int(0.012 * sr))
     n_win = len(wav) // win
     if n_win > 6 and not (preserve_lead_pause and preserve_trail_pause):
         frms = np.sqrt(np.mean(wav[: n_win * win].reshape(n_win, win) ** 2, axis=1))
         p90 = float(np.percentile(frms, 90))
-        gate_thresh = max(p90 * 0.03, 10 ** (-54.0 / 20.0))
+        gate_thresh = max(p90 * 0.045, 10 ** (-51.0 / 20.0))
         voiced = np.where(frms > gate_thresh)[0]
         if len(voiced) > 0:
             s_idx = 0 if preserve_lead_pause else max(0, int(voiced[0]) - 2) * win
@@ -895,26 +1090,38 @@ def postprocess_generated_audio(
     if voice_fx and voice_fx != "clean":
         wav = apply_voice_space_fx(wav, sr=sr, voice_fx=voice_fx)
 
+    if humanize:
+        wav, cur_sr = humanize_studio_broadcast_48k(wav, sr_in=sr, sr_out=final_sr, seed=seed)
+    else:
+        cur_sr = sr
+
     if normalize_lufs:
-        wav = normalize_loudness_lufs(wav, sr=sr, target_lufs=target_lufs)
+        wav = normalize_loudness_lufs(wav, sr=cur_sr, target_lufs=target_lufs)
     else:
         rms = float(np.sqrt(np.mean(wav**2))) if len(wav) > 0 else 0.0
         if 1e-4 < rms < 0.085:
             wav = wav * min(2.0, 0.095 / rms)
-        wav = smooth_peak_limiter(wav, sr=sr, ceiling=OUTPUT_PEAK_LIMIT)
+        wav = smooth_peak_limiter(wav, sr=cur_sr, ceiling=OUTPUT_PEAK_LIMIT)
 
-    # Đảm bảo đỉnh biên độ an toàn bằng bộ giới hạn đường bao mượt (0% méo hài)
-    wav = smooth_peak_limiter(wav, sr=sr, ceiling=OUTPUT_PEAK_LIMIT)
-
-    fade_in_n = min(int(0.020 * sr), len(wav) // 6)
-    fade_out_n = min(int(0.035 * sr), len(wav) // 6)
+    fade_in_n = min(int(0.016 * cur_sr), len(wav) // 6)
+    fade_out_n = min(int(0.032 * cur_sr), len(wav) // 6)
     if fade_in_n > 0 and not preserve_lead_pause:
         wav[:fade_in_n] *= 0.5 * (1.0 - np.cos(np.linspace(0, np.pi, fade_in_n, dtype=np.float32)))
     if fade_out_n > 0 and not preserve_trail_pause:
         wav[-fade_out_n:] *= 0.5 * (1.0 + np.cos(np.linspace(0, np.pi, fade_out_n, dtype=np.float32)))
 
-    pad = np.zeros(int(0.07 * sr), dtype=np.float32)
-    return np.concatenate([pad, wav, pad])
+    pad_head = np.zeros(int(0.055 * cur_sr), dtype=np.float32)
+    pad_tail = np.zeros(int(0.065 * cur_sr), dtype=np.float32)
+    out_wav = np.concatenate([pad_head, wav, pad_tail])
+
+    # Phủ nền Room-Tone buồng thu ấm -64 dBFS xuyên suốt để triệt tiêu vùng câm số học 0.0000
+    if humanize and len(out_wav) > 64:
+        room = synthesize_studio_room_tone(
+            len(out_wav), sr=cur_sr, level_dbfs=STUDIO_ROOM_TONE_DBFS, seed=seed + 101
+        )
+        out_wav = smooth_peak_limiter((out_wav + room).astype(np.float32), sr=cur_sr, ceiling=OUTPUT_PEAK_LIMIT)
+
+    return out_wav
 
 
 # ==============================================================================
@@ -924,50 +1131,117 @@ def postprocess_generated_audio(
 
 def trim_clause_edges(wav_1d: np.ndarray, sr: int = DEFAULT_SAMPLE_RATE) -> np.ndarray:
     """
-    Cắt gọn khoảng lặng thừa ở hai đầu + rút gọn khoảng nghỉ bất thường giữa vế câu
-    bằng nối mượt Raised-Cosine Cross-fade 16ms trên Float32 (thay thế hoàn toàn hàm
-    cắt thô không cross-fade của thư viện gốc gây tiếng 'tách/rè' trên tai nghe).
+    Bộ lọc Đảo Tiếng Nói Chính & Diệt Tạp Âm Mồi Đầu/Cuối Câu (Connected Speech Island & Pre-Onset Artifact Eliminator):
+    1. Phân tích năng lượng trên dải tần thoại thực (135 Hz – 4,800 Hz) theo khung 10ms.
+    2. Nhóm các âm tiết thành các 'đảo âm thanh' (nối qua khoảng ngắt phụ âm < 80ms để bảo vệ trọn vẹn
+       phụ âm đầu Tiếng Việt như 'Ch', 'Kh', 'Th', 'Ph', 'S', 'Tr').
+    3. Tự động phát hiện và CẮT BỎ HOÀN TOÀN các đảo tạp âm mồi/lầm bầm nhỏ nằm tách rời ở đầu hoặc cuối câu
+       (hiện tượng rò biên đầu câu 0.00s–0.35s rồi nghỉ dài mới vào tiếng nói thật).
+    4. Thu gọn mượt các khoảng nghỉ chết giữa câu (> 330ms) bằng Raised-Cosine Cross-fade 16ms.
     """
     wav = np.asarray(wav_1d, dtype=np.float32).squeeze()
     if wav.ndim != 1 or len(wav) == 0:
         return np.zeros(int(0.05 * sr), dtype=np.float32)
+    if not np.all(np.isfinite(wav)):
+        wav = np.nan_to_num(wav, nan=0.0, posinf=0.0, neginf=0.0)
 
-    win = max(1, int(0.012 * sr))
+    win = max(1, int(0.010 * sr))  # Khung 10ms độ phân giải cao
     n_win = len(wav) // win
-    if n_win > 4:
-        frms = np.sqrt(np.mean(wav[: n_win * win].reshape(n_win, win) ** 2, axis=1))
-        p90 = float(np.percentile(frms, 90))
-        thresh = max(p90 * 0.035, 10 ** (-52.0 / 20.0))
-        is_speech = frms > thresh
-        voiced = np.where(is_speech)[0]
-        if len(voiced) > 0:
-            first_f = max(0, int(voiced[0]) - 2)
-            last_f = min(n_win, int(voiced[-1]) + 3)
+    if n_win > 6:
+        nyq = 0.5 * float(sr)
+        if len(wav) > 512 and nyq > 5200.0:
+            sos_sp = signal.butter(2, [135.0 / nyq, 4800.0 / nyq], btype="bandpass", output="sos")
+            band_wav = signal.sosfiltfilt(sos_sp, wav - float(np.mean(wav))).astype(np.float32)
+        else:
+            band_wav = wav
 
-            # Nếu giữa vế câu có khoảng lặng quá dài (> 480ms = 40 khung 12ms), thu gọn êm bằng cross-fade
-            max_mid_frames = 40
-            segments: List[np.ndarray] = []
-            seg_start = first_f
-            i = first_f
-            while i < last_f:
-                if is_speech[i]:
-                    i += 1
-                else:
-                    j = i
-                    while j < last_f and not is_speech[j]:
-                        j += 1
-                    if (j - i) > max_mid_frames:
-                        half_keep = max_mid_frames // 2
-                        segments.append(wav[seg_start * win : (i + half_keep) * win])
-                        seg_start = max(first_f, j - half_keep)
-                    i = j
-            if seg_start < last_f:
-                seq_end = len(wav) if last_f >= n_win else last_f * win
-                segments.append(wav[seg_start * win : seq_end])
-            if len(segments) > 1:
-                wav = _crossfade_concat(segments, crossfade_samples=int(0.016 * sr))
-            elif len(segments) == 1:
-                wav = segments[0]
+        frms = np.sqrt(np.mean(band_wav[: n_win * win].reshape(n_win, win) ** 2, axis=1))
+        active_vals = frms[frms > 1e-5]
+        p90 = float(np.percentile(active_vals, 90)) if len(active_vals) > 0 else float(np.percentile(frms, 90))
+        if p90 > 1e-5:
+            thresh = max(p90 * 0.055, 10.0 ** (-49.0 / 20.0))
+            raw_active = frms > thresh
+            idx_active = np.where(raw_active)[0]
+
+            if len(idx_active) > 0:
+                # Gom thành các đảo tiếng nói (nối các khe phụ âm tắt <= 8 khung = 80ms)
+                islands: List[List[int]] = [[int(idx_active[0]), int(idx_active[0]) + 1]]
+                for f_i in idx_active[1:]:
+                    fi = int(f_i)
+                    if fi - islands[-1][1] <= 8:
+                        islands[-1][1] = fi + 1
+                    else:
+                        islands.append([fi, fi + 1])
+
+                # Lọc bỏ các gai xung nhiễu cực ngắn (< 30ms) nếu có nhiều hơn 1 đảo
+                if len(islands) > 1:
+                    filtered_isl = [isl for isl in islands if (isl[1] - isl[0]) >= 3]
+                    if filtered_isl:
+                        islands = filtered_isl
+
+                # Cắt bỏ đảo tạp âm mồi ở ĐẦU câu (tách rời >= 110ms trước thân thoại chính và biên độ yếu hơn rõ rệt)
+                while len(islands) >= 2:
+                    head_s, head_e = islands[0]
+                    next_s, _ = islands[1]
+                    gap_ms = (next_s - head_e) * 10.0
+                    head_dur_s = (head_e - head_s) * 0.010
+                    head_peak = float(np.max(frms[head_s:head_e]))
+                    head_mean = float(np.mean(frms[head_s:head_e]))
+                    rest_peak = float(np.max(frms[next_s : islands[-1][1]]))
+                    is_detached_pre_noise = (
+                        gap_ms >= 110.0
+                        and head_dur_s <= 0.55
+                        and (head_peak < rest_peak * 0.48 or head_mean < p90 * 0.30)
+                    )
+                    if is_detached_pre_noise:
+                        islands.pop(0)
+                    else:
+                        break
+
+                # Cắt bỏ đảo tạp âm thừa ở CUỐI câu (tách rời >= 130ms sau từ cuối và năng lượng nhỏ)
+                while len(islands) >= 2:
+                    tail_s, tail_e = islands[-1]
+                    _, prev_e = islands[-2]
+                    gap_ms = (tail_s - prev_e) * 10.0
+                    tail_dur_s = (tail_e - tail_s) * 0.010
+                    tail_peak = float(np.max(frms[tail_s:tail_e]))
+                    core_peak = float(np.max(frms[islands[0][0] : prev_e]))
+                    if gap_ms >= 130.0 and tail_dur_s <= 0.45 and tail_peak < core_peak * 0.38:
+                        islands.pop()
+                    else:
+                        break
+
+                first_f = max(0, islands[0][0] - 2)  # Giữ 20ms mở phụ âm đầu sạch
+                last_f = min(n_win, islands[-1][1] + 4)  # Giữ 40ms ngân âm cuối tự nhiên
+
+                # Tái tạo mặt nạ speech trong vùng [first_f, last_f] và thu gọn khoảng lặng chết > 330ms
+                clean_mask = np.zeros(n_win, dtype=bool)
+                for s_i, e_i in islands:
+                    clean_mask[s_i:e_i] = True
+
+                max_mid_frames = 33
+                segments: List[np.ndarray] = []
+                seg_start = first_f
+                i = first_f
+                while i < last_f:
+                    if clean_mask[i]:
+                        i += 1
+                    else:
+                        j = i
+                        while j < last_f and not clean_mask[j]:
+                            j += 1
+                        if (j - i) > max_mid_frames:
+                            half_keep = 9  # Giữ tổng cộng ~180ms nghỉ tự nhiên
+                            segments.append(wav[seg_start * win : (i + half_keep) * win])
+                            seg_start = max(first_f, j - half_keep)
+                        i = j
+                if seg_start < last_f:
+                    seq_end = len(wav) if last_f >= n_win else last_f * win
+                    segments.append(wav[seg_start * win : seq_end])
+                if len(segments) > 1:
+                    wav = _crossfade_concat(segments, crossfade_samples=int(0.016 * sr))
+                elif len(segments) == 1:
+                    wav = segments[0]
 
     fade_n = min(int(0.014 * sr), len(wav) // 4)
     if fade_n > 1:

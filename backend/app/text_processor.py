@@ -682,19 +682,16 @@ def clean_reference_transcript(
     if not ref_text:
         return None
 
-    dur_s = max(0.5, float(audio_duration_sec))
-    ref_weight = float(weight_calculator(ref_text))
-    weight_per_sec = ref_weight / dur_s
+    # Giữ nguyên 100% lời thoại thật do Whisper nhận diện để căn chỉnh chính xác biên cuối mẫu giọng
+    # (Tuyệt đối KHÔNG thay bằng câu giả vì lệch chữ với âm thanh mẫu sẽ gây rò tạp âm ở đầu câu sinh ra)
+    ref_text = re.sub(r"\s+", " ", ref_text).strip()
+    if len(re.findall(r"[0-9A-Za-zÀ-ỹ]", ref_text)) < 2:
+        return None
 
-    if weight_per_sec < 5.5 or weight_per_sec > 35.0:
-        target_chars = max(6, int(round(dur_s * 15.5)))
-        unit = "Xin chào các bạn. "
-        repeats = (target_chars // len(unit)) + 2
-        ref_text = (unit * repeats)[:target_chars].strip()
-
-    if not ref_text.endswith((".", "!", "?", "…")):
-        ref_text += "."
-    return ref_text
+    ref_text = re.sub(r"[.,;!?…]+$", "", ref_text).strip()
+    if not ref_text:
+        return None
+    return ref_text + "."
 
 
 def _is_reserved_acting_or_pause_tag(inner_text: str) -> bool:

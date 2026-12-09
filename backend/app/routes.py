@@ -40,6 +40,7 @@ from .config import (
     EXPORTS_DIR,
     MAX_TRANSCRIBE_UPLOAD_BYTES,
     MAX_UPLOAD_BYTES,
+    OUTPUT_SAMPLE_RATE,
     PRODUCTION_DESKTOP_DIR,
     PRODUCTION_WEB_LAN_DIR,
     SAMPLES_DIR,
@@ -157,9 +158,9 @@ def _serve_audio_file_or_mp3(
         headers["X-Audio-Analysis"] = encode_metrics_header(metrics)
 
     if req_fmt == "mp3":
-        mono = load_mono_waveform(wav_path, target_sr=DEFAULT_SAMPLE_RATE)
+        mono = load_mono_waveform(wav_path, target_sr=OUTPUT_SAMPLE_RATE)
         mp3_bytes, media_type, ext = encode_audio_bytes(
-            mono, sr=DEFAULT_SAMPLE_RATE, fmt="mp3", trace_id=trace_id
+            mono, sr=OUTPUT_SAMPLE_RATE, fmt="mp3", trace_id=trace_id
         )
         headers["Content-Disposition"] = f'attachment; filename="{stem_name}.{ext}"'
         return Response(content=mp3_bytes, media_type=media_type, headers=headers)
