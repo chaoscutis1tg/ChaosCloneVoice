@@ -1479,7 +1479,7 @@ namespace ChaoStudioStandalone
             psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
             psi.EnvironmentVariables["PYTHONDONTWRITEBYTECODE"] = "1";
             psi.EnvironmentVariables["NO_PROXY"] = "127.0.0.1,localhost";
-            psi.EnvironmentVariables["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--proxy-bypass-list=<-loopback>;127.0.0.1;localhost --autoplay-policy=no-user-gesture-required";
+            psi.EnvironmentVariables["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--lang=vi --proxy-bypass-list=<-loopback>;127.0.0.1;localhost --autoplay-policy=no-user-gesture-required";
             psi.EnvironmentVariables["CHAOS_APP_ROOT"] = appRoot;
             psi.EnvironmentVariables["CHAOS_ICON_PATH"] = icoPath;
             psi.EnvironmentVariables["CHAOS_EXE_PATH"] = Application.ExecutablePath;

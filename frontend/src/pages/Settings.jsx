@@ -557,6 +557,7 @@ export default function Settings() {
             <label className="field-label">Từ viết trong kịch bản</label>
             <input
               type="text"
+              data-no-vn-ime="true"
               placeholder="VD: NPC, Sasuke..."
               value={newTerm}
               onChange={(e) => setNewTerm(e.target.value)}

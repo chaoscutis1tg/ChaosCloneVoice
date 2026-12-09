@@ -26,6 +26,7 @@ import {
   EyeOff,
 } from 'lucide-react';
 import { apiFetch, buildBrowserLegalAckKey } from '../services/api';
+import { attachGlobalVietnameseIme } from '../utils/vietnameseIme';
 import LegalAndLicenseGate, { LegalTermsScrollModal } from '../components/LegalAndLicenseGate';
 import SellerAdmin from '../pages/SellerAdmin';
 
@@ -80,6 +81,11 @@ export default function DashboardLayout({ children }) {
     } catch {
       // Giữ trạng thái chờ nếu máy chủ đang khởi động
     }
+  }, []);
+
+  // Kích hoạt Bộ gõ Tiếng Việt chuẩn chính tả (Telex / VNI) toàn cục trên mọi ô nhập liệu của ứng dụng
+  useEffect(() => {
+    return attachGlobalVietnameseIme();
   }, []);
 
   useEffect(() => {

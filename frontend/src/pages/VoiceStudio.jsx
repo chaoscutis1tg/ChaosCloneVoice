@@ -39,6 +39,7 @@ import {
   Scissors,
   Film,
   StopCircle,
+  Keyboard,
 } from 'lucide-react';
 
 import {
@@ -49,6 +50,7 @@ import {
   loadStudioPreferences,
 } from '../services/api';
 import { analyzeAudioBlobForCharts } from '../utils/audioMetrics';
+import { loadSavedVnImeMode, saveVnImeMode } from '../utils/vietnameseIme';
 import StudioHeader from '../components/StudioHeader';
 import VoiceSelector from '../components/VoiceSelector';
 import TuningPanel from '../components/TuningPanel';
@@ -82,9 +84,18 @@ export default function VoiceStudio() {
   const initialPrefs = loadStudioPreferences();
   const basePresetCfg = PRESET_CONFIG_MAP[initialPrefs.defaultPreset] || PRESET_CONFIG_MAP.natural;
 
-  // Cấu hình thiết bị & 3 chế độ kịch bản ('single' | 'batch' | 'dialogue')
+  // Cấu hình thiết bị, Bộ gõ Tiếng Việt tích hợp ('telex' | 'vni' | 'off') & 4 chế độ kịch bản
   const [renderDevice, setRenderDevice] = useState(initialPrefs.defaultDevice || 'auto');
   const [scriptMode, setScriptMode] = useState('single');
+  const [vnImeMode, setVnImeMode] = useState(() => loadSavedVnImeMode());
+
+  useEffect(() => {
+    const onImeChanged = (ev) => {
+      if (ev?.detail) setVnImeMode(ev.detail);
+    };
+    window.addEventListener('chaostudio-vn-ime-changed', onImeChanged);
+    return () => window.removeEventListener('chaostudio-vn-ime-changed', onImeChanged);
+  }, []);
 
   // Hồ sơ nhân vật
   const [profiles, setProfiles] = useState({});
@@ -1293,12 +1304,63 @@ export default function VoiceStudio() {
                 )}
               </div>
 
-              {scriptMode === 'srt' && srtCueCount > 0 && (
-                <span className="readonly-badge" style={{ textTransform: 'none', color: '#5eead4', borderColor: 'rgba(45, 212, 191, 0.4)' }}>
-                  <Film size={11} />
-                  <span>{srtCueCount} mốc phụ đề khớp Video</span>
-                </span>
-              )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.38rem', flexWrap: 'wrap' }}>
+                {/* Bộ gõ Tiếng Việt tích hợp trực tiếp trong App (Telex / VNI / Tắt — phím tắt Alt + Z) */}
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.28rem',
+                    padding: '0.16rem 0.46rem',
+                    borderRadius: '999px',
+                    background:
+                      vnImeMode !== 'off' ? 'rgba(16, 185, 129, 0.12)' : 'rgba(15, 23, 42, 0.72)',
+                    border:
+                      vnImeMode !== 'off'
+                        ? '1px solid rgba(52, 211, 153, 0.42)'
+                        : '1px solid rgba(148, 163, 184, 0.24)',
+                  }}
+                  title="Bộ gõ Tiếng Việt tích hợp sẵn trong ứng dụng (tự động chống xung đột với UniKey ngoài • Nhấn Alt + Z để đổi nhanh)"
+                >
+                  <Keyboard size={12} color={vnImeMode !== 'off' ? '#34d399' : '#94a3b8'} />
+                  <select
+                    value={vnImeMode}
+                    onChange={(e) => {
+                      const next = saveVnImeMode(e.target.value);
+                      setVnImeMode(next);
+                      scriptTextareaRef.current?.focus();
+                    }}
+                    aria-label="Chế độ bộ gõ Tiếng Việt"
+                    style={{
+                      background: 'transparent',
+                      border: 'none',
+                      outline: 'none',
+                      color: vnImeMode !== 'off' ? '#a7f3d0' : '#94a3b8',
+                      fontSize: '0.71rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      padding: 0,
+                    }}
+                  >
+                    <option value="telex" style={{ background: '#09111b', color: '#e2e8f0' }}>
+                      Gõ TV: Telex
+                    </option>
+                    <option value="vni" style={{ background: '#09111b', color: '#e2e8f0' }}>
+                      Gõ TV: VNI
+                    </option>
+                    <option value="off" style={{ background: '#09111b', color: '#94a3b8' }}>
+                      Gõ TV: Tắt
+                    </option>
+                  </select>
+                </div>
+
+                {scriptMode === 'srt' && srtCueCount > 0 && (
+                  <span className="readonly-badge" style={{ textTransform: 'none', color: '#5eead4', borderColor: 'rgba(45, 212, 191, 0.4)' }}>
+                    <Film size={11} />
+                    <span>{srtCueCount} mốc phụ đề khớp Video</span>
+                  </span>
+                )}
+              </div>
             </div>
 
             {/* Ngăn Tách Lời Thoại Từ File Âm Thanh / Video CapCut Để Đổi Giọng Mới */}

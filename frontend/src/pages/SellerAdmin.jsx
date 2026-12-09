@@ -823,6 +823,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
             <label className="field-label">Số điện thoại / Zalo nhận cấp Key</label>
             <input
               type="text"
+              data-no-vn-ime="true"
               placeholder="VD: 0912.345.678 (Zalo)"
               value={phoneZalo}
               onChange={(e) => setPhoneZalo(e.target.value)}
@@ -835,6 +836,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
             <label className="field-label">Website / Facebook / Telegram / Email</label>
             <input
               type="text"
+              data-no-vn-ime="true"
               placeholder="VD: https://zalo.me/0912345678"
               value={contactLink}
               onChange={(e) => setContactLink(e.target.value)}

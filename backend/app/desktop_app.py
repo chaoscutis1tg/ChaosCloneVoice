@@ -51,10 +51,10 @@ def _set_windows_app_user_model_id() -> None:
 
 
 def _configure_loopback_proxy_bypass() -> None:
-    """Đảm bảo WebView2 và Python kết nối thẳng `127.0.0.1` không bị chặn bởi VPN / System Proxy."""
+    """Đảm bảo WebView2 và Python kết nối thẳng `127.0.0.1`, bật ngôn ngữ `vi` chuẩn cho bộ gõ Tiếng Việt."""
     os.environ["NO_PROXY"] = "127.0.0.1,localhost"
     os.environ["no_proxy"] = "127.0.0.1,localhost"
-    bypass_flags = "--proxy-bypass-list=<-loopback>;127.0.0.1;localhost --autoplay-policy=no-user-gesture-required"
+    bypass_flags = "--lang=vi --proxy-bypass-list=<-loopback>;127.0.0.1;localhost --autoplay-policy=no-user-gesture-required"
     existing_args = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "").strip()
     if "--proxy-bypass-list=" not in existing_args:
         os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
@@ -515,34 +515,88 @@ def launch_desktop_ui_window(
                         )
                         return
                     if _is_local_server_alive(int(port)):
+                        try:
+                            window.events.loaded.clear()
+                        except Exception:
+                            pass
                         window.load_url(app_url)
                         break
                     time.sleep(0.25)
 
-            # Đăng ký tự động cho phép quyền Micro cục bộ trên đúng luồng STA UI (BeginInvoke không chặn)
+            # Cấu hình trên đúng luồng STA UI: cấp quyền Micro, mở khóa hoàn toàn IME gõ Tiếng Việt,
+            # cho phép menu chuột phải Sao chép/Dán và tự chuyển tiêu điểm bàn phím thẳng vào vùng soạn thảo WebView2
             try:
-                window.events.loaded.wait(10)
+                window.events.loaded.wait(12)
                 native_form = getattr(window, "native", None)
                 if native_form is not None:
+                    import System.Windows.Forms as WinForms
                     from System import Action
-                    from Microsoft.Web.WebView2.Core import CoreWebView2PermissionState
+                    from System.Reflection import BindingFlags
+                    from Microsoft.Web.WebView2.Core import (
+                        CoreWebView2MoveFocusReason,
+                        CoreWebView2PermissionState,
+                    )
 
-                    def _attach_mic_permission_on_ui_thread() -> None:
+                    def _configure_webview_ime_and_permissions_on_ui_thread() -> None:
                         try:
+                            native_form.ImeMode = WinForms.ImeMode.NoControl
                             browser_ctrl = getattr(native_form, "browser", None)
                             wv2 = getattr(browser_ctrl, "webview", None) if browser_ctrl is not None else None
-                            core_wv2 = getattr(wv2, "CoreWebView2", None) if wv2 is not None else None
+                            if wv2 is None:
+                                return
+
+                            wv2.ImeMode = WinForms.ImeMode.NoControl
+                            core_wv2 = getattr(wv2, "CoreWebView2", None)
                             if core_wv2 is not None:
+                                settings = core_wv2.Settings
+                                # Bật luồng phím chuẩn Chromium & menu chuột phải Cắt/Sao chép/Dán văn bản Tiếng Việt
+                                # (vẫn khóa cứng AreDevToolsEnabled = False để bảo vệ mã nguồn thương mại)
+                                settings.AreDevToolsEnabled = False
+                                settings.AreDefaultContextMenusEnabled = True
+                                settings.AreBrowserAcceleratorKeysEnabled = True
+
                                 def _on_perm(sender, args):
                                     uri_str = str(args.Uri)
                                     if "127.0.0.1" in uri_str or "localhost" in uri_str:
                                         args.State = CoreWebView2PermissionState.Allow
 
                                 core_wv2.PermissionRequested += _on_perm
+
+                            # Trích xuất CoreWebView2Controller để đồng bộ tiêu điểm IME với UniKey / EVKey / Windows Telex
+                            ctrl_field = wv2.GetType().GetField(
+                                "_coreWebView2Controller",
+                                BindingFlags.Instance | BindingFlags.NonPublic,
+                            )
+                            wv2_controller = ctrl_field.GetValue(wv2) if ctrl_field is not None else None
+
+                            def _sync_ime_focus(*_args):
+                                try:
+                                    wv2.Focus()
+                                    if wv2_controller is not None:
+                                        wv2_controller.MoveFocus(CoreWebView2MoveFocusReason.Programmatic)
+                                except Exception:
+                                    pass
+
+                            if wv2_controller is not None:
+                                def _guard_devtools_accelerators(sender, args):
+                                    try:
+                                        vk = int(args.VirtualKey)
+                                        # Chặn F12 (0x7B) và F5 (0x74) vô tình làm mất kịch bản đang gõ;
+                                        # giữ nguyên 100% tổ hợp gõ Tiếng Việt, Backspace, VK_PACKET Unicode, Ctrl+C/V/X/A/Z
+                                        if vk in (0x7B, 0x74):
+                                            args.Handled = True
+                                    except Exception:
+                                        pass
+
+                                wv2_controller.AcceleratorKeyPressed += _guard_devtools_accelerators
+
+                            wv2.NavigationCompleted += _sync_ime_focus
+                            native_form.Activated += _sync_ime_focus
+                            _sync_ime_focus()
                         except Exception:
                             pass
 
-                    native_form.BeginInvoke(Action(_attach_mic_permission_on_ui_thread))
+                    native_form.BeginInvoke(Action(_configure_webview_ime_and_permissions_on_ui_thread))
             except Exception:
                 pass
 
