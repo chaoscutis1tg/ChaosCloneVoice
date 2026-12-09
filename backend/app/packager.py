@@ -2108,11 +2108,11 @@ def build_ci_release_assets(version_tag: str, out_dir: str) -> Dict[str, str]:
     desk_info = built_files[0]
     web_info = built_files[1]
     notes_md = (
-        f"## {BRAND_NAME} {clean_ver} — Bản Phát Hành Thương Mại Chính Thức\n\n"
-        f"Tải trực tiếp bộ cài `.ZIP` phù hợp với nhu cầu sử dụng ở mục **Assets** bên dưới:\n\n"
-        f"| Gói tải về (Assets) | Phiên bản & Phạm vi sử dụng | Cách mở sử dụng |\n"
+        f"## {BRAND_NAME} {clean_ver} — Bản Phát Hành Production Chính Thức Mới Nhất\n\n"
+        f"Tải trực tiếp đúng bộ cài `.ZIP` Production mới nhất phù hợp với nhu cầu sử dụng ở mục **Assets** bên dưới:\n\n"
+        f"| Gói Production tải về (Assets) | Phiên bản & Phạm vi sử dụng | Cách mở sử dụng |\n"
         f"| :--- | :--- | :--- |\n"
-        f"| **`{desk_info[1]}`** (`{desk_info[3]} KB`) | **Bản Ứng Dụng Cá Nhân (Chỉ 1 Máy)** — Khóa bảo mật cục bộ trên 1 máy tính duy nhất | Giải nén & nhấp đúp **`ChaoStudio.exe`** (Lần đầu tự hiện giao diện cài đặt 1 lần duy nhất rồi mở thẳng App) |\n"
+        f"| **`{desk_info[1]}`** (`{desk_info[3]} KB`) | **Bản Ứng Dụng Cá Nhân (Chỉ 1 Máy)** — Khóa bảo mật cục bộ trên 1 máy tính duy nhất | Giải nén & nhấp đúp **`ChaoStudio.exe`** (Lần đầu tự hiện giao diện cài đặt 0–100% 1 lần duy nhất rồi mở thẳng App) |\n"
         f"| **`{web_info[1]}`** (`{web_info[3]} KB`) | **Bản Web Phòng Thu (Mạng LAN Đa Máy)** — Chia sẻ cho nhiều máy tính & điện thoại cùng mạng nội bộ | Giải nén & nhấp đúp **`ChaoStudio_WebLAN.exe`** trên máy chủ để phát Web nội bộ cổng `5173` |\n\n"
         f"### Mã kiểm tra toàn vẹn (SHA-256)\n"
         f"```text\n"

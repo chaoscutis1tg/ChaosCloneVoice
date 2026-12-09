@@ -16,11 +16,11 @@ permissions:
 
 concurrency:
   group: chaostudio-release-pipeline
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build-and-publish-release:
-    name: Build Encrypted .EXE & Publish GitHub Release (.ZIP)
+    name: Build Latest Production .EXE & Keep Only Latest GitHub Release
     runs-on: windows-latest
 
     steps:
@@ -40,12 +40,17 @@ jobs:
           npm ci
           npm run build
 
-      - name: Setup Python 3.10
+      - name: Setup Python 3.10 & Audio Compaction Wheels
         uses: actions/setup-python@v5
         with:
           python-version: "3.10"
 
-      - name: Resolve Release Version Tag & Compile Encrypted .ZIP Assets
+      - name: Install DSP Compaction Dependencies (24kHz Mono PCM_16)
+        shell: pwsh
+        run: |
+          python -m pip install --no-cache-dir --quiet numpy soundfile scipy
+
+      - name: Resolve Release Version Tag & Compile Production .ZIP Packages
         id: pkg
         shell: pwsh
         run: |
@@ -65,7 +70,7 @@ jobs:
           "out_dir=$outDir" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           Get-ChildItem $outDir | Select-Object Name, Length
 
-      - name: Create Code-Free Release Tag & Publish GitHub Release (.ZIP Assets)
+      - name: Publish Latest Production Release & Purge All Older Releases
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -75,40 +80,83 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          # Tạo nhánh phát hành độc lập chỉ chứa hướng dẫn tải .ZIP (để mục Source code (zip) trên Release KHÔNG chứa mã nguồn & mẫu .wav riêng)
+          # Tạo nhánh phát hành độc lập chỉ chứa hướng dẫn tải .ZIP (0% mã nguồn hay mẫu .wav riêng trong Source code zip)
           git checkout --orphan "clean-release-$env:REL_TAG"
           git rm -rf --quiet .
 
           $publicReadme = @(
-            "# ChaoStudio $env:REL_TAG — Tải Bộ Cài Chính Thức",
+            "# ChaoStudio $env:REL_TAG — Bản Phát Hành Production Mới Nhất",
             "",
-            "Vui lòng tải file **.ZIP** cài đặt ở mục **Assets** ngay trên trang Release:",
+            "Vui lòng tải trực tiếp bộ cài **.ZIP** chính thức ở mục **Assets** ngay trên trang Release:",
             "- **ChaoStudioApplication.zip**: Bản Ứng Dụng Cá Nhân (Chỉ 1 Máy — Giải nén & bấm ChaoStudio.exe là dùng ngay).",
             "- **ChaoStudioWebsite.zip**: Bản Web Phòng Thu (Chia sẻ nhiều máy tính & điện thoại qua Mạng LAN)."
           ) -join "`n"
           [System.IO.File]::WriteAllText((Join-Path (Get-Location) "README.md"), $publicReadme, [System.Text.UTF8Encoding]::new($false))
 
           git add README.md
-          git commit --quiet -m "release: ChaoStudio $env:REL_TAG binary distribution"
+          git commit --quiet -m "release: ChaoStudio $env:REL_TAG latest production distribution"
           git tag -f "$env:REL_TAG"
           git push origin "refs/tags/$env:REL_TAG" --force
 
-          $assets = @(Get-ChildItem -LiteralPath $env:OUT_DIR -File | Where-Object { $_.Extension -eq ".zip" -or $_.Name -eq "SHA256SUMS.txt" } | ForEach-Object { $_.FullName })
-          if ($assets.Count -lt 2) { throw "Khong tim thay file .ZIP de phat hanh!" }
+          # CHỈ tải lên ĐÚNG 2 file Production .ZIP chính thức (không đính kèm file phụ thừa)
+          $prodZips = @(
+            (Join-Path $env:OUT_DIR "ChaoStudioApplication.zip"),
+            (Join-Path $env:OUT_DIR "ChaoStudioWebsite.zip")
+          )
+          foreach ($zp in $prodZips) {
+            if (-not (Test-Path -LiteralPath $zp)) {
+              throw "Khong tim thay goi production bat buoc: $zp"
+            }
+          }
           $notesFile = Join-Path $env:OUT_DIR "RELEASE_NOTES.md"
 
           $exists = gh release view "$env:REL_TAG" 2>$null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload "$env:REL_TAG" @assets --clobber
-            gh release edit "$env:REL_TAG" --title "ChaoStudio $env:REL_TAG" --notes-file "$notesFile" --latest
+            $curInfo = gh release view "$env:REL_TAG" --json assets 2>$null | ConvertFrom-Json
+            if ($curInfo -and $curInfo.assets) {
+              foreach ($ast in $curInfo.assets) {
+                $aName = "$($ast.name)".Trim()
+                if ($aName -ne "" -and $aName -notin @("ChaoStudioApplication.zip", "ChaoStudioWebsite.zip")) {
+                  gh release delete-asset "$env:REL_TAG" "$aName" --yes 2>$null
+                }
+              }
+            }
+            gh release upload "$env:REL_TAG" @prodZips --clobber
+            gh release edit "$env:REL_TAG" --title "ChaoStudio $env:REL_TAG — Bản Production Mới Nhất" --notes-file "$notesFile" --latest
           } else {
-            gh release create "$env:REL_TAG" @assets `
-              --title "ChaoStudio $env:REL_TAG" `
+            gh release create "$env:REL_TAG" @prodZips `
+              --title "ChaoStudio $env:REL_TAG — Bản Production Mới Nhất" `
               --notes-file "$notesFile" `
               --latest
           }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Optional Mirror to Public Download-Only Repository (Keep Source Repo Private)
+          # XÓA SẠCH TOÀN BỘ CÁC BẢN RELEASE CŨ & TAG CŨ TRƯỚC ĐÓ ĐỂ CHỈ GIỮ DUY NHẤT 1 BẢN PRODUCTION MỚI NHẤT
+          $relListRaw = gh release list --limit 100 --json tagName 2>$null
+          if ($relListRaw) {
+            $relList = $relListRaw | ConvertFrom-Json
+            foreach ($item in $relList) {
+              $oldTag = "$($item.tagName)".Trim()
+              if ($oldTag -ne "" -and $oldTag -ne "$env:REL_TAG") {
+                Write-Host "Xoa ban phat hanh cu: $oldTag"
+                gh release delete "$oldTag" --yes --cleanup-tag
+              }
+            }
+          }
+
+          # Dọn dẹp nốt các git tag v* cũ còn sót trên remote
+          $remoteTags = git ls-remote --tags origin "refs/tags/v*"
+          foreach ($line in $remoteTags) {
+            if ($line -match "refs/tags/([^\^\s]+)$") {
+              $rTag = $Matches[1].Trim()
+              if ($rTag -ne "" -and $rTag -ne "$env:REL_TAG") {
+                Write-Host "Xoa remote tag cu: $rTag"
+                git push origin ":refs/tags/$rTag" 2>$null
+              }
+            }
+          }
+
+      - name: Optional Mirror to Public Download-Only Repository (Keep Only Latest Release)
         if: ${{ env.PUBLIC_REPO != '' && env.PUBLIC_TOKEN != '' }}
         shell: pwsh
         env:
@@ -118,17 +166,31 @@ jobs:
           OUT_DIR: ${{ steps.pkg.outputs.out_dir }}
         run: |
           $env:GH_TOKEN = $env:PUBLIC_TOKEN
-          $assets = @(Get-ChildItem -LiteralPath $env:OUT_DIR -File | Where-Object { $_.Extension -eq ".zip" -or $_.Name -eq "SHA256SUMS.txt" } | ForEach-Object { $_.FullName })
+          $prodZips = @(
+            (Join-Path $env:OUT_DIR "ChaoStudioApplication.zip"),
+            (Join-Path $env:OUT_DIR "ChaoStudioWebsite.zip")
+          )
           $notesFile = Join-Path $env:OUT_DIR "RELEASE_NOTES.md"
 
           $exists = gh release view "$env:REL_TAG" --repo "$env:PUBLIC_REPO" 2>$null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload "$env:REL_TAG" @assets --repo "$env:PUBLIC_REPO" --clobber
-            gh release edit "$env:REL_TAG" --repo "$env:PUBLIC_REPO" --title "ChaoStudio $env:REL_TAG" --notes-file "$notesFile" --latest
+            gh release upload "$env:REL_TAG" @prodZips --repo "$env:PUBLIC_REPO" --clobber
+            gh release edit "$env:REL_TAG" --repo "$env:PUBLIC_REPO" --title "ChaoStudio $env:REL_TAG — Bản Production Mới Nhất" --notes-file "$notesFile" --latest
           } else {
-            gh release create "$env:REL_TAG" @assets `
+            gh release create "$env:REL_TAG" @prodZips `
               --repo "$env:PUBLIC_REPO" `
-              --title "ChaoStudio $env:REL_TAG" `
+              --title "ChaoStudio $env:REL_TAG — Bản Production Mới Nhất" `
               --notes-file "$notesFile" `
               --latest
+          }
+
+          $pubListRaw = gh release list --repo "$env:PUBLIC_REPO" --limit 100 --json tagName 2>$null
+          if ($pubListRaw) {
+            $pubList = $pubListRaw | ConvertFrom-Json
+            foreach ($item in $pubList) {
+              $oldTag = "$($item.tagName)".Trim()
+              if ($oldTag -ne "" -and $oldTag -ne "$env:REL_TAG") {
+                gh release delete "$oldTag" --repo "$env:PUBLIC_REPO" --yes --cleanup-tag
+              }
+            }
           }
