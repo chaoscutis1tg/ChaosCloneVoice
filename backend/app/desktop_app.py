@@ -107,21 +107,37 @@ def _is_local_server_alive(port: int) -> bool:
 
 
 def _is_tcp_port_free(port: int) -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
-        try:
-            s.bind(("127.0.0.1", port))
-            return True
-        except OSError:
+    """
+    Kiểm tra cổng TCP thực sự trống trên Windows (chống lỗi Dual-Binding giữa `0.0.0.0` và `127.0.0.1`):
+    1. Thử kết nối nhanh `127.0.0.1:port` (nếu có dịch vụ đang lắng nghe -> bận).
+    2. Kiểm tra khóa độc quyền (`SO_EXCLUSIVEADDRUSE`) trên cả `127.0.0.1` và `0.0.0.0`.
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(0.08)
+        if probe.connect_ex(("127.0.0.1", port)) == 0:
             return False
+
+    excl_opt = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+    for bind_host in ("127.0.0.1", "0.0.0.0"):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            if excl_opt is not None:
+                try:
+                    s.setsockopt(socket.SOL_SOCKET, excl_opt, 1)
+                except OSError:
+                    pass
+            try:
+                s.bind((bind_host, port))
+            except OSError:
+                return False
+    return True
 
 
 def pick_desktop_port(preferred_port: int = DEFAULT_APP_PORT, allow_reuse_same_edition: bool = False) -> tuple[int, bool]:
     """
     Chọn cổng cục bộ `127.0.0.1` an toàn cho ứng dụng Desktop:
-    - Nếu `allow_reuse_same_edition=True` và cổng ưu tiên đang chạy sẵn ChaoStudio đúng phiên bản -> tái sử dụng.
-    - Nếu cổng ưu tiên đang trống -> dùng cổng ưu tiên.
-    - Nếu cổng ưu tiên đang bị chiếm bởi ứng dụng khác -> tự cấp cổng trống mới để không bao giờ lỗi xung đột cổng.
+    - Chỉ tái sử dụng máy chủ sẵn có nếu cổng đó ĐANG CHẠY ĐÚNG chế độ `desktop` (tuyệt đối không dùng nhầm máy chủ `web_lan`).
+    - Nếu cổng ưu tiên đang trống hoàn toàn trên cả `127.0.0.1` và `0.0.0.0` -> dùng cổng ưu tiên.
+    - Nếu cổng ưu tiên đang bận (VD: đang mở Bản Web Mạng LAN trên `5173`) -> tự cấp cổng trống mới (`5174`...) để chạy song song an toàn.
     Trả về `(port, reuse_existing_server)`.
     """
     if _is_tcp_port_free(preferred_port):
@@ -129,7 +145,7 @@ def pick_desktop_port(preferred_port: int = DEFAULT_APP_PORT, allow_reuse_same_e
 
     if allow_reuse_same_edition:
         info = _probe_local_chaostudio_server(preferred_port)
-        if info is not None:
+        if info is not None and info.get("deployment_mode") == "desktop":
             is_pub = bool(info.get("edition") == "publisher")
             if is_pub == is_seller_machine():
                 return preferred_port, True
@@ -346,21 +362,28 @@ def create_windows_desktop_shortcut() -> str:
     target_exe = DESKTOP_EXE_FILE if os.path.isfile(DESKTOP_EXE_FILE) else os.path.join(PROJECT_ROOT, "start.bat")
     icon_file = APP_ICON_FILE if os.path.isfile(APP_ICON_FILE) else target_exe
 
-    ps_script = f"""
+    ps_script = """
 $desktop = [Environment]::GetFolderPath('Desktop')
-$lnkPath = Join-Path $desktop '{BRAND_NAME}.lnk'
+$lnkPath = Join-Path $desktop ($env:CHAOS_LNK_NAME + '.lnk')
 $wsh = New-Object -ComObject WScript.Shell
 $sc = $wsh.CreateShortcut($lnkPath)
-$sc.TargetPath = '{target_exe}'
-$sc.WorkingDirectory = '{PROJECT_ROOT}'
-$sc.IconLocation = '{icon_file}'
-$sc.Description = '{BRAND_NAME} - Phòng Thu & Sản Xuất Giọng Thoại AI'
+$sc.TargetPath = $env:CHAOS_LNK_TARGET
+$sc.WorkingDirectory = $env:CHAOS_LNK_WORKDIR
+$sc.IconLocation = $env:CHAOS_LNK_ICON
+$sc.Description = $env:CHAOS_LNK_DESC
 $sc.Save()
 Write-Output $lnkPath
 """
+    ps_env = os.environ.copy()
+    ps_env["CHAOS_LNK_NAME"] = BRAND_NAME
+    ps_env["CHAOS_LNK_TARGET"] = target_exe
+    ps_env["CHAOS_LNK_WORKDIR"] = PROJECT_ROOT
+    ps_env["CHAOS_LNK_ICON"] = icon_file
+    ps_env["CHAOS_LNK_DESC"] = f"{BRAND_NAME} - Phòng Thu & Sản Xuất Giọng Thoại AI"
     res = subprocess.run(
         ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
         stdin=subprocess.DEVNULL,
+        env=ps_env,
         capture_output=True,
         text=True,
         timeout=15,

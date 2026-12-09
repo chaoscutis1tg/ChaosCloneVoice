@@ -399,17 +399,25 @@ class VoiceCloneEngine:
                 wav_name = None
 
             if wav_name:
-                target_path = os.path.join(SAMPLES_DIR, wav_name)
+                target_path = os.path.join(SAMPLES_DIR, os.path.basename(wav_name))
         else:
-            fname = sample_name if sample_name.lower().endswith(".wav") else f"{sample_name}.wav"
-            target_path = os.path.join(SAMPLES_DIR, fname)
+            clean_base = os.path.basename((sample_name or "").strip())
+            if clean_base and clean_base == (sample_name or "").strip():
+                fname = clean_base if clean_base.lower().endswith(".wav") else f"{clean_base}.wav"
+                target_path = os.path.join(SAMPLES_DIR, fname)
 
-        if not target_path or not os.path.exists(target_path):
+        abs_samples = os.path.abspath(SAMPLES_DIR)
+        abs_target = os.path.abspath(target_path) if target_path else ""
+        if (
+            not abs_target
+            or not abs_target.startswith(abs_samples + os.sep)
+            or not os.path.isfile(abs_target)
+        ):
             raise HTTPException(
                 status_code=404,
                 detail=f"Không tìm thấy file giọng mẫu của nhân vật '{sample_name}'.",
             )
-        return target_path, resolved_emotion
+        return abs_target, resolved_emotion
 
     def has_dedicated_emotion_sample(self, sample_name: Optional[str], emotion: str = "normal") -> bool:
         """Kiểm tra nhân vật đã có file ghi âm riêng cho sắc thái `emotion` hay đang dùng mẫu Bình thường."""

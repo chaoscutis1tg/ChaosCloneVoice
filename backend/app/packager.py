@@ -1292,20 +1292,49 @@ namespace ChaoStudioStandalone
             return null;
         }}
 
-        private static int PickAvailableLocalPort(int preferredPort)
+        private static bool IsPortCompletelyFree(int port)
         {{
-            for (int p = preferredPort; p < preferredPort + 45; p++)
+            try
+            {{
+                using (TcpClient probe = new TcpClient())
+                {{
+                    IAsyncResult ar = probe.BeginConnect("127.0.0.1", port, null, null);
+                    if (ar.AsyncWaitHandle.WaitOne(75) && probe.Connected)
+                    {{
+                        return false;
+                    }}
+                }}
+            }}
+            catch {{ }}
+
+            IPAddress[] bindAddrs = new IPAddress[] {{ IPAddress.Loopback, IPAddress.Any }};
+            foreach (IPAddress addr in bindAddrs)
             {{
                 TcpListener listener = null;
                 try
                 {{
-                    listener = new TcpListener(IPAddress.Loopback, p);
+                    listener = new TcpListener(addr, port);
+                    listener.ExclusiveAddressUse = true;
                     listener.Start();
                     listener.Stop();
-                    return p;
                 }}
-                catch {{ }}
-                finally {{ try {{ if (listener != null) listener.Stop(); }} catch {{ }} }}
+                catch
+                {{
+                    return false;
+                }}
+                finally
+                {{
+                    try {{ if (listener != null) listener.Stop(); }} catch {{ }}
+                }}
+            }}
+            return true;
+        }}
+
+        private static int PickAvailableLocalPort(int preferredPort)
+        {{
+            for (int p = preferredPort; p < preferredPort + 45; p++)
+            {{
+                if (IsPortCompletelyFree(p)) return p;
             }}
             TcpListener ephem = new TcpListener(IPAddress.Loopback, 0);
             ephem.Start();
@@ -1342,10 +1371,17 @@ namespace ChaoStudioStandalone
             psi.EnvironmentVariables["CHAOS_RUNTIME_MODE"] = IS_DESKTOP_EDITION ? "desktop" : "web_lan";
 
             Process proc = Process.Start(psi);
-            proc.StandardInput.BaseStream.Write(compressedVault, 0, compressedVault.Length);
-            proc.StandardInput.BaseStream.Flush();
-            proc.StandardInput.BaseStream.Close();
-            Array.Clear(compressedVault, 0, compressedVault.Length);
+            try
+            {{
+                proc.StandardInput.BaseStream.Write(compressedVault, 0, compressedVault.Length);
+                proc.StandardInput.BaseStream.Flush();
+                proc.StandardInput.BaseStream.Close();
+            }}
+            catch (IOException) {{ }}
+            finally
+            {{
+                Array.Clear(compressedVault, 0, compressedVault.Length);
+            }}
             return proc;
         }}
 
@@ -1442,12 +1478,13 @@ namespace ChaoStudioStandalone
                     }}
                     else
                     {{
-                        Process proc = SpawnInMemoryVaultProcess(pyExe, appRoot, icoPath, port, "web_lan_server");
+                        int activeWebPort = explicitPort ? port : PickAvailableLocalPort(port);
+                        Process proc = SpawnInMemoryVaultProcess(pyExe, appRoot, icoPath, activeWebPort, "web_lan_server");
                         if (hJob != IntPtr.Zero && proc != null)
                         {{
                             try {{ NativeWin32.AssignProcessToJobObject(hJob, proc.Handle); }} catch {{ }}
                         }}
-                        using (WebLanServerForm srvForm = new WebLanServerForm(proc, port, icoPath, pyExe))
+                        using (WebLanServerForm srvForm = new WebLanServerForm(proc, activeWebPort, icoPath, pyExe))
                         {{
                             Application.Run(srvForm);
                         }}

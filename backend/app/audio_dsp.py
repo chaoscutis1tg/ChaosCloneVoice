@@ -84,19 +84,23 @@ def load_mono_waveform(audio_path: str, target_sr: int = DEFAULT_SAMPLE_RATE) ->
             except Exception:
                 pass
 
-        import librosa
+        try:
+            import librosa
 
-        raw_mono, sr = librosa.load(audio_path, sr=None, mono=True)
-        mono = raw_mono.astype(np.float32)
+            raw_mono, sr = librosa.load(audio_path, sr=None, mono=True)
+            mono = raw_mono.astype(np.float32)
+        except Exception:
+            return np.zeros(0, dtype=np.float32)
 
-    if mono is None:
+    if mono is None or len(mono) == 0:
         return np.zeros(0, dtype=np.float32)
 
+    mono = np.nan_to_num(mono, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
     if sr != target_sr and len(mono) > 0:
         mono = torchaudio.functional.resample(
             torch.from_numpy(mono), orig_freq=sr, new_freq=target_sr
         ).numpy()
-    return mono.astype(np.float32)
+    return np.nan_to_num(mono, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
 
 
 def detect_speech_segments_vad(

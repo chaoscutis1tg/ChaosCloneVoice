@@ -472,6 +472,8 @@ def create_or_update_profile(
         )
 
     raw_bytes = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="File âm thanh tải lên đang trống hoặc không hợp lệ.")
     if len(raw_bytes) > MAX_UPLOAD_BYTES:
         raise HTTPException(
             status_code=413,
@@ -505,6 +507,8 @@ def create_or_update_profile(
 def evaluate_uploaded_voice_sample(file: UploadFile = File(...)):
     require_commercial_access()
     raw_bytes = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="File âm thanh tải lên đang trống.")
     if len(raw_bytes) > MAX_UPLOAD_BYTES:
         raise HTTPException(
             status_code=413,
@@ -517,6 +521,11 @@ def evaluate_uploaded_voice_sample(file: UploadFile = File(...)):
 
     try:
         mono_24k = load_mono_waveform(tmp_path, target_sr=DEFAULT_SAMPLE_RATE)
+        if len(mono_24k) < int(0.3 * DEFAULT_SAMPLE_RATE):
+            raise HTTPException(
+                status_code=400,
+                detail="File tải lên không phải âm thanh hợp lệ, đã bị hỏng hoặc ngắn dưới 0.3 giây.",
+            )
         report = evaluate_voice_sample_quality(mono_24k, sr=DEFAULT_SAMPLE_RATE)
         return {"report": report}
     finally:
@@ -672,6 +681,8 @@ def create_background_job(
     uploaded_ext = ".wav"
     if file is not None and not sample_name:
         uploaded_bytes = file.file.read(MAX_UPLOAD_BYTES + 1)
+        if not uploaded_bytes:
+            raise HTTPException(status_code=400, detail="File âm thanh mẫu tải lên đang trống.")
         if len(uploaded_bytes) > MAX_UPLOAD_BYTES:
             raise HTTPException(
                 status_code=413,
@@ -679,24 +690,30 @@ def create_background_job(
             )
         uploaded_ext = os.path.splitext(file.filename or ".wav")[1] or ".wav"
 
+    safe_speed = max(0.5, min(2.0, float(speed if speed is not None else 1.0)))
+    safe_temp = max(0.0, min(1.5, float(temperature if temperature is not None else 0.42)))
+    safe_guidance = max(1.0, min(5.0, float(guidance_scale if guidance_scale is not None else 2.15)))
+    safe_cls_temp = max(0.0, min(1.0, float(class_temperature if class_temperature is not None else 0.04)))
+    safe_gap = max(0.0, min(5.0, float(dialogue_gap_sec if dialogue_gap_sec is not None else 0.38)))
+
     job = job_manager.create_job(
         raw_text=text,
         is_batch=bool(is_batch),
         script_mode=script_mode,
         sample_name=sample_name,
         emotion=emotion or "normal",
-        speed=speed if speed is not None else 1.0,
-        temperature=temperature if temperature is not None else 0.42,
+        speed=safe_speed,
+        temperature=safe_temp,
         denoise=True if denoise is None else bool(denoise),
         render_device=render_device or "auto",
-        guidance_scale=guidance_scale if guidance_scale is not None else 2.15,
-        num_steps=num_steps if (num_steps and num_steps > 0) else None,
-        class_temperature=class_temperature if class_temperature is not None else 0.04,
+        guidance_scale=safe_guidance,
+        num_steps=max(4, min(64, int(num_steps))) if (num_steps and num_steps > 0) else None,
+        class_temperature=safe_cls_temp,
         timbre_match=True if timbre_match is None else bool(timbre_match),
         normalize_numbers=True if normalize_numbers is None else bool(normalize_numbers),
         normalize_lufs=True if normalize_lufs is None else bool(normalize_lufs),
         voice_fx=voice_fx or "clean",
-        dialogue_gap_sec=dialogue_gap_sec if dialogue_gap_sec is not None else 0.38,
+        dialogue_gap_sec=safe_gap,
         seed=seed if seed is not None else 42,
         preset_id=preset_id or "natural",
         custom_ref_text=custom_ref_text,
@@ -833,6 +850,8 @@ def clone_voice_endpoint(
             saved_ref_text = voice_engine.get_saved_profile_transcript(sample_name, actual_emotion)
     elif file is not None:
         raw_up = file.file.read(MAX_UPLOAD_BYTES + 1)
+        if not raw_up:
+            raise HTTPException(status_code=400, detail="File âm thanh mẫu tải lên đang trống.")
         if len(raw_up) > MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail="File âm thanh mẫu vượt quá 30 MB.")
         suffix = os.path.splitext(file.filename or ".wav")[1] or ".wav"

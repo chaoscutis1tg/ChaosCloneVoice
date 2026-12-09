@@ -54,14 +54,32 @@ from .routes import router as api_router
 
 apply_cuda_cpu_fallback_guard()
 
-# Thiết lập hệ thống ghi nhật ký xoay vòng nội bộ (không để tràn ổ cứng khi chạy lâu dài)
-_log_path = os.path.join(LOGS_DIR, "chaostudio.log")
+# Thiết lập hệ thống ghi nhật ký xoay vòng nội bộ an toàn đa tiến trình trên Windows
+os.makedirs(LOGS_DIR, exist_ok=True)
+
+
+class _SafeRotatingFileHandler(RotatingFileHandler):
+    def doRollover(self) -> None:
+        try:
+            super().doRollover()
+        except OSError:
+            # Bỏ qua êm nếu tiến trình khác trên Windows đang giữ file log trong khoảnh khắc xoay vòng
+            pass
+
+
+_log_mode_slug = "desktop" if get_deployment_mode() == "desktop" else "weblan"
+_log_path = os.path.join(LOGS_DIR, f"chaostudio_{_log_mode_slug}.log")
 prod_logger = logging.getLogger("chaostudio")
 prod_logger.setLevel(logging.INFO)
 if not prod_logger.handlers:
-    _handler = RotatingFileHandler(_log_path, maxBytes=2 * 1024 * 1024, backupCount=3, encoding="utf-8")
-    _handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
-    prod_logger.addHandler(_handler)
+    try:
+        _handler = _SafeRotatingFileHandler(
+            _log_path, maxBytes=2 * 1024 * 1024, backupCount=3, encoding="utf-8", delay=True
+        )
+        _handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
+        prod_logger.addHandler(_handler)
+    except OSError:
+        prod_logger.addHandler(logging.NullHandler())
 
 
 def create_app() -> FastAPI:
