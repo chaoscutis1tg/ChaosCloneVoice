@@ -710,8 +710,8 @@ export default function VoiceChanger() {
                   })}
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '0.5rem', alignItems: 'center' }}>
-                  <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '0.5rem', alignItems: 'center' }}>
+                  <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', minWidth: 0 }}>
                     {profileKeys.length > 6 && (
                       <div style={{ position: 'relative', flex: '1 1 140px' }}>
                         <Search
@@ -1185,8 +1185,8 @@ export default function VoiceChanger() {
                 }}
               >
                 {isBusy ? (
-                  <div className="synth-stage" style={{ minHeight: '360px' }}>
-                    <ChaoMascot state="loading" theme={theme} width={140} height={140} loading="eager" />
+                  <div className="synth-stage" style={{ minHeight: '290px' }}>
+                    <ChaoMascot state="loading" theme={theme} width={128} height={128} loading="eager" />
                     <div className="synth-wave-bars" aria-hidden="true">
                       {Array.from({ length: 12 }).map((_, i) => (
                         <span key={i} className="synth-wave-bar" />
@@ -1200,13 +1200,13 @@ export default function VoiceChanger() {
                     </p>
                   </div>
                 ) : (
-                  <div className="cs-mascot-empty-stage" style={{ minHeight: '360px' }}>
+                  <div className="cs-mascot-empty-stage" style={{ minHeight: '290px' }}>
                     <div className="cs-mascot-halo">
                       <ChaoMascot
                         state="listening"
                         theme={theme}
-                        width={176}
-                        height={176}
+                        width={154}
+                        height={154}
                         loading="eager"
                         className="cs-mascot-float"
                       />

@@ -299,30 +299,30 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
   );
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', minWidth: 0 }}>
       {/* Đầu trang Quản trị */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '0.8rem' }}>
-        <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '0.65rem' }}>
+        <div style={{ minWidth: 0 }}>
           <div
             style={{
               display: 'inline-flex',
               alignItems: 'center',
               gap: '0.45rem',
-              fontSize: '0.7rem',
+              fontSize: '0.68rem',
               fontWeight: 700,
               letterSpacing: '0.1em',
               textTransform: 'uppercase',
               color: 'var(--cs-primary-ink)',
-              marginBottom: '0.25rem',
+              marginBottom: '0.18rem',
             }}
           >
             <span style={{ width: 14, height: 1.5, background: 'currentColor', display: 'inline-block' }} />
             <span>Bản Quản Trị • Chủ Sở Hữu</span>
           </div>
-          <h1 style={{ fontSize: 'clamp(1.25rem, 2.2vw, 1.6rem)', fontWeight: 750, color: 'var(--cs-text)' }}>
+          <h1 style={{ fontSize: 'clamp(1.18rem, 2vw, 1.45rem)', fontWeight: 750, color: 'var(--cs-text)', lineHeight: 1.25 }}>
             Trung Tâm Phát Hành 2 Phiên Bản & Cấp License Key
           </h1>
-          <p style={{ fontSize: '0.84rem', color: 'var(--cs-text-muted)', marginTop: '0.18rem' }}>
+          <p style={{ fontSize: '0.8rem', color: 'var(--cs-text-muted)', marginTop: '0.14rem' }}>
             Ký tạo License Key phân quyền từng giọng và xuất riêng Bản Ứng Dụng (1 Máy) & Bản Web (Mạng LAN)
           </p>
         </div>
@@ -399,28 +399,28 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
               </div>
             </div>
 
-            <div className="responsive-2col" style={{ gap: '0.75rem', marginBottom: '0.85rem' }}>
-              <div>
+            <div className="responsive-2col" style={{ gap: '0.7rem', marginBottom: '0.72rem' }}>
+              <div style={{ minWidth: 0 }}>
                 <label className="field-label">Loại phiên bản cấp cho khách</label>
                 <select
                   value={buyerScope}
                   onChange={(e) => setBuyerScope(e.target.value)}
                   className="control-select"
                 >
-                  <option value="single_pc">Bản Ứng Dụng (Chỉ 1 Máy) — CHAO1-APP</option>
-                  <option value="lan_server">Bản Web (Mạng LAN Đa Máy) — CHAO1-WEB</option>
+                  <option value="single_pc">Bản App 1 Máy (CHAO1-APP)</option>
+                  <option value="lan_server">Bản Web LAN (CHAO1-WEB)</option>
                 </select>
               </div>
 
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                <div style={{ flex: 1 }}>
+              <div style={{ display: 'flex', gap: '0.45rem', minWidth: 0 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
                   <label className="field-label">Thời hạn bản quyền</label>
                   <select
                     value={buyerPlan}
                     onChange={(e) => setBuyerPlan(e.target.value)}
                     className="control-select"
                   >
-                    <option value="lifetime">Vĩnh viễn (Trọn đời theo máy)</option>
+                    <option value="lifetime">Vĩnh viễn (Trọn đời)</option>
                     <option value="yearly">Gói 1 Năm (365 ngày)</option>
                     <option value="monthly">Gói 1 Tháng (30 ngày)</option>
                     <option value="trial">Gói Dùng thử (7 ngày)</option>
@@ -430,7 +430,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                 </div>
 
                 {buyerPlan === 'custom' && (
-                  <div style={{ width: '96px' }}>
+                  <div style={{ width: '84px', flexShrink: 0 }}>
                     <label className="field-label">Số ngày</label>
                     <input
                       type="number"
@@ -439,7 +439,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                       value={customDays}
                       onChange={(e) => setCustomDays(Math.max(1, Math.min(3650, parseInt(e.target.value || '30', 10))))}
                       className="control-input mono"
-                      style={{ textAlign: 'center' }}
+                      style={{ textAlign: 'center', padding: '0.5rem 0.4rem' }}
                     />
                   </div>
                 )}
@@ -533,10 +533,10 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                   style={{
                     display: 'flex',
                     flexWrap: 'wrap',
-                    gap: '0.36rem',
-                    maxHeight: '165px',
+                    gap: '0.32rem',
+                    maxHeight: '132px',
                     overflowY: 'auto',
-                    padding: '0.6rem',
+                    padding: '0.52rem',
                     borderRadius: '10px',
                     background: 'var(--cs-card-bg)',
                     border: '1px solid var(--cs-border)',
@@ -633,7 +633,16 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                   </div>
                 </div>
 
-                <div style={{ fontSize: '0.76rem', color: 'var(--cs-text-muted)', lineHeight: 1.5 }}>
+                <div
+                  style={{
+                    fontSize: '0.74rem',
+                    color: 'var(--cs-text-muted)',
+                    lineHeight: 1.46,
+                    maxHeight: '50px',
+                    overflowY: 'auto',
+                    paddingRight: '0.25rem',
+                  }}
+                >
                   <strong style={{ color: 'var(--cs-text)' }}>
                     Giọng đi kèm Key khi khách nhập ({issuedResult.allowed_voices?.length || 0} giọng):
                   </strong>{' '}
@@ -643,7 +652,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                 </div>
 
                 {productionAutoSynced && (
-                  <div style={{ fontSize: '0.74rem', color: 'var(--cs-success)', fontWeight: 600 }}>
+                  <div style={{ fontSize: '0.73rem', color: 'var(--cs-success)', fontWeight: 600 }}>
                     ✓ Đã tự động cập nhật lại cả 2 gói .ZIP trong thư mục production/ để nhúng đủ các giọng mới vừa tích!
                   </div>
                 )}
@@ -651,14 +660,16 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                 <code
                   style={{
                     display: 'block',
-                    padding: '0.68rem 0.82rem',
+                    maxHeight: '76px',
+                    overflowY: 'auto',
+                    padding: '0.55rem 0.72rem',
                     borderRadius: '10px',
                     background: 'var(--cs-card-bg)',
                     border: '1px solid var(--cs-border-control)',
                     color: 'var(--cs-text)',
-                    fontSize: '0.76rem',
+                    fontSize: '0.74rem',
                     wordBreak: 'break-all',
-                    lineHeight: 1.52,
+                    lineHeight: 1.46,
                   }}
                 >
                   {issuedResult.license_key}
@@ -802,30 +813,31 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
               </button>
             </div>
 
-            <div className="responsive-2col" style={{ gap: '0.8rem' }}>
+            <div className="cs-auto-fit-cards">
               <div
                 style={{
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between',
-                  gap: '0.7rem',
-                  padding: '0.95rem',
+                  gap: '0.6rem',
+                  padding: '0.82rem 0.88rem',
                   borderRadius: '13px',
                   background: 'var(--cs-well-bg)',
                   border: '1px solid var(--cs-border)',
+                  minWidth: 0,
                 }}
               >
                 <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 700, color: 'var(--cs-text)', fontSize: '0.88rem' }}>
-                    <Monitor size={16} style={{ color: 'var(--cs-primary-ink)' }} />
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.42rem', fontWeight: 700, color: 'var(--cs-text)', fontSize: '0.86rem' }}>
+                    <Monitor size={15} style={{ color: 'var(--cs-primary-ink)', flexShrink: 0 }} />
                     <span>Bản Ứng Dụng (1 Máy)</span>
                   </div>
-                  <p style={{ fontSize: '0.76rem', color: 'var(--cs-text-muted)', lineHeight: 1.5, marginTop: '0.32rem' }}>
-                    1 file <code>ChaoStudio.exe</code> duy nhất. Tự hiện màn cài đặt 0–100% lần đầu rồi mở thẳng App. Khóa cứng 1 máy.
+                  <p style={{ fontSize: '0.74rem', color: 'var(--cs-text-muted)', lineHeight: 1.46, marginTop: '0.28rem' }}>
+                    1 file <code>ChaoStudio.exe</code> duy nhất. Tự cài đặt 0–100% lần đầu rồi mở thẳng App. Khóa cứng 1 máy.
                   </p>
                   {prodPackages?.desktop?.exists && (
-                    <p style={{ fontSize: '0.72rem', color: 'var(--cs-success)', fontWeight: 600, marginTop: '0.3rem' }}>
-                      ✓ Sẵn sàng: {prodPackages.desktop.size_kb} KB ({prodPackages.desktop.embedded_voice_count ?? allVoices.length}/{allVoices.length} giọng nhúng sẵn)
+                    <p style={{ fontSize: '0.71rem', color: 'var(--cs-success)', fontWeight: 600, marginTop: '0.26rem' }}>
+                      ✓ Sẵn sàng: {prodPackages.desktop.size_kb} KB ({prodPackages.desktop.embedded_voice_count ?? allVoices.length}/{allVoices.length} giọng)
                     </p>
                   )}
                 </div>
@@ -836,8 +848,13 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                   disabled={Boolean(exportingMode)}
                   className="btn-secondary"
                   style={{ width: '100%', borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
+                  title="Đóng gói & tải về ChaoStudioApplication.zip"
                 >
-                  {exportingMode === 'desktop' ? <Loader2 size={15} className="loader" /> : <Monitor size={15} />}
+                  {exportingMode === 'desktop' ? (
+                    <Loader2 size={14} className="loader" style={{ flexShrink: 0 }} />
+                  ) : (
+                    <Monitor size={14} style={{ flexShrink: 0 }} />
+                  )}
                   <span>
                     {exportingMode === 'desktop' ? 'Đang xuất...' : 'Xuất ChaoStudioApplication.zip'}
                   </span>
@@ -849,24 +866,25 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between',
-                  gap: '0.7rem',
-                  padding: '0.95rem',
+                  gap: '0.6rem',
+                  padding: '0.82rem 0.88rem',
                   borderRadius: '13px',
                   background: 'var(--cs-well-bg)',
                   border: '1px solid var(--cs-border)',
+                  minWidth: 0,
                 }}
               >
                 <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 700, color: 'var(--cs-text)', fontSize: '0.88rem' }}>
-                    <Globe size={16} style={{ color: 'var(--cs-primary-ink)' }} />
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.42rem', fontWeight: 700, color: 'var(--cs-text)', fontSize: '0.86rem' }}>
+                    <Globe size={15} style={{ color: 'var(--cs-primary-ink)', flexShrink: 0 }} />
                     <span>Bản Web (Mạng LAN)</span>
                   </div>
-                  <p style={{ fontSize: '0.76rem', color: 'var(--cs-text-muted)', lineHeight: 1.5, marginTop: '0.32rem' }}>
-                    1 file <code>ChaoStudio_WebLAN.exe</code> duy nhất. Mở kết nối Mạng LAN nội bộ cho nhiều máy tính & điện thoại.
+                  <p style={{ fontSize: '0.74rem', color: 'var(--cs-text-muted)', lineHeight: 1.46, marginTop: '0.28rem' }}>
+                    1 file <code>ChaoStudio_WebLAN.exe</code> duy nhất. Mở kết nối Mạng LAN cho nhiều máy tính & điện thoại.
                   </p>
                   {prodPackages?.web_lan?.exists && (
-                    <p style={{ fontSize: '0.72rem', color: 'var(--cs-success)', fontWeight: 600, marginTop: '0.3rem' }}>
-                      ✓ Sẵn sàng: {prodPackages.web_lan.size_kb} KB ({prodPackages.web_lan.embedded_voice_count ?? allVoices.length}/{allVoices.length} giọng nhúng sẵn)
+                    <p style={{ fontSize: '0.71rem', color: 'var(--cs-success)', fontWeight: 600, marginTop: '0.26rem' }}>
+                      ✓ Sẵn sàng: {prodPackages.web_lan.size_kb} KB ({prodPackages.web_lan.embedded_voice_count ?? allVoices.length}/{allVoices.length} giọng)
                     </p>
                   )}
                 </div>
@@ -877,8 +895,13 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                   disabled={Boolean(exportingMode)}
                   className="btn-secondary"
                   style={{ width: '100%', borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
+                  title="Đóng gói & tải về ChaoStudioWebsite.zip"
                 >
-                  {exportingMode === 'web_lan' ? <Loader2 size={15} className="loader" /> : <Globe size={15} />}
+                  {exportingMode === 'web_lan' ? (
+                    <Loader2 size={14} className="loader" style={{ flexShrink: 0 }} />
+                  ) : (
+                    <Globe size={14} style={{ flexShrink: 0 }} />
+                  )}
                   <span>
                     {exportingMode === 'web_lan' ? 'Đang xuất...' : 'Xuất ChaoStudioWebsite.zip'}
                   </span>

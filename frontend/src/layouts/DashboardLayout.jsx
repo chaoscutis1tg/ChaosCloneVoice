@@ -6,7 +6,7 @@
  * ============================================================================
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ShieldCheck,
@@ -49,6 +49,13 @@ export default function DashboardLayout({ children }) {
   const [showLicenseModal, setShowLicenseModal] = useState(false);
   const [browserAckTick, setBrowserAckTick] = useState(0);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const workspaceScrollRef = useRef(null);
+
+  useEffect(() => {
+    if (workspaceScrollRef.current) {
+      workspaceScrollRef.current.scrollTop = 0;
+    }
+  }, [location.pathname]);
 
   // '' (chế độ thật) | 'desktop' (mô phỏng Bản App 1 Máy) | 'web_lan' (mô phỏng Bản Web LAN)
   const [previewEdition, setPreviewEdition] = useState('');
@@ -571,65 +578,67 @@ export default function DashboardLayout({ children }) {
             </div>
           </header>
 
-          <main className="page-container">
-            {!statusLoaded ? (
-              <div
-                className="studio-card"
-                style={{
-                  maxWidth: '460px',
-                  margin: '4rem auto',
-                  padding: '1.8rem',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '0.85rem',
-                  textAlign: 'center',
-                }}
-              >
-                <ChaoMascot state="loading" theme={theme} width={96} height={96} loading="eager" />
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', fontWeight: 600 }}>
-                  <Loader2 size={17} className="loader" style={{ color: 'var(--cs-primary)' }} />
-                  <span>Đang khởi động & kiểm tra bản quyền ChaoStudio...</span>
+          <div ref={workspaceScrollRef} className="cs-workspace-scroll">
+            <main className="page-container">
+              {!statusLoaded ? (
+                <div
+                  className="studio-card"
+                  style={{
+                    maxWidth: '460px',
+                    margin: '4rem auto',
+                    padding: '1.8rem',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '0.85rem',
+                    textAlign: 'center',
+                  }}
+                >
+                  <ChaoMascot state="loading" theme={theme} width={96} height={96} loading="eager" />
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', fontWeight: 600 }}>
+                    <Loader2 size={17} className="loader" style={{ color: 'var(--cs-primary)' }} />
+                    <span>Đang khởi động & kiểm tra bản quyền ChaoStudio...</span>
+                  </div>
                 </div>
-              </div>
-            ) : isOnSellerRoute ? (
-              <SellerAdmin licenseInfo={licenseInfo} onLicenseUpdated={syncGlobalStatus} />
-            ) : needsMandatoryLegalScrollModal ? (
-              <div
-                className="studio-card"
-                style={{
-                  maxWidth: '520px',
-                  margin: '3.5rem auto',
-                  padding: '1.75rem',
-                  textAlign: 'center',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  gap: '0.75rem',
-                }}
-              >
-                <ChaoMascot state="thinking" theme={theme} width={110} height={110} />
-                <p style={{ fontSize: '0.88rem', color: 'var(--cs-text-muted)', lineHeight: 1.6 }}>
-                  Vui lòng kéo đọc hết nội dung và xác nhận{' '}
-                  <strong style={{ color: 'var(--cs-text)' }}>
-                    Điều khoản Dịch vụ & Tuyên bố Miễn trừ Trách nhiệm
-                  </strong>{' '}
-                  trên hộp thoại đang mở để truy cập Phòng thu.
-                </p>
-              </div>
-            ) : !isUnlocked ? (
-              <LegalAndLicenseGate
-                license={effectiveLicense}
-                legal={legalInfo}
-                vendorContact={vendorContact}
-                inlineLock
-                onStateUpdated={syncGlobalStatus}
-              />
-            ) : (
-              children
-            )}
-          </main>
+              ) : isOnSellerRoute ? (
+                <SellerAdmin licenseInfo={licenseInfo} onLicenseUpdated={syncGlobalStatus} />
+              ) : needsMandatoryLegalScrollModal ? (
+                <div
+                  className="studio-card"
+                  style={{
+                    maxWidth: '520px',
+                    margin: '3.5rem auto',
+                    padding: '1.75rem',
+                    textAlign: 'center',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: '0.75rem',
+                  }}
+                >
+                  <ChaoMascot state="thinking" theme={theme} width={110} height={110} />
+                  <p style={{ fontSize: '0.88rem', color: 'var(--cs-text-muted)', lineHeight: 1.6 }}>
+                    Vui lòng kéo đọc hết nội dung và xác nhận{' '}
+                    <strong style={{ color: 'var(--cs-text)' }}>
+                      Điều khoản Dịch vụ & Tuyên bố Miễn trừ Trách nhiệm
+                    </strong>{' '}
+                    trên hộp thoại đang mở để truy cập Phòng thu.
+                  </p>
+                </div>
+              ) : !isUnlocked ? (
+                <LegalAndLicenseGate
+                  license={effectiveLicense}
+                  legal={legalInfo}
+                  vendorContact={vendorContact}
+                  inlineLock
+                  onStateUpdated={syncGlobalStatus}
+                />
+              ) : (
+                children
+              )}
+            </main>
+          </div>
         </div>
       </div>
     </div>

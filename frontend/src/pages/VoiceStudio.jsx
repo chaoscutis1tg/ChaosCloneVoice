@@ -2411,12 +2411,12 @@ export default function VoiceStudio() {
                 }}
               >
                 {isJobRunning ? (
-                  <div className="synth-stage" style={{ minHeight: showBatchSection ? '240px' : '380px' }}>
+                  <div className="synth-stage" style={{ minHeight: showBatchSection ? '210px' : '290px' }}>
                     <ChaoMascot
                       state="loading"
                       theme={theme}
-                      width={142}
-                      height={142}
+                      width={128}
+                      height={128}
                       loading="eager"
                     />
 
@@ -2436,13 +2436,13 @@ export default function VoiceStudio() {
                     </div>
                   </div>
                 ) : (
-                  <div className="cs-mascot-empty-stage" style={{ minHeight: showBatchSection ? '240px' : '380px' }}>
+                  <div className="cs-mascot-empty-stage" style={{ minHeight: showBatchSection ? '210px' : '290px' }}>
                     <div className="cs-mascot-halo">
                       <ChaoMascot
                         state="speaking"
                         theme={theme}
-                        width={186}
-                        height={186}
+                        width={156}
+                        height={156}
                         loading="eager"
                         className="cs-mascot-float"
                       />
