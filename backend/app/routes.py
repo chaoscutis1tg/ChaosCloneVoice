@@ -52,12 +52,14 @@ from .licensing import (
     accept_legal_terms,
     activate_license_key,
     deactivate_license_key,
+    filter_profiles_by_license,
     get_legal_consent_status,
     get_license_status,
     get_machine_hwid,
     get_vendor_contact,
     is_lan_sharing_allowed,
     is_seller_machine,
+    is_voice_permitted_by_license,
     issue_license_key,
     require_commercial_access,
     save_vendor_contact,
@@ -107,6 +109,7 @@ class LicenseIssuePayload(BaseModel):
     scope: str = "single_pc"
     duration_days: Optional[int] = None
     duration_seconds: Optional[int] = None
+    allowed_voices: Optional[List[str]] = None
 
 
 class VendorContactPayload(BaseModel):
@@ -192,12 +195,14 @@ async def get_system_status(request: Request):
         "cuda:0" if torch.cuda.is_available() else "cpu"
     )
     accel_mode = "gpu" if str(raw_dev).startswith("cuda") else "cpu"
-    total_profiles = len(voice_engine.load_profiles())
 
     is_local = _is_loopback_request(request)
     lic_status = get_license_status(is_local_request=is_local)
     legal_status = get_legal_consent_status()
     is_unlocked = bool(lic_status.get("valid") and legal_status.get("accepted"))
+    all_profiles = voice_engine.load_profiles()
+    accessible_profiles = filter_profiles_by_license(all_profiles, lic_status) if is_unlocked else {}
+    total_profiles = len(accessible_profiles)
     is_publisher_edition = bool(lic_status.get("is_seller_machine"))
     dep_mode = get_deployment_mode()
     lan_allowed = is_lan_sharing_allowed(lic_status)
@@ -218,7 +223,13 @@ async def get_system_status(request: Request):
         "lan_allowed": lan_allowed,
         "ready": voice_engine.model is not None and not voice_engine.loading,
         "loading": voice_engine.loading,
-        "error": f"Động cơ âm thanh {BRAND_NAME} chưa sẵn sàng. Vui lòng khởi động lại ứng dụng." if voice_engine.load_error else None,
+        "init_stage": voice_engine.init_stage,
+        "asr_ready": getattr(voice_engine.model, "_asr_pipe", None) is not None,
+        "error": (
+            f"Chưa thể nạp động cơ giọng nói {BRAND_NAME} (hãy kiểm tra kết nối mạng lần đầu hoặc bộ nhớ máy rồi bấm 'Thử nạp lại')."
+            if voice_engine.load_error
+            else None
+        ),
         "acceleration_mode": accel_mode,
         "hardware_accelerated": torch.cuda.is_available(),
         "hardware_name": voice_engine.gpu_info.get("gpu_name", ""),
@@ -241,6 +252,18 @@ async def get_system_status(request: Request):
         "legal": legal_status,
         "vendor_contact": get_vendor_contact(),
         "has_desktop_app": os.path.isfile(DESKTOP_EXE_FILE),
+    }
+
+
+@router.post("/engine/retry")
+def retry_voice_engine_startup():
+    restarted = voice_engine.retry_background_load()
+    return {
+        "success": True,
+        "restarted": restarted,
+        "ready": voice_engine.model is not None and not voice_engine.loading,
+        "loading": voice_engine.loading,
+        "init_stage": voice_engine.init_stage,
     }
 
 
@@ -313,6 +336,7 @@ def seller_issue_commercial_license(payload: LicenseIssuePayload, request: Reque
         scope=payload.scope,
         duration_days=payload.duration_days,
         duration_seconds=payload.duration_seconds,
+        allowed_voices=payload.allowed_voices,
     )
     return {"success": True, "issued": issued}
 
@@ -451,9 +475,10 @@ def update_custom_pronunciation_dict(payload: PronunciationDictPayload):
 
 
 @router.get("/profiles")
-async def get_profiles():
+async def get_profiles(request: Request):
     require_commercial_access()
-    return {"profiles": voice_engine.load_profiles()}
+    lic_status = get_license_status(is_local_request=_is_loopback_request(request))
+    return {"profiles": filter_profiles_by_license(voice_engine.load_profiles(), lic_status)}
 
 
 @router.post("/profiles")
@@ -540,6 +565,11 @@ def evaluate_uploaded_voice_sample(file: UploadFile = File(...)):
 @router.patch("/profiles/meta")
 def update_profile_meta(payload: ProfileMetaUpdatePayload):
     require_commercial_access()
+    if not is_voice_permitted_by_license(payload.old_name, voice_engine.load_profiles()):
+        raise HTTPException(
+            status_code=403,
+            detail="Mã Bản Quyền hiện tại không bao gồm quyền chỉnh sửa giọng mẫu này.",
+        )
     return voice_engine.update_profile_metadata(
         old_name=payload.old_name,
         new_name=payload.new_name,
@@ -553,6 +583,11 @@ def delete_profile_endpoint(
     emotion: Optional[str] = Query(None),
 ):
     require_commercial_access()
+    if not is_voice_permitted_by_license(sample_name, voice_engine.load_profiles()):
+        raise HTTPException(
+            status_code=403,
+            detail="Mã Bản Quyền hiện tại không bao gồm quyền thao tác trên giọng mẫu này.",
+        )
     return voice_engine.delete_profile_or_emotion(sample_name=sample_name, emotion=emotion)
 
 
@@ -562,12 +597,22 @@ def get_or_detect_profile_transcript(
     emotion: str = Query("normal"),
 ):
     require_commercial_access()
+    if not is_voice_permitted_by_license(sample_name, voice_engine.load_profiles()):
+        raise HTTPException(
+            status_code=403,
+            detail="Mã Bản Quyền hiện tại không bao gồm quyền sử dụng giọng mẫu này.",
+        )
     return voice_engine.inspect_or_transcribe_profile(sample_name, emotion)
 
 
 @router.put("/profiles/transcript")
 def save_profile_transcript(payload: TranscriptUpdatePayload):
     require_commercial_access()
+    if not is_voice_permitted_by_license(payload.sample_name, voice_engine.load_profiles()):
+        raise HTTPException(
+            status_code=403,
+            detail="Mã Bản Quyền hiện tại không bao gồm quyền chỉnh sửa giọng mẫu này.",
+        )
     return voice_engine.save_custom_profile_transcript(
         sample_name=payload.sample_name,
         emotion=payload.emotion,
@@ -576,9 +621,17 @@ def save_profile_transcript(payload: TranscriptUpdatePayload):
 
 
 @router.get("/samples")
-async def list_raw_samples():
+async def list_raw_samples(request: Request):
     require_commercial_access()
-    files = [f[:-4] for f in os.listdir(SAMPLES_DIR) if f.lower().endswith(".wav")]
+    lic_status = get_license_status(is_local_request=_is_loopback_request(request))
+    permitted = filter_profiles_by_license(voice_engine.load_profiles(), lic_status)
+    allowed_files: set[str] = set()
+    for pdata in permitted.values():
+        if isinstance(pdata, dict):
+            for wfn in (pdata.get("emotions") or {}).values():
+                if wfn and wfn.lower().endswith(".wav"):
+                    allowed_files.add(wfn[:-4])
+    files = [f[:-4] for f in os.listdir(SAMPLES_DIR) if f.lower().endswith(".wav") and f[:-4] in allowed_files]
     return {"samples": files}
 
 
@@ -589,6 +642,11 @@ def get_reference_audio_preview(
     cleaned: bool = Query(True, description="Xem mẫu đã qua bộ lọc chuẩn hóa hay mẫu thô"),
 ):
     require_commercial_access()
+    if not is_voice_permitted_by_license(sample_name, voice_engine.load_profiles()):
+        raise HTTPException(
+            status_code=403,
+            detail="Mã Bản Quyền hiện tại không bao gồm quyền nghe hoặc sử dụng giọng mẫu này.",
+        )
     wav_path, actual_emotion = voice_engine.resolve_profile_wav_path(sample_name, emotion)
     mono = load_mono_waveform(wav_path, target_sr=DEFAULT_SAMPLE_RATE)
 
@@ -845,6 +903,11 @@ def clone_voice_endpoint(
     has_dedicated = False
     saved_ref_text = (custom_ref_text or "").strip() or None
     if sample_name:
+        if not is_voice_permitted_by_license(sample_name, voice_engine.load_profiles()):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Mã Bản Quyền hiện tại không bao gồm quyền sử dụng giọng mẫu '{sample_name}'.",
+            )
         ref_path, actual_emotion = voice_engine.resolve_profile_wav_path(sample_name, emotion or "normal")
         has_dedicated = voice_engine.has_dedicated_emotion_sample(sample_name, emotion or "normal")
         if not saved_ref_text:

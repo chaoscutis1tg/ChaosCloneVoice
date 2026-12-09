@@ -39,12 +39,14 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
   const [allVoices, setAllVoices] = useState([]);
   const [royaltyFreeVoices, setRoyaltyFreeVoices] = useState([]);
 
-  // Form cấp / gia hạn License Key
+  // Form cấp / gia hạn License Key + phân quyền giọng mẫu theo từng Key
   const [buyerHwid, setBuyerHwid] = useState('');
   const [buyerName, setBuyerName] = useState('');
   const [buyerScope, setBuyerScope] = useState('single_pc');
   const [buyerPlan, setBuyerPlan] = useState('lifetime');
   const [customDays, setCustomDays] = useState(90);
+  const [keyVoiceMode, setKeyVoiceMode] = useState('all'); // 'all' | 'selected'
+  const [keyAllowedVoices, setKeyAllowedVoices] = useState([]);
   const [issuingKey, setIssuingKey] = useState(false);
   const [issuedResult, setIssuedResult] = useState(null);
   const [issueErr, setIssueErr] = useState('');
@@ -60,6 +62,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
 
   // Xuất riêng 2 bộ cài .ZIP lưu trực tiếp vào thư mục production/
   const [selectedDemoVoices, setSelectedDemoVoices] = useState([]);
+  const [needsPackageSyncHint, setNeedsPackageSyncHint] = useState(false);
   const [prodPackages, setProdPackages] = useState(null);
   const [exportingMode, setExportingMode] = useState(''); // '' | 'desktop' | 'web_lan' | 'both'
   const [exportMsg, setExportMsg] = useState('');
@@ -75,8 +78,13 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         if (active) {
           if (data.hwid) setMyHwid(data.hwid);
           if (data.deployment_mode) setServerDeploymentMode(data.deployment_mode);
-          if (Array.isArray(data.voices)) setAllVoices(data.voices);
-          if (Array.isArray(data.royalty_free_voices)) setRoyaltyFreeVoices(data.royalty_free_voices);
+          const voicesList = Array.isArray(data.voices) ? data.voices : [];
+          const rfList = Array.isArray(data.royalty_free_voices) ? data.royalty_free_voices : [];
+          setAllVoices(voicesList);
+          setRoyaltyFreeVoices(rfList);
+          const defaultVoices = rfList.length > 0 ? rfList : voicesList.slice(0, 5);
+          setSelectedDemoVoices((prev) => (prev.length > 0 ? prev : defaultVoices));
+          setKeyAllowedVoices((prev) => (prev.length > 0 ? prev : defaultVoices));
           if (data.vendor_contact) {
             setAdminName(data.vendor_contact.admin_name || 'Admin ChaoStudio');
             setPhoneZalo(data.vendor_contact.phone_zalo || '');
@@ -100,8 +108,29 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
     return <Navigate to="/" replace />;
   }
 
+  const toggleKeyAllowedVoice = (vName) => {
+    setKeyAllowedVoices((prev) => {
+      const exists = prev.includes(vName);
+      const next = exists ? prev.filter((x) => x !== vName) : [...prev, vName];
+      if (!exists) {
+        setSelectedDemoVoices((curDemo) => {
+          if (curDemo.includes(vName)) return curDemo;
+          setNeedsPackageSyncHint(true);
+          return [...curDemo, vName];
+        });
+      }
+      return next;
+    });
+  };
+
   const handleIssueKey = async () => {
     if (!buyerHwid.trim() || issuingKey) return;
+    if (keyVoiceMode === 'selected' && keyAllowedVoices.length === 0) {
+      setIssueErr(
+        'Vui lòng tích chọn ít nhất 1 giọng mẫu cấp cho Key này (hoặc chọn chế độ "Mở tất cả giọng trong bộ cài").'
+      );
+      return;
+    }
     setIssuingKey(true);
     setIssueErr('');
     try {
@@ -110,9 +139,19 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         customer_name: buyerName.trim() || 'Khách hàng ChaoStudio',
         plan: buyerPlan,
         scope: buyerScope,
+        allowed_voices: keyVoiceMode === 'selected' ? keyAllowedVoices : ['*'],
       };
       if (buyerPlan === 'custom') {
         payload.duration_days = Math.max(1, Math.min(3650, Number(customDays) || 30));
+      }
+      if (keyVoiceMode === 'selected') {
+        setSelectedDemoVoices((curDemo) => {
+          const merged = Array.from(new Set([...curDemo, ...keyAllowedVoices]));
+          if (merged.length !== curDemo.length) {
+            setNeedsPackageSyncHint(true);
+          }
+          return merged;
+        });
       }
       const res = await apiFetch('/api/license/issue', {
         method: 'POST',
@@ -233,12 +272,13 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
       a.click();
       document.body.removeChild(a);
 
+      setNeedsPackageSyncHint(false);
       const folderNote =
         pkgMode === 'desktop'
           ? 'production/Ban_Ung_Dung_1_May/'
           : 'production/Ban_Web_Mang_LAN/';
       setExportMsg(
-        `Đã lưu vào "${folderNote}${data.filename}" và tải về máy (${selectedDemoVoices.length} giọng Demo)!`
+        `Đã lưu vào "${folderNote}${data.filename}" và tải về máy (nhúng sẵn ${selectedDemoVoices.length} giọng mẫu trực tiếp trong .EXE)!`
       );
     } catch (err) {
       setExportErr(err.message || 'Lỗi khi xuất bộ cài giao khách.');
@@ -278,8 +318,9 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
       if (data.production_packages) {
         setProdPackages(data.production_packages);
       }
+      setNeedsPackageSyncHint(false);
       setExportMsg(
-        `Đã cập nhật đồng thời ChaoStudioApplication.zip và ChaoStudioWebsite.zip vào thư mục "production/" (${selectedDemoVoices.length} giọng Demo)!`
+        `Đã cập nhật đồng thời ChaoStudioApplication.zip và ChaoStudioWebsite.zip vào thư mục "production/" (nhúng sẵn ${selectedDemoVoices.length} giọng mẫu trực tiếp trong .EXE)!`
       );
     } catch (err) {
       setExportErr(err.message || 'Lỗi khi lưu vào thư mục production.');
@@ -491,6 +532,140 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
           </button>
         </div>
 
+        {/* PHÂN QUYỀN GIỌNG MẪU TRỰC TIẾP TRONG CHỮ KÝ CỦA LICENSE KEY */}
+        {allVoices.length > 0 && (
+          <div
+            style={{
+              marginTop: '0.8rem',
+              padding: '0.68rem 0.82rem',
+              borderRadius: '10px',
+              background: 'rgba(6, 12, 22, 0.65)',
+              border: '1px solid rgba(56, 189, 248, 0.22)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.52rem',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
+              <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#e0f2fe' }}>
+                Phân quyền Giọng mẫu sử dụng cho Key này (ký thẳng vào mã Key):
+              </span>
+              <div className="segmented-tabs">
+                <button
+                  type="button"
+                  className={`segmented-btn ${keyVoiceMode === 'all' ? 'active' : ''}`}
+                  onClick={() => setKeyVoiceMode('all')}
+                >
+                  Mở tất cả giọng trong bộ cài
+                </button>
+                <button
+                  type="button"
+                  className={`segmented-btn ${keyVoiceMode === 'selected' ? 'active' : ''}`}
+                  onClick={() => setKeyVoiceMode('selected')}
+                >
+                  Chọn riêng giọng cho Key ({keyAllowedVoices.length})
+                </button>
+              </div>
+            </div>
+
+            {keyVoiceMode === 'selected' ? (
+              <>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.35rem' }}>
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                    Khách nhập Key này sẽ <strong>chỉ thấy và dùng được đúng {keyAllowedVoices.length} giọng</strong> bạn tích dưới đây (+ giọng riêng khách tự thu):
+                  </span>
+                  <div style={{ display: 'flex', gap: '0.32rem', flexWrap: 'wrap' }}>
+                    {royaltyFreeVoices.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setKeyAllowedVoices(royaltyFreeVoices);
+                          setSelectedDemoVoices((prev) => Array.from(new Set([...prev, ...royaltyFreeVoices])));
+                        }}
+                        className="tag-pill"
+                        style={{ fontSize: '0.68rem', color: '#99f6e4', borderColor: 'rgba(45, 212, 191, 0.4)' }}
+                      >
+                        7 Giọng Miễn Bản Quyền
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setKeyAllowedVoices(allVoices);
+                        setSelectedDemoVoices(allVoices);
+                        setNeedsPackageSyncHint(true);
+                      }}
+                      className="tag-pill"
+                      style={{ fontSize: '0.68rem' }}
+                    >
+                      Chọn tất cả ({allVoices.length})
+                    </button>
+                    {keyAllowedVoices.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setKeyAllowedVoices([])}
+                        className="tag-pill"
+                        style={{ fontSize: '0.68rem' }}
+                      >
+                        Bỏ chọn
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: '0.32rem',
+                    maxHeight: '112px',
+                    overflowY: 'auto',
+                    padding: '0.45rem 0.55rem',
+                    borderRadius: '8px',
+                    background: 'rgba(4, 9, 17, 0.78)',
+                    border: '1px solid rgba(56, 189, 248, 0.14)',
+                  }}
+                >
+                  {allVoices.map((vName) => {
+                    const picked = keyAllowedVoices.includes(vName);
+                    const isSafeFree = royaltyFreeVoices.includes(vName);
+                    return (
+                      <button
+                        key={vName}
+                        type="button"
+                        onClick={() => toggleKeyAllowedVoice(vName)}
+                        className="tag-pill"
+                        style={{
+                          fontSize: '0.71rem',
+                          background: picked
+                            ? 'rgba(16, 185, 129, 0.24)'
+                            : isSafeFree
+                              ? 'rgba(45, 212, 191, 0.09)'
+                              : 'rgba(14, 165, 233, 0.06)',
+                          borderColor: picked
+                            ? 'rgba(16, 185, 129, 0.58)'
+                            : isSafeFree
+                              ? 'rgba(45, 212, 191, 0.32)'
+                              : 'rgba(148, 163, 184, 0.18)',
+                          color: picked ? '#6ee7b7' : isSafeFree ? '#99f6e4' : '#94a3b8',
+                          fontWeight: picked ? 600 : 400,
+                        }}
+                      >
+                        {picked ? '✓ ' : '+ '}
+                        {vName}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                Key này mở toàn bộ các giọng mẫu được đóng gói trong bộ cài ở Mục 3 bên dưới (hiện đang chọn <strong>{selectedDemoVoices.length} giọng</strong> nhúng sẵn vào <code>.EXE</code>).
+              </span>
+            )}
+          </div>
+        )}
+
         {issueErr && (
           <div style={{ marginTop: '0.6rem', fontSize: '0.77rem', color: '#fca5a5' }}>{issueErr}</div>
         )}
@@ -561,6 +736,34 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                 )}
               </div>
             </div>
+
+            <div style={{ fontSize: '0.74rem', color: '#99f6e4' }}>
+              {issuedResult.allowed_voices_mode === 'selected' ? (
+                <>
+                  <strong>Giọng cấp phép cho Key này ({issuedResult.allowed_voices?.length || 0} giọng):</strong>{' '}
+                  {(issuedResult.allowed_voices || []).join(', ')}
+                </>
+              ) : (
+                <>
+                  <strong>Giọng cấp phép:</strong> Mở toàn bộ các giọng có trong bộ cài phát hành
+                </>
+              )}
+            </div>
+
+            {needsPackageSyncHint && (
+              <div
+                style={{
+                  padding: '0.45rem 0.65rem',
+                  borderRadius: '7px',
+                  background: 'rgba(245, 158, 11, 0.13)',
+                  border: '1px solid rgba(245, 158, 11, 0.38)',
+                  fontSize: '0.73rem',
+                  color: '#fde68a',
+                }}
+              >
+                Lưu ý: Bạn vừa thêm giọng mới vào danh sách cấp quyền. Hãy bấm <strong>"Cập Nhật Cả 2 Bản Vào Thư Mục production/"</strong> ở Mục 3 bên dưới để nhúng các file giọng đó vào <code>.EXE</code> trước khi gửi bộ cài cho khách!
+              </div>
+            )}
 
             <code
               style={{
@@ -685,6 +888,17 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                 Chọn Giọng Miễn Bản Quyền ({royaltyFreeVoices.length})
               </button>
             )}
+            {allVoices.length > 0 && selectedDemoVoices.length < allVoices.length && (
+              <button
+                type="button"
+                onClick={() => setSelectedDemoVoices(allVoices)}
+                className="tag-pill"
+                style={{ fontSize: '0.7rem' }}
+                title="Đóng gói sẵn toàn bộ kho giọng vào .EXE (sau đó dùng Mục 1 để phân quyền từng giọng riêng cho mỗi Key khách hàng)"
+              >
+                Chọn tất cả ({allVoices.length})
+              </button>
+            )}
             {selectedDemoVoices.length > 0 && (
               <button
                 type="button"
@@ -701,7 +915,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         {allVoices.length > 0 && (
           <div style={{ marginBottom: '0.9rem' }}>
             <label className="field-label">
-              Chọn các giọng mẫu Demo muốn tặng kèm (Đang chọn <strong>{selectedDemoVoices.length}</strong>/{allVoices.length} giọng • Không chọn = giữ riêng 100% kho giọng của bạn):
+              Chọn kho giọng nhúng thẳng vào trong <code>.EXE</code> (Đang chọn <strong>{selectedDemoVoices.length}</strong>/{allVoices.length} giọng • Tự cắt gọn mẫu chuẩn phòng thu ~9s • Có thể đóng gói nhiều giọng rồi dùng Key ở Mục 1 để mở riêng từng giọng cho từng khách):
             </label>
             <div
               style={{

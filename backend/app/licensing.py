@@ -28,7 +28,7 @@ import platform
 import re
 import threading
 import time
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from fastapi import HTTPException
 
@@ -322,6 +322,7 @@ def issue_license_key(
     scope: str = "single_pc",
     duration_days: Optional[int] = None,
     duration_seconds: Optional[int] = None,
+    allowed_voices: Optional[List[str]] = None,
 ) -> Dict:
     """
     Cấp Mã Bản Quyền (`CHAO1...`) ký bằng Khóa Bí Mật RSA-2048.
@@ -369,6 +370,24 @@ def issue_license_key(
     priv_d = int(sec["d_hex"], 16)
     mod_n = int(sec["n_hex"], 16)
 
+    if allowed_voices is None:
+        clean_voices: List[str] = ["*"]
+        voices_mode = "all"
+    else:
+        raw_v_list = [str(v).strip() for v in allowed_voices if str(v).strip()]
+        if "*" in raw_v_list:
+            clean_voices = ["*"]
+            voices_mode = "all"
+        else:
+            seen_v: set[str] = set()
+            clean_voices = []
+            for item_v in raw_v_list:
+                v_low = item_v.lower()
+                if v_low not in seen_v:
+                    seen_v.add(v_low)
+                    clean_voices.append(item_v[:80])
+            voices_mode = "selected"
+
     payload_obj = {
         "h": norm_hwid,
         "c": clean_customer,
@@ -376,6 +395,7 @@ def issue_license_key(
         "s": scope_key,
         "i": now_ts,
         "e": exp_ts,
+        "v": clean_voices,
     }
     payload_bytes = json.dumps(payload_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     block_int = int.from_bytes(_build_pkcs1_digest_block(payload_bytes), "big")
@@ -393,6 +413,8 @@ def issue_license_key(
         "plan_label": PLAN_LABELS.get(plan_key, "Thương mại"),
         "scope": scope_key,
         "scope_label": SCOPE_LABELS[scope_key],
+        "allowed_voices_mode": voices_mode,
+        "allowed_voices": [] if voices_mode == "all" else clean_voices,
         "issued_at": now_ts,
         "expires_at": exp_ts,
         "duration_days": days,
@@ -595,7 +617,7 @@ def verify_license_key(
                 "Vui lòng nhập License Key mới nhất."
             ),
         }
-
+ 
     if exp_ts > 0:
         rem_sec = max(1.0, float(exp_ts) - effective_now)
         days_rem = max(1, int(math.ceil(rem_sec / 86400.0)))
@@ -607,6 +629,17 @@ def verify_license_key(
         days_rem = -1  # Vĩnh viễn
         hours_rem = -1
         expiring_soon = False
+
+    raw_v = payload.get("v")
+    if raw_v is None or (isinstance(raw_v, list) and "*" in raw_v):
+        allowed_voices_mode = "all"
+        allowed_voices_list: List[str] = []
+    elif isinstance(raw_v, list):
+        allowed_voices_mode = "selected"
+        allowed_voices_list = [str(x).strip() for x in raw_v if str(x).strip()]
+    else:
+        allowed_voices_mode = "all"
+        allowed_voices_list = []
 
     return {
         "valid": True,
@@ -622,6 +655,8 @@ def verify_license_key(
         "plan_label": resolved_plan_label,
         "scope": scope_key,
         "scope_label": SCOPE_LABELS[scope_key],
+        "allowed_voices_mode": allowed_voices_mode,
+        "allowed_voices": allowed_voices_list,
         "issued_at": int(issued_ts),
         "expires_at": exp_ts,
         "expires_date_vn": exp_date_vn,
@@ -930,6 +965,52 @@ def is_lan_sharing_allowed(lic_info: Optional[Dict] = None) -> bool:
     if info.get("scope") == "single_pc":
         return False
     return True
+
+
+def filter_profiles_by_license(all_profiles: Dict, lic_info: Optional[Dict] = None) -> Dict:
+    """
+    Lọc danh sách Giọng mẫu được phép sử dụng theo đúng quyền đã ký trong License Key đang kích hoạt:
+    - Với Key chế độ `'all'` (`"v": ["*"]` hoặc Key quản trị mặc định): mở toàn bộ giọng có sẵn trong bộ cài.
+    - Với Key giới hạn danh sách giọng (`allowed_voices_mode == 'selected'`): chỉ trả về đúng các giọng Admin
+      đã tích cấp quyền trong Key CỘNG VỚI các giọng do chính người dùng tự thu âm / tải lên (`user_created: True`).
+    """
+    if not isinstance(all_profiles, dict) or not all_profiles:
+        return {}
+
+    info = lic_info if lic_info is not None else get_license_status(is_local_request=True)
+    if info.get("allowed_voices_mode") != "selected":
+        return all_profiles
+
+    allowed_norm = {
+        re.sub(r"\s+", " ", str(v).strip()).lower()
+        for v in (info.get("allowed_voices") or [])
+        if str(v).strip()
+    }
+    filtered: Dict = {}
+    for cname, pdata in all_profiles.items():
+        if not isinstance(pdata, dict):
+            continue
+        is_user_own = bool(pdata.get("user_created")) or (
+            bool(pdata.get("consent_verified_at")) and not bool(pdata.get("bundled_demo"))
+        )
+        cname_norm = re.sub(r"\s+", " ", str(cname).strip()).lower()
+        if is_user_own or cname_norm in allowed_norm:
+            filtered[cname] = pdata
+    return filtered
+
+
+def is_voice_permitted_by_license(sample_name: Optional[str], all_profiles: Dict, lic_info: Optional[Dict] = None) -> bool:
+    """Kiểm tra một tên nhân vật cụ thể có nằm trong phạm vi giọng được cấp quyền cho Key hiện tại hay không."""
+    if not sample_name:
+        return True
+    info = lic_info if lic_info is not None else get_license_status(is_local_request=True)
+    if info.get("allowed_voices_mode") != "selected":
+        return True
+    permitted = filter_profiles_by_license(all_profiles, info)
+    if sample_name in permitted:
+        return True
+    cand_norm = re.sub(r"\s+", " ", sample_name.strip()).lower()
+    return any(re.sub(r"\s+", " ", k.strip()).lower() == cand_norm for k in permitted.keys())
 
 
 def require_commercial_access() -> None:

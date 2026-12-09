@@ -9,7 +9,7 @@
  */
 
 import { useEffect, useState } from 'react';
-import { Wifi, Copy, Check, AlertTriangle, X, Trash2, Loader2, History } from 'lucide-react';
+import { Wifi, Copy, Check, AlertTriangle, X, Trash2, Loader2, History, RefreshCw } from 'lucide-react';
 import { copyTextSafe } from '../services/api';
 
 export default function StudioHeader({
@@ -19,6 +19,8 @@ export default function StudioHeader({
   cacheClearedDone,
   onOpenHistory,
   historyCount = 0,
+  onRetryEngine,
+  isRetryingEngine = false,
 }) {
   const [copied, setCopied] = useState(false);
   const [dismissedHwNotice, setDismissedHwNotice] = useState(false);
@@ -52,14 +54,28 @@ export default function StudioHeader({
     }
   };
 
+  const isEngineFailed =
+    Boolean(serverStatus.connected) &&
+    !serverStatus.ready &&
+    !serverStatus.loading &&
+    !isRetryingEngine;
+
   const statusColor = serverStatus.ready
     ? '#10b981'
-    : serverStatus.connected
-      ? '#f59e0b'
-      : '#f87171';
+    : isEngineFailed || !serverStatus.connected
+      ? '#f87171'
+      : '#f59e0b';
 
   const modeBadge =
     serverStatus.acceleration_mode === 'gpu' ? 'Tăng tốc Đồ họa' : 'Chế độ Chuẩn';
+
+  const statusText = serverStatus.ready
+    ? `ChaoStudio AI Sẵn sàng (${modeBadge})`
+    : !serverStatus.connected
+      ? 'Đang kết nối máy chủ...'
+      : isEngineFailed
+        ? 'Động cơ AI cần nạp lại'
+        : serverStatus.init_stage || 'Đang khởi động ChaoStudio AI...';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', marginBottom: '1rem' }}>
@@ -111,13 +127,32 @@ export default function StudioHeader({
                 boxShadow: `0 0 8px ${statusColor}`,
               }}
             />
-            <span>
-              {serverStatus.ready
-                ? `ChaoStudio AI Sẵn sàng (${modeBadge})`
-                : serverStatus.connected
-                  ? 'Đang khởi động ChaoStudio AI...'
-                  : 'Đang kết nối máy chủ...'}
-            </span>
+            <span>{statusText}</span>
+            {isEngineFailed && onRetryEngine && (
+              <button
+                type="button"
+                onClick={onRetryEngine}
+                disabled={isRetryingEngine}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.28rem',
+                  marginLeft: '0.25rem',
+                  padding: '0.14rem 0.52rem',
+                  borderRadius: '999px',
+                  border: '1px solid rgba(248, 113, 113, 0.55)',
+                  background: 'rgba(239, 68, 68, 0.22)',
+                  color: '#fee2e2',
+                  fontSize: '0.7rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+                title="Bấm để nạp lại động cơ giọng nói AI"
+              >
+                <RefreshCw size={11} />
+                <span>Thử nạp lại</span>
+              </button>
+            )}
           </div>
 
           {onOpenHistory && (
@@ -182,6 +217,51 @@ export default function StudioHeader({
           )}
         </div>
       </div>
+
+      {isEngineFailed && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '0.75rem',
+            padding: '0.55rem 0.9rem',
+            borderRadius: '9px',
+            background: 'rgba(239, 68, 68, 0.11)',
+            border: '1px solid rgba(248, 113, 113, 0.36)',
+            fontSize: '0.78rem',
+            color: '#fecaca',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <AlertTriangle size={15} color="#f87171" style={{ flexShrink: 0 }} />
+            <span>
+              {serverStatus.error ||
+                'Chưa thể nạp động cơ giọng nói AI (hãy kiểm tra kết nối mạng lần đầu hoặc bộ nhớ máy rồi bấm Thử nạp lại).'}
+            </span>
+          </div>
+          {onRetryEngine && (
+            <button
+              type="button"
+              onClick={onRetryEngine}
+              disabled={isRetryingEngine}
+              className="btn-secondary"
+              style={{
+                padding: '0.28rem 0.72rem',
+                fontSize: '0.74rem',
+                borderColor: 'rgba(248, 113, 113, 0.5)',
+                background: 'rgba(239, 68, 68, 0.2)',
+                color: '#fff1f2',
+                fontWeight: 600,
+              }}
+            >
+              <RefreshCw size={12} />
+              <span>Thử nạp lại ngay</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {hwNotice && !dismissedHwNotice && (
         <div

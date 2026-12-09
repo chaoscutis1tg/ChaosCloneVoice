@@ -22,6 +22,7 @@ import argparse
 import base64
 import hashlib
 import hmac
+import io
 import json
 import marshal
 import os
@@ -31,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import wave
 import zipfile
 import zlib
 from typing import Dict, List, Optional, Tuple
@@ -184,29 +186,90 @@ class _ChaosMemFinder(importlib.abc.MetaPathFinder):
 
 sys.meta_path.insert(0, _ChaosMemFinder())
 
-# Khởi tạo dữ liệu mặc định ban đầu trong samples/ nếu chưa tồn tại (bảo toàn 100% dữ liệu cũ của khách)
-_app_root = os.path.abspath(os.environ.get("CHAOS_APP_ROOT") or os.getcwd())
-_samples_dir = os.path.join(_app_root, "samples")
-os.makedirs(_samples_dir, exist_ok=True)
-_defaults = _vault.get("defaults") or {}
-
-_prof_file = os.path.join(_samples_dir, "profiles.json")
-if not os.path.isfile(_prof_file):
-    with open(_prof_file, "w", encoding="utf-8") as _f:
-        json.dump(_defaults.get("demo_profiles") or {}, _f, ensure_ascii=False, indent=2)
-
-_dict_file = os.path.join(_samples_dir, "pronunciation_dict.json")
-if not os.path.isfile(_dict_file) and _defaults.get("pronunciation_dict"):
-    with open(_dict_file, "w", encoding="utf-8") as _f:
-        json.dump(_defaults["pronunciation_dict"], _f, ensure_ascii=False, indent=2)
-
-_vc_file = os.path.join(_samples_dir, "vendor_contact.json")
-if _defaults.get("vendor_contact"):
-    with open(_vc_file, "w", encoding="utf-8") as _f:
-        json.dump(_defaults["vendor_contact"], _f, ensure_ascii=False, indent=2)
-
 _port = int(os.environ.get("CHAOS_PORT", "5173"))
 _role = os.environ.get("CHAOS_PROCESS_ROLE", "").strip().lower()
+_app_root = os.path.abspath(os.environ.get("CHAOS_APP_ROOT") or os.getcwd())
+_samples_dir = os.path.join(_app_root, "samples")
+_logs_dir = os.path.join(_samples_dir, ".logs")
+os.makedirs(_logs_dir, exist_ok=True)
+
+# Tắt hoàn toàn thanh tiến trình Console (tqdm) và chuyển hướng stdout/stderr an toàn vào file log:
+# Ngăn chặn tuyệt đối lỗi treo ống dẫn 4KB (Pipe Deadlock) hoặc lỗi [Errno 22] Invalid argument
+# khi tiến trình Python chạy ẩn dưới ứng dụng Windows GUI (.EXE không có cửa sổ CMD).
+os.environ["TQDM_DISABLE"] = "1"
+os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
+try:
+    _rt_log_name = "runtime_ui.log" if _role == "desktop_ui" else "runtime_server.log"
+    _rt_stream = open(os.path.join(_logs_dir, _rt_log_name), "a", encoding="utf-8", errors="replace", buffering=1)
+    sys.stdout = _rt_stream
+    sys.stderr = _rt_stream
+except OSError:
+    _devnull = open(os.devnull, "w", encoding="utf-8", errors="replace")
+    sys.stdout = _devnull
+    sys.stderr = _devnull
+
+# Khởi tạo & tự phục hồi kho giọng mẫu nhúng sẵn trong samples/ (bảo toàn 100% giọng riêng của khách)
+if _role != "desktop_ui":
+    os.makedirs(_samples_dir, exist_ok=True)
+    _defaults = _vault.get("defaults") or {}
+
+    for _wfn, _wb64 in (_vault.get("bundled_wavs") or {}).items():
+        _safe_wfn = os.path.basename(str(_wfn or "")).strip()
+        if not _safe_wfn:
+            continue
+        _dst_wav = os.path.join(_samples_dir, _safe_wfn)
+        if not os.path.isfile(_dst_wav) or os.path.getsize(_dst_wav) < 256:
+            try:
+                _tmp_wav = f"{_dst_wav}.tmp"
+                with open(_tmp_wav, "wb") as _wf:
+                    _wf.write(base64.b64decode(_wb64))
+                os.replace(_tmp_wav, _dst_wav)
+            except OSError:
+                pass
+
+    _prof_file = os.path.join(_samples_dir, "profiles.json")
+    _cur_profs = {}
+    _had_prof_file = os.path.isfile(_prof_file)
+    if _had_prof_file:
+        try:
+            with open(_prof_file, "r", encoding="utf-8") as _f:
+                _loaded_p = json.load(_f)
+            if isinstance(_loaded_p, dict):
+                _cur_profs = _loaded_p
+        except Exception:
+            _cur_profs = {}
+
+    _dirty_profs = not _had_prof_file
+    for _pname, _pdata in (_defaults.get("demo_profiles") or {}).items():
+        if _pname not in _cur_profs or not isinstance(_cur_profs.get(_pname), dict):
+            _cur_profs[_pname] = _pdata
+            _dirty_profs = True
+
+    if _dirty_profs:
+        try:
+            _tmp_prof = f"{_prof_file}.tmp"
+            with open(_tmp_prof, "w", encoding="utf-8") as _f:
+                json.dump(_cur_profs, _f, ensure_ascii=False, indent=2)
+            os.replace(_tmp_prof, _prof_file)
+        except OSError:
+            pass
+
+    _dict_file = os.path.join(_samples_dir, "pronunciation_dict.json")
+    if not os.path.isfile(_dict_file) and _defaults.get("pronunciation_dict"):
+        try:
+            with open(_dict_file, "w", encoding="utf-8") as _f:
+                json.dump(_defaults["pronunciation_dict"], _f, ensure_ascii=False, indent=2)
+        except OSError:
+            pass
+
+    _vc_file = os.path.join(_samples_dir, "vendor_contact.json")
+    if _defaults.get("vendor_contact"):
+        try:
+            with open(_vc_file, "w", encoding="utf-8") as _f:
+                json.dump(_defaults["vendor_contact"], _f, ensure_ascii=False, indent=2)
+        except OSError:
+            pass
+
 if sys._chaos_locked_edition == "desktop":
     from app.desktop_app import launch_desktop_ui_window, run_desktop_backend_server
     if _role == "desktop_ui":
@@ -245,9 +308,57 @@ def _xor_sha256_ctr_stream(data: bytes, key32: bytes, nonce16: bytes) -> bytes:
     return bytes(out)
 
 
+def _build_compact_demo_wav_bytes(src_wav_path: str) -> bytes:
+    """
+    Chuẩn hóa & cắt gọn file giọng mẫu đóng gói kèm bộ cài về đoạn tham chiếu tối ưu (~9.5 giây, 24kHz PCM_16):
+    - Nén gọn các file mẫu thô dung lượng lớn (VD: 60 MB -> ~360 KB) để nhúng trực tiếp vào trong `.EXE`,
+      giúp khách hàng dù chỉ copy mỗi file `.EXE` ra Desktop vẫn có đầy đủ 100% giọng được cấp và nạp cực nhanh.
+    - Tự động fallback về thư viện chuẩn `wave` khi chạy trên môi trường CI không cài `soundfile`/`numpy`.
+    """
+    try:
+        import soundfile as _sf
+
+        if __package__ in (None, ""):
+            from app.audio_dsp import clean_and_trim_reference, load_mono_waveform
+            from app.config import DEFAULT_SAMPLE_RATE
+        else:
+            from .audio_dsp import clean_and_trim_reference, load_mono_waveform
+            from .config import DEFAULT_SAMPLE_RATE
+
+        mono = load_mono_waveform(src_wav_path, target_sr=DEFAULT_SAMPLE_RATE)
+        trimmed = clean_and_trim_reference(mono, sr=DEFAULT_SAMPLE_RATE, apply_denoise=True, max_dur=9.5)
+        buf = io.BytesIO()
+        _sf.write(buf, trimmed, DEFAULT_SAMPLE_RATE, format="WAV", subtype="PCM_16")
+        data = buf.getvalue()
+        if len(data) > 256:
+            return data
+    except Exception:
+        pass
+
+    try:
+        if os.path.getsize(src_wav_path) <= 1_200_000:
+            with open(src_wav_path, "rb") as rf:
+                return rf.read()
+        with wave.open(src_wav_path, "rb") as wf:
+            params = wf.getparams()
+            max_frames = min(params.nframes, int(max(1, params.framerate) * 10))
+            frames = wf.readframes(max_frames)
+        out_buf = io.BytesIO()
+        with wave.open(out_buf, "wb") as out_wf:
+            out_wf.setnchannels(params.nchannels)
+            out_wf.setsampwidth(params.sampwidth)
+            out_wf.setframerate(params.framerate)
+            out_wf.writeframes(frames)
+        return out_buf.getvalue()
+    except Exception:
+        with open(src_wav_path, "rb") as rf:
+            return rf.read()
+
+
 def _build_encrypted_core_pak(
     mode_clean: str,
     demo_profiles_out: Dict[str, Dict],
+    bundled_wavs_bytes: Optional[Dict[str, bytes]] = None,
 ) -> Tuple[bytes, bytes, bytes]:
     """
     Biên dịch toàn bộ Backend (`app/*.py`, loại bỏ `packager.py`) + Giao diện (`frontend/dist`)
@@ -283,10 +394,16 @@ def _build_encrypted_core_pak(
             with open(full_p, "rb") as f:
                 assets_payload[rel_p] = base64.b64encode(f.read()).decode("ascii")
 
+    bundled_wavs_b64: Dict[str, str] = {}
+    for wfn, wbytes in (bundled_wavs_bytes or {}).items():
+        if wfn and wbytes:
+            bundled_wavs_b64[os.path.basename(wfn)] = base64.b64encode(wbytes).decode("ascii")
+
     vault_obj = {
         "edition": mode_clean,
         "modules": modules_payload,
         "assets": assets_payload,
+        "bundled_wavs": bundled_wavs_b64,
         "defaults": {
             "demo_profiles": demo_profiles_out,
             "pronunciation_dict": {"entries": DEFAULT_PRONUNCIATION_ENTRIES},
@@ -1023,8 +1140,8 @@ namespace ChaoStudioStandalone
                 if (RunCmd(venvPy, "-m pip install omnivoice", _runtimeDir, 72, 86) != 0)
                 {{ Fail(); return; }}
 
-                // Tải sẵn & xác thực trọn bộ mô hình AI + thư viện ngay trong bước cài đặt để vào phần mềm là dùng được ngay
-                string warmCode = "-c \"import uvicorn, fastapi, webview, torch, omnivoice; from huggingface_hub import snapshot_download; snapshot_download('k2-fsa/OmniVoice'); snapshot_download('openai/whisper-large-v3-turbo'); print('READY_OK')\"";
+                // Tải sẵn & xác thực lõi tổng hợp giọng AI ngay trong bước cài đặt (mô hình bóc băng phụ tải an toàn không chặn khởi động)
+                string warmCode = "-c \"import uvicorn, fastapi, webview, torch, omnivoice; from huggingface_hub import snapshot_download; snapshot_download('k2-fsa/OmniVoice'); exec('try:\\n snapshot_download(\\'openai/whisper-large-v3-turbo\\')\\nexcept Exception:\\n pass'); print('READY_OK')\"";
                 if (RunCmd(venvPy, warmCode, _runtimeDir, 86, 98) != 0)
                 {{ Fail(); return; }}
 
@@ -1419,9 +1536,24 @@ namespace ChaoStudioStandalone
             {{
                 string pyCheck = ResolvePythonExe(runtimeDir, appRoot);
                 if (pyCheck == null) Environment.Exit(2);
-                using (Process p = SpawnInMemoryVaultProcess(pyCheck, appRoot, icoPath, port, "desktop_server"))
+                IntPtr hCheckJob = NativeWin32.CreateKillOnCloseJob();
+                try
                 {{
-                    p.WaitForExit();
+                    using (Process p = SpawnInMemoryVaultProcess(pyCheck, appRoot, icoPath, port, "desktop_server"))
+                    {{
+                        if (hCheckJob != IntPtr.Zero && p != null)
+                        {{
+                            try {{ NativeWin32.AssignProcessToJobObject(hCheckJob, p.Handle); }} catch {{ }}
+                        }}
+                        if (p != null) p.WaitForExit();
+                    }}
+                }}
+                finally
+                {{
+                    if (hCheckJob != IntPtr.Zero)
+                    {{
+                        try {{ NativeWin32.CloseHandle(hCheckJob); }} catch {{ }}
+                    }}
                 }}
                 return;
             }}
@@ -1512,6 +1644,7 @@ def _compile_standalone_customer_exe(
     mode_clean: str,
     demo_profiles_out: Dict[str, Dict],
     out_exe_path: str,
+    bundled_wavs_bytes: Optional[Dict[str, bytes]] = None,
 ) -> None:
     """Biên dịch file `.EXE` độc lập nhúng toàn bộ gói lõi đã mã hóa 256-bit `core.pak`."""
     if not os.path.isfile(CSC_COMPILER_PATH):
@@ -1519,7 +1652,11 @@ def _compile_standalone_customer_exe(
             "Không tìm thấy trình biên dịch hệ thống Windows (.NET Framework csc.exe)."
         )
 
-    pak_bytes, key_masked, mask32 = _build_encrypted_core_pak(mode_clean, demo_profiles_out)
+    pak_bytes, key_masked, mask32 = _build_encrypted_core_pak(
+        mode_clean,
+        demo_profiles_out,
+        bundled_wavs_bytes=bundled_wavs_bytes,
+    )
     boot_compressed = zlib.compress(IN_MEMORY_PYTHON_BOOTSTRAP.encode("utf-8"), level=9)
     bootstrap_b64 = base64.b64encode(boot_compressed).decode("ascii")
 
@@ -1646,21 +1783,25 @@ def build_commercial_package_zip(
         from .engine import voice_engine
         all_profiles = voice_engine.load_profiles()
     demo_profiles_out: Dict[str, Dict] = {}
-    demo_wav_files: set[str] = set()
+    demo_wav_bytes_map: Dict[str, bytes] = {}
 
     for pname, pdata in all_profiles.items():
         if pname not in wanted_names or not isinstance(pdata, dict):
             continue
         clean_emotions: Dict[str, str] = {}
         for emo_k, wav_fn in (pdata.get("emotions") or {}).items():
-            if wav_fn and os.path.isfile(os.path.join(SAMPLES_DIR, wav_fn)):
+            full_wav_p = os.path.join(SAMPLES_DIR, wav_fn) if wav_fn else ""
+            if wav_fn and os.path.isfile(full_wav_p):
                 clean_emotions[emo_k] = wav_fn
-                demo_wav_files.add(wav_fn)
+                if wav_fn not in demo_wav_bytes_map:
+                    demo_wav_bytes_map[wav_fn] = _build_compact_demo_wav_bytes(full_wav_p)
         if clean_emotions:
             demo_profiles_out[pname] = {
                 "emotions": clean_emotions,
                 "transcripts": dict(pdata.get("transcripts") or {}),
                 "category": pdata.get("category", ""),
+                "royalty_free": bool(pdata.get("royalty_free")),
+                "bundled_demo": True,
             }
 
     exe_arc_name = "ChaoStudio.exe" if is_desktop_pkg else "ChaoStudio_WebLAN.exe"
@@ -1672,23 +1813,23 @@ def build_commercial_package_zip(
             mode_clean=mode_clean,
             demo_profiles_out=demo_profiles_out,
             out_exe_path=compiled_exe_path,
+            bundled_wavs_bytes=demo_wav_bytes_map,
         )
 
         with zipfile.ZipFile(tmp_zip_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-            # CHỈ đóng gói duy nhất file thực thi .EXE độc lập đã mã hóa kín + Hướng dẫn ngắn gọn
+            # Đóng gói file thực thi .EXE độc lập đã nhúng sẵn lõi mã hóa + kho giọng mẫu rút gọn bên trong
             zf.write(compiled_exe_path, arcname=f"{root_arc}/{exe_arc_name}")
             zf.writestr(f"{root_arc}/README.md", readme_text.encode("utf-8"))
 
-            # Chỉ đính kèm file âm thanh mẫu Demo nếu Chủ sở hữu chủ động tích chọn tặng khách
-            if demo_wav_files:
+            if demo_wav_bytes_map:
                 zf.writestr(
                     f"{root_arc}/samples/profiles.json",
                     json.dumps(demo_profiles_out, ensure_ascii=False, indent=2).encode("utf-8"),
                 )
-                for wav_fn in sorted(demo_wav_files):
-                    zf.write(
-                        os.path.join(SAMPLES_DIR, wav_fn),
-                        arcname=f"{root_arc}/samples/{wav_fn}",
+                for wav_fn in sorted(demo_wav_bytes_map.keys()):
+                    zf.writestr(
+                        f"{root_arc}/samples/{wav_fn}",
+                        demo_wav_bytes_map[wav_fn],
                     )
 
     os.replace(tmp_zip_path, out_zip_path)
@@ -1720,7 +1861,7 @@ def build_ci_release_assets(version_tag: str, out_dir: str) -> Dict[str, str]:
 
     # Tự động đính kèm duy nhất các giọng mẫu Miễn Bản Quyền (`royalty_free: true`), tuyệt đối loại trừ giọng cá nhân
     ci_demo_profiles: Dict[str, Dict] = {}
-    ci_demo_wavs: set[str] = set()
+    ci_demo_wav_bytes: Dict[str, bytes] = {}
     prof_json_path = os.path.join(SAMPLES_DIR, "profiles.json")
     if os.path.isfile(prof_json_path):
         try:
@@ -1732,15 +1873,18 @@ def build_ci_release_assets(version_tag: str, out_dir: str) -> Dict[str, str]:
                         continue
                     clean_emos: Dict[str, str] = {}
                     for ek, wfn in (pdata.get("emotions") or {}).items():
-                        if wfn and os.path.isfile(os.path.join(SAMPLES_DIR, wfn)):
+                        full_wp = os.path.join(SAMPLES_DIR, wfn) if wfn else ""
+                        if wfn and os.path.isfile(full_wp):
                             clean_emos[ek] = wfn
-                            ci_demo_wavs.add(wfn)
+                            if wfn not in ci_demo_wav_bytes:
+                                ci_demo_wav_bytes[wfn] = _build_compact_demo_wav_bytes(full_wp)
                     if clean_emos:
                         ci_demo_profiles[pname] = {
                             "emotions": clean_emos,
                             "transcripts": dict(pdata.get("transcripts") or {}),
                             "category": pdata.get("category", ""),
                             "royalty_free": True,
+                            "bundled_demo": True,
                         }
         except Exception:
             pass
@@ -1758,20 +1902,21 @@ def build_ci_release_assets(version_tag: str, out_dir: str) -> Dict[str, str]:
                 mode_clean=mode_clean,
                 demo_profiles_out=ci_demo_profiles,
                 out_exe_path=exe_out,
+                bundled_wavs_bytes=ci_demo_wav_bytes,
             )
             zip_out = os.path.join(out_dir, zip_name)
             with zipfile.ZipFile(zip_out, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
                 zf.write(exe_out, arcname=f"{root_arc}/{exe_name}")
                 zf.writestr(f"{root_arc}/README.md", readme_txt.encode("utf-8"))
-                if ci_demo_wavs:
+                if ci_demo_wav_bytes:
                     zf.writestr(
                         f"{root_arc}/samples/profiles.json",
                         json.dumps(ci_demo_profiles, ensure_ascii=False, indent=2).encode("utf-8"),
                     )
-                    for wav_fn in sorted(ci_demo_wavs):
-                        zf.write(
-                            os.path.join(SAMPLES_DIR, wav_fn),
-                            arcname=f"{root_arc}/samples/{wav_fn}",
+                    for wav_fn in sorted(ci_demo_wav_bytes.keys()):
+                        zf.writestr(
+                            f"{root_arc}/samples/{wav_fn}",
+                            ci_demo_wav_bytes[wav_fn],
                         )
 
             with open(zip_out, "rb") as f:

@@ -182,6 +182,9 @@ export default function VoiceStudio() {
     connected: false,
     ready: false,
     loading: true,
+    init_stage: '',
+    error: '',
+    license: null,
     acceleration_mode: 'cpu',
     lan_allowed: true,
     deployment_mode: 'web_lan',
@@ -189,6 +192,7 @@ export default function VoiceStudio() {
     hardware_notice: '',
     cached_prompts: 0,
   });
+  const [isRetryingEngine, setIsRetryingEngine] = useState(false);
   const [isClearingCache, setIsClearingCache] = useState(false);
   const [cacheClearedDone, setCacheClearedDone] = useState(false);
 
@@ -416,7 +420,7 @@ export default function VoiceStudio() {
       const res = await apiFetch('/api/profiles');
       if (!res.ok) return false;
       const data = await res.json();
-      if (data.profiles) {
+      if (data && typeof data.profiles === 'object' && data.profiles !== null) {
         setProfiles(data.profiles);
         const keys = Object.keys(data.profiles);
         if (preferredSelectedName && data.profiles[preferredSelectedName]) {
@@ -424,7 +428,7 @@ export default function VoiceStudio() {
         } else {
           setSelectedProfile((prev) => (prev && data.profiles[prev] ? prev : keys[0] || ''));
         }
-        return true;
+        return keys.length > 0;
       }
     } catch {
       // ignore
@@ -441,6 +445,9 @@ export default function VoiceStudio() {
         connected: true,
         ready: Boolean(data.ready),
         loading: Boolean(data.loading),
+        init_stage: data.init_stage || '',
+        error: data.error || '',
+        license: data.license || null,
         acceleration_mode: data.acceleration_mode || 'cpu',
         lan_allowed: data.lan_allowed !== false,
         deployment_mode: data.deployment_mode || 'web_lan',
@@ -454,6 +461,35 @@ export default function VoiceStudio() {
       return false;
     }
   }, []);
+
+  const handleRetryEngine = useCallback(async () => {
+    if (isRetryingEngine) return;
+    setIsRetryingEngine(true);
+    setServerStatus((prev) => ({
+      ...prev,
+      loading: true,
+      error: '',
+      init_stage: 'Đang nạp lại động cơ giọng nói AI...',
+    }));
+    try {
+      await apiFetch('/api/engine/retry', { method: 'POST' });
+      await Promise.all([fetchStatus(), fetchProfiles()]);
+    } catch {
+      // ignore
+    } finally {
+      setIsRetryingEngine(false);
+    }
+  }, [isRetryingEngine, fetchStatus, fetchProfiles]);
+
+  useEffect(() => {
+    const onLicenseChanged = () => {
+      fetchStatus();
+      fetchProfiles();
+      fetchHistory();
+    };
+    window.addEventListener('chaostudio-license-updated', onLicenseChanged);
+    return () => window.removeEventListener('chaostudio-license-updated', onLicenseChanged);
+  }, [fetchStatus, fetchProfiles, fetchHistory]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1076,6 +1112,8 @@ export default function VoiceStudio() {
         cacheClearedDone={cacheClearedDone}
         onOpenHistory={handleOpenHistoryDrawer}
         historyCount={jobsHistory.length}
+        onRetryEngine={handleRetryEngine}
+        isRetryingEngine={isRetryingEngine}
       />
 
       <JobHistoryDrawer
@@ -1126,6 +1164,7 @@ export default function VoiceStudio() {
               fetchStatus();
             }}
             connected={serverStatus.connected}
+            licenseInfo={serverStatus.license}
           />
 
           {/* BƯỚC 2: Soạn Kịch Bản (Gộp 1 file / Tách dòng / Hội thoại Đa Vai / Khớp Phụ đề .SRT) */}

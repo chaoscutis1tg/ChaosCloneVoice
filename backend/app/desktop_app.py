@@ -63,24 +63,32 @@ def _configure_loopback_proxy_bypass() -> None:
 
 
 def _ensure_gui_stdio_safe(log_filename: str = "desktop_app.log") -> None:
-    """Chuyển hướng an toàn `stdout`/`stderr` vào file log nếu chạy ở chế độ ẩn cửa sổ CMD."""
+    """Chuyển hướng an toàn `stdout`/`stderr` vào file log khi chạy ngầm không có cửa sổ Console."""
     os.makedirs(LOGS_DIR, exist_ok=True)
     log_file = os.path.join(LOGS_DIR, log_filename)
-    need_stdout = sys.stdout is None
-    need_stderr = sys.stderr is None
-    if not need_stdout:
+
+    def _is_stream_usable(st) -> bool:
+        if st is None:
+            return False
         try:
-            sys.stdout.fileno()
+            fd = st.fileno()
+            if os.name == "nt":
+                import msvcrt
+
+                h = msvcrt.get_osfhandle(fd)
+                if h in (0, -1, -2):
+                    return False
+            st.write("")
+            st.flush()
+            return True
         except Exception:
-            need_stdout = True
-    if not need_stderr:
-        try:
-            sys.stderr.fileno()
-        except Exception:
-            need_stderr = True
+            return False
+
+    need_stdout = not _is_stream_usable(sys.stdout)
+    need_stderr = not _is_stream_usable(sys.stderr)
 
     if need_stdout or need_stderr:
-        stream = open(log_file, "a", encoding="utf-8", buffering=1)
+        stream = open(log_file, "a", encoding="utf-8", errors="replace", buffering=1)
         if need_stdout:
             sys.stdout = stream
         if need_stderr:

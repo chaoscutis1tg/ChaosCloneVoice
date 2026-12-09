@@ -58,6 +58,7 @@ export default function VoiceSelector({
   onTranscriptSaved,
   onProfilesMutated,
   connected,
+  licenseInfo,
 }) {
   const fileInputRef = useRef(null);
   const profileKeys = Object.keys(profiles);
@@ -402,8 +403,25 @@ export default function VoiceSelector({
 
           <div className="responsive-2col" style={{ gap: '0.6rem' }}>
             <div>
-              <label className="field-label">Nhân vật ({filteredProfileKeys.length})</label>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.35rem' }}>
+                <label className="field-label" style={{ marginBottom: 0 }}>
+                  Nhân vật ({filteredProfileKeys.length})
+                </label>
+                {licenseInfo?.allowed_voices_mode === 'selected' && (
+                  <span
+                    style={{
+                      fontSize: '0.66rem',
+                      color: '#5eead4',
+                      fontWeight: 600,
+                    }}
+                    title="Danh sách giọng đã được mở theo phạm vi phân quyền của License Key hiện tại"
+                  >
+                    Theo quyền Key ({profileKeys.length})
+                  </span>
+                )}
+              </div>
               <select
+                style={{ marginTop: '0.26rem' }}
                 value={filteredProfileKeys.includes(selectedProfile) ? selectedProfile : (filteredProfileKeys[0] || '')}
                 onChange={(e) => {
                   const nextProf = e.target.value;
@@ -460,6 +478,46 @@ export default function VoiceSelector({
               </select>
             </div>
           </div>
+
+          {profileKeys.length === 0 && connected && (
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.45rem',
+                padding: '0.65rem 0.78rem',
+                borderRadius: '9px',
+                background: 'rgba(14, 165, 233, 0.09)',
+                border: '1px solid rgba(56, 189, 248, 0.28)',
+                fontSize: '0.75rem',
+                color: '#cbd5e1',
+                lineHeight: 1.48,
+              }}
+            >
+              <span>
+                {licenseInfo?.allowed_voices_mode === 'selected' && (licenseInfo?.allowed_voices?.length || 0) > 0
+                  ? `Key của bạn được cấp quyền giọng (${licenseInfo.allowed_voices.join(', ')}), nhưng gói cài hiện tại chưa đính kèm file mẫu của giọng này. Bạn có thể liên hệ Admin gửi bản cài mới nhất hoặc tự thêm giọng riêng ngay bên dưới.`
+                  : 'Kho giọng mẫu hiện đang trống. Hãy bấm nút bên dưới để tải file ghi âm (.WAV/.MP3) hoặc thu trực tiếp bằng Micro của bạn.'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsCreatingProfile(true)}
+                className="btn-secondary"
+                style={{
+                  alignSelf: 'flex-start',
+                  padding: '0.32rem 0.75rem',
+                  fontSize: '0.74rem',
+                  borderColor: 'rgba(45, 212, 191, 0.5)',
+                  background: 'rgba(20, 184, 166, 0.18)',
+                  color: '#f0fdfa',
+                  fontWeight: 600,
+                }}
+              >
+                <UploadCloud size={13} color="#5eead4" />
+                <span>+ Tải file / Thu Micro giọng mới ngay</span>
+              </button>
+            </div>
+          )}
 
           {selectedProfile && (
             <div style={{ display: 'grid', gridTemplateColumns: '1fr auto auto', gap: '0.42rem' }}>
