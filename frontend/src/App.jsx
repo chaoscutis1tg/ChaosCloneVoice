@@ -13,6 +13,7 @@
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import DashboardLayout from './layouts/DashboardLayout';
 import VoiceStudio from './pages/VoiceStudio';
+import VoiceChanger from './pages/VoiceChanger';
 import Settings from './pages/Settings';
 import './index.css';
 
@@ -22,6 +23,7 @@ export default function App() {
       <DashboardLayout>
         <Routes>
           <Route path="/" element={<VoiceStudio />} />
+          <Route path="/voice-changer" element={<VoiceChanger />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/seller" element={<Navigate to="/" replace />} />
           <Route path="*" element={<Navigate to="/" replace />} />

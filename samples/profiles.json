@@ -3,19 +3,28 @@
     "emotions": {
       "normal": "Thanh_Lương_normal.wav"
     },
-    "category": ""
+    "category": "",
+    "transcripts": {
+      "normal": "Nhân vật mở màn vai cực cuốn tối nay đã sẵn sàng. Một tràng pháo tay cho Thanh Ngân cùng ca khúc Thanh Ngân ca nào."
+    }
   },
   "Độ Mixi": {
     "emotions": {
       "normal": "Độ_Mixi_normal.wav"
     },
-    "category": ""
+    "category": "",
+    "transcripts": {
+      "normal": "Alo Công à em, dạo này anh thấy em hơi ốm yếu đấy, có muốn anh tặng vài hộp khô gà đè tem, à không khô gà loại một ăn vỗ béo không em?"
+    }
   },
   "Ông già nghiêm túc": {
     "emotions": {
       "normal": "Ông_già_nghiêm_túc_normal.wav"
     },
-    "category": ""
+    "category": "",
+    "transcripts": {
+      "normal": "Tên nghe khá lớn, ngươi đến thi kén rể hay đến lập nước thế?"
+    }
   },
   "NPC trọng tài": {
     "emotions": {
@@ -30,151 +39,226 @@
     "emotions": {
       "normal": "Hồ_Chí_Minh_normal.wav"
     },
-    "category": ""
+    "category": "",
+    "transcripts": {
+      "normal": "Hỡi đồng bào cả nước, tất cả mọi người đều sinh ra có quyền bình đẳng."
+    }
   },
   "Ngọc Hoa": {
     "emotions": {
       "normal": "Ngọc_Hoa_normal.wav"
     },
-    "category": "historical"
+    "category": "historical",
+    "transcripts": {
+      "normal": "Nếu hai người muốn giúp dân thì phải nghe theo ý kiến ta, không phải cứ thể hiện sức mạnh với phép thuật là tốt."
+    }
   },
   "Thủy tinh": {
     "emotions": {
       "normal": "Thủy_tinh_normal.wav"
     },
-    "category": "historical"
+    "category": "historical",
+    "transcripts": {
+      "normal": "Các ngươi đã đi tìm lễ vật đến đâu rồi? Có chuyện gì mà ngươi chạy vội vàng thế? Các ngươi cứ tiếp tục tìm kiếm cho ta."
+    }
   },
   "Dẫn chuyện": {
     "emotions": {
       "normal": "Dẫn_chuyện_normal.wav"
     },
-    "category": "narrator"
+    "category": "narrator",
+    "transcripts": {
+      "normal": "Và tạo nên một câu chuyện được lưu truyền hàng ngàn năm qua, về một tình bạn."
+    }
   },
   "Minh Hùng": {
     "emotions": {
       "normal": "Minh_Hùng_normal.wav"
     },
-    "category": ""
+    "category": "",
+    "transcripts": {
+      "normal": "Họ đang nắm giữ hơn hai mươi phần trăm giải Nobel, kiểm soát một tỷ lệ khổng lồ của nền kinh tế toàn cầu và từ hàng nghìn năm nay."
+    }
   },
   "Vua Hùng": {
     "emotions": {
       "normal": "Vua_Hùng_normal.wav"
     },
-    "category": "historical"
+    "category": "historical",
+    "transcripts": {
+      "normal": "Ta chỉ đặt thử thách xem ai mới là người được chọn. Ta không muốn con bé bị nước mang đi xa."
+    }
   },
   "Mẫu hậu": {
     "emotions": {
       "normal": "Mẫu_hậu_normal.wav"
     },
-    "category": "historical"
+    "category": "historical",
+    "transcripts": {
+      "normal": "Thì nó phải rời xa chúng ta, xa đất liền, người còn nhớ con bé đã từng gặp nguy với nước chứ?"
+    }
   },
   "Anh Núi": {
     "emotions": {
       "normal": "Anh_Núi_normal.wav"
     },
-    "category": ""
+    "category": "",
+    "transcripts": {
+      "normal": "Ta biết ngươi, ngươi được lắm. Biết Thủy Tinh là một vị thần mà ngươi vẫn dám đánh tay đôi với hắn."
+    }
   },
   "Thục Phán": {
     "emotions": {
       "normal": "Thục_Phán_normal.wav"
     },
-    "category": "historical"
+    "category": "historical",
+    "transcripts": {
+      "normal": "Ta đã thấy hậu quả rất nghiêm trọng. Nếu hai vị thần không kiểm soát được sức mạnh, thì một lần nữa, dân chúng sẽ lầm than."
+    }
   },
   "Nồi Hầu": {
     "emotions": {
       "normal": "Nồi_Hầu_normal.wav"
     },
-    "category": ""
+    "category": "",
+    "transcripts": {
+      "normal": "Để xem hôm nay các người trốn như nào. Bà già kia thế có biết hôm nay ngày bao nhiêu rồi không? Còn chưa đóng tiền cho ta."
+    }
   },
   "Dẫn chuyện 2": {
     "emotions": {
       "normal": "Dẫn_chuyện_2_normal.wav"
     },
-    "category": "narrator"
+    "category": "narrator",
+    "transcripts": {
+      "normal": "Thế kỷ thứ ba trước Công Nguyên, đất nước Văn Lang suy yếu phải nhiều lần đối diện với thiên tai và sự xâm lược từ các nước phương Bắc."
+    }
   },
   "Sứ giả": {
     "emotions": {
       "normal": "Sứ_giả_normal.wav"
     },
-    "category": "historical"
+    "category": "historical",
+    "transcripts": {
+      "normal": "Muôn tâu bệ hạ, quân Âu Lạc hiện tại rất hùng mạnh, lại thêm thành Cổ Loa kiên cố, việc cứng chọi cứng lúc này thật quá mạo hiểm."
+    }
   },
   "Triệu Đà": {
     "emotions": {
       "normal": "Triệu_Đà_normal.wav"
     },
-    "category": "historical"
+    "category": "historical",
+    "transcripts": {
+      "normal": "Được, quả nhân sẽ thôn tính Âu Lạc, trả thù cho nàng."
+    }
   },
   "Mỵ Châu": {
     "emotions": {
       "normal": "Mỵ_Châu_normal.wav"
     },
-    "category": "historical"
+    "category": "historical",
+    "transcripts": {
+      "normal": "Có lẽ chúng ta nên bắt đầu tin tưởng nhau rồi đó. Muội chưa từng nghĩ đến ngày này."
+    }
   },
   "Trọng Thủy": {
     "emotions": {
       "normal": "Trọng_Thủy_normal.wav"
     },
-    "category": "historical"
+    "category": "historical",
+    "transcripts": {
+      "normal": "Nàng nhớ phải mang chiếc áo đó bên mình nhé. Nhờ có nó mà ta sẽ tìm được nàng, dù cho nàng có đi đâu chăng nữa. Dạ vâng, thưa phu quân."
+    }
   },
   "Triệu Hồ": {
     "emotions": {
       "normal": "Triệu_Hồ_normal.wav"
     },
-    "category": ""
+    "category": "",
+    "transcripts": {
+      "normal": "Bẩm bệ hạ, con Triệu Hồ xin được nhận trọng trách này. Bệ hạ anh minh, Triệu quốc phồn thịnh."
+    }
   },
   "Lạc Long Quân": {
     "emotions": {
       "normal": "Lạc_Long_Quân_normal.wav"
     },
-    "category": "historical"
+    "category": "historical",
+    "transcripts": {
+      "normal": "Nàng không hỏi họ là người ở đâu, tên gì, thuộc bộ tộc nào mà vẫn chữa bệnh cho họ sao?"
+    }
   },
   "Lạc Long Quân 2": {
     "emotions": {
       "normal": "Lạc_Long_Quân_2_normal.wav"
     },
-    "category": "historical"
+    "category": "historical",
+    "transcripts": {
+      "normal": "Ta chỉ đuổi một thứ không thuộc về nơi này."
+    }
   },
   "Âu Cơ": {
     "emotions": {
       "normal": "Âu_Cơ_normal.wav"
     },
-    "category": "historical"
+    "category": "historical",
+    "transcripts": {
+      "normal": "Người vừa làm gì vậy?"
+    }
   },
   "Hắc Long": {
     "emotions": {
       "normal": "Hắc_Long_normal.wav"
     },
-    "category": "historical"
+    "category": "historical",
+    "transcripts": {
+      "normal": "Lạc Long Quân là người phàm sao? Ta đến chỉ muốn nhìn xem tận mắt, điều mà khiến cho thiên đình phải tranh cãi suốt thời gian qua."
+    }
   },
   "Kim Quý": {
     "emotions": {
       "normal": "Kim_Quý_normal.wav"
     },
-    "category": ""
+    "category": "",
+    "transcripts": {
+      "normal": "Hồ Ly khơi dậy tham vọng của Vua Ân, Mộc Tinh mở đường rừng núi, Ngư Tinh dẫn lối sông nước."
+    }
   },
   "Âu Cơ 2": {
     "emotions": {
       "normal": "Âu_Cơ_2_normal.wav"
     },
-    "category": "historical"
+    "category": "historical",
+    "transcripts": {
+      "normal": "Chàng đang muốn giúp đỡ các con mà không muốn phá luật, vậy thì đừng tới nhân gian như một vị thần."
+    }
   },
   "Vua Ân": {
     "emotions": {
       "normal": "Vua_Ân_normal.wav"
     },
-    "category": "historical"
+    "category": "historical",
+    "transcripts": {
+      "normal": "Ngươi có biết kết cục của kẻ phản bội là gì không? Khi trời sáng, ngươi sẽ bị giết để tế trời."
+    }
   },
   "Giọng nữ khỏe": {
     "emotions": {
       "surprised": "Giọng_nữ_khỏe_surprised.wav"
     },
-    "category": ""
+    "category": "",
+    "transcripts": {
+      "surprised": "Mọi người cố gắng lên! Chỉ cần ngăn bọn chúng lại, không cho bọn chúng tiếp tục đi đường lớn, chúng ta mới có cơ hội!"
+    }
   },
   "Ce Thắm": {
     "emotions": {
       "normal": "Ce_Thắm_normal.wav"
     },
-    "category": ""
+    "category": "",
+    "transcripts": {
+      "normal": "Xin được hân hạnh chào mừng toàn thể quý vị đã đến với chương trình workshop Mầm Sống Khai Sinh ngày hôm nay."
+    }
   },
   "Adam - Trầm Ấm (Nam Bắc)": {
     "emotions": {

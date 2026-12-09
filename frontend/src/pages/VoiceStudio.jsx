@@ -8,6 +8,7 @@
  */
 
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   LayoutList,
   Users,
@@ -78,6 +79,7 @@ const PRESET_CONFIG_MAP = {
 
 export default function VoiceStudio() {
   const { theme } = useChaoTheme();
+  const navigate = useNavigate();
   const initialPrefs = loadStudioPreferences();
   const basePresetCfg = PRESET_CONFIG_MAP[initialPrefs.defaultPreset] || PRESET_CONFIG_MAP.natural;
 
@@ -1316,6 +1318,23 @@ export default function VoiceStudio() {
                     <ChaoIcon name="audio-import" width={15} decorative />
                   )}
                   <span>{isTranscribingAudio ? 'Đang tách lời...' : 'Tách lời từ Audio'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigate('/voice-changer')}
+                  disabled={isJobRunning}
+                  className="btn-secondary"
+                  style={{
+                    padding: '0.3rem 0.68rem',
+                    minHeight: '34px',
+                    fontSize: '0.76rem',
+                    color: 'var(--cs-primary-ink)',
+                  }}
+                  title="Mở trạm Biến đổi từ giọng này sang giọng khác & phong cách diễn xuất khác (1 chạm)"
+                >
+                  <ChaoIcon name="voice-clone" width={15} decorative />
+                  <span>Đổi Giọng & Style</span>
                 </button>
 
                 <input

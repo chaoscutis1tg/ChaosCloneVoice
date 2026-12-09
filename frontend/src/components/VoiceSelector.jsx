@@ -255,7 +255,8 @@ export default function VoiceSelector({
   const hasSavedTranscript = Boolean(
     selectedProfile &&
       (profiles[selectedProfile]?.transcripts?.[selectedEmotion] ||
-        profiles[selectedProfile]?.transcripts?.normal)
+        profiles[selectedProfile]?.transcripts?.normal ||
+        Object.values(profiles[selectedProfile]?.transcripts || {}).some(Boolean))
   );
 
   const emotionCountForSelected = selectedProfile

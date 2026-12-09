@@ -53,6 +53,63 @@ export const EMOTION_OPTIONS = [
   { id: 'whisper', label: 'Thì thầm • Tâm tình', shortLabel: 'Thì thầm' },
 ];
 
+export const VOICE_STYLE_PRESET_OPTIONS = [
+  {
+    id: 'keep_natural',
+    label: 'Tự nhiên gốc',
+    badge: 'Phòng thu',
+    description: 'Trong trẻo, mượt mà và trung thực 100% theo màu giọng đích',
+  },
+  {
+    id: 'movie_recap',
+    label: 'Thuyết minh Phim',
+    badge: 'Review kịch tính',
+    description: 'Tiết tấu cuốn hút, dày giọng phát thanh chuẩn kênh Review Phim',
+  },
+  {
+    id: 'podcast_warm',
+    label: 'Podcast Đêm khuya',
+    badge: 'Trầm ấm • Sâu lắng',
+    description: 'Nhịp đọc chậm rãi, ấm áp, giàu chiều sâu tâm sự',
+  },
+  {
+    id: 'news_anchor',
+    label: 'Phát thanh viên',
+    badge: 'Tin tức chuẩn mực',
+    description: 'Phát âm đĩnh đạc, rõ nét từng chữ, cân bằng phát sóng',
+  },
+  {
+    id: 'epic_historical',
+    label: 'Cổ trang • Sử thi',
+    badge: 'Hào hùng',
+    description: 'Khí thế uy nghiêm, đanh thép kết hợp không gian vang sử thi',
+  },
+  {
+    id: 'happy_commercial',
+    label: 'Quảng cáo • TVC',
+    badge: 'Tươi sáng',
+    description: 'Giọng tươi vui, hào hứng, tiết tấu năng lượng cao',
+  },
+  {
+    id: 'emotional_drama',
+    label: 'Tự sự Xúc động',
+    badge: 'Nghẹn ngào',
+    description: 'Nhịp đọc sâu lắng, rung cảm xúc tự nhiên cho cảnh tâm trạng',
+  },
+  {
+    id: 'mystery_whisper',
+    label: 'Thì thầm Bí ẩn',
+    badge: 'Kể chuyện đêm',
+    description: 'Hơi thở cận mic nhỏ nhẹ, hồi hộp cho truyện trinh thám / bí ẩn',
+  },
+  {
+    id: 'radio_comms',
+    label: 'Bộ đàm Radio',
+    badge: 'Tác chiến',
+    description: 'Màu âm bộ đàm dải hẹp kết hợp giọng nói dứt khoát cho phim / game',
+  },
+];
+
 // Xóa bỏ khóa cấu hình API thủ công cũ (nếu từng lưu nhầm gây kẹt kết nối)
 try {
   localStorage.removeItem(LEGACY_API_KEY);

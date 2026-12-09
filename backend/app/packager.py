@@ -288,7 +288,7 @@ def _build_compact_demo_wav_bytes(src_wav_path: str) -> bytes:
         cache_dir = os.path.join(EXPORTS_DIR, ".compact_wav_cache")
         os.makedirs(cache_dir, exist_ok=True)
         cache_key = hashlib.sha256(
-            f"v2:{os.path.basename(src_wav_path)}:{st.st_size}:{st.st_mtime_ns}".encode("utf-8")
+            f"v4:{os.path.basename(src_wav_path)}:{st.st_size}:{st.st_mtime_ns}".encode("utf-8")
         ).hexdigest()[:24]
         cache_file = os.path.join(cache_dir, f"{cache_key}.wav")
         if os.path.isfile(cache_file) and os.path.getsize(cache_file) > 256:
@@ -302,13 +302,19 @@ def _build_compact_demo_wav_bytes(src_wav_path: str) -> bytes:
 
         if __package__ in (None, ""):
             from app.audio_dsp import clean_and_trim_reference, load_mono_waveform
-            from app.config import DEFAULT_SAMPLE_RATE
+            from app.config import DEFAULT_SAMPLE_RATE, REF_MAX_DURATION_SEC
         else:
             from .audio_dsp import clean_and_trim_reference, load_mono_waveform
-            from .config import DEFAULT_SAMPLE_RATE
+            from .config import DEFAULT_SAMPLE_RATE, REF_MAX_DURATION_SEC
 
         mono = load_mono_waveform(src_wav_path, target_sr=DEFAULT_SAMPLE_RATE)
-        trimmed = clean_and_trim_reference(mono, sr=DEFAULT_SAMPLE_RATE, apply_denoise=True, max_dur=9.5)
+        # Nếu file mẫu đã được chuẩn hóa gọn (<= 11.5s), giữ nguyên vẹn 100% để khớp từng mili-giây với lời mẫu gốc
+        if 0 < len(mono) <= int(11.5 * DEFAULT_SAMPLE_RATE):
+            trimmed = mono
+        else:
+            trimmed = clean_and_trim_reference(
+                mono, sr=DEFAULT_SAMPLE_RATE, apply_denoise=True, max_dur=REF_MAX_DURATION_SEC
+            )
         buf = io.BytesIO()
         _sf.write(buf, trimmed, DEFAULT_SAMPLE_RATE, format="WAV", subtype="PCM_16")
         data = buf.getvalue()

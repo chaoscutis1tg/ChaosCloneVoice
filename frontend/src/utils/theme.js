@@ -95,3 +95,4 @@ export function useChaoTheme() {
 
   return { theme, isDark: theme === 'dark', setTheme, toggleTheme };
 }
+

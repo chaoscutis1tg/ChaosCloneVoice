@@ -1129,14 +1129,18 @@ def postprocess_generated_audio(
 # ==============================================================================
 
 
-def trim_clause_edges(wav_1d: np.ndarray, sr: int = DEFAULT_SAMPLE_RATE) -> np.ndarray:
+def trim_clause_edges(
+    wav_1d: np.ndarray,
+    sr: int = DEFAULT_SAMPLE_RATE,
+    expected_max_sec: Optional[float] = None,
+) -> np.ndarray:
     """
-    Bộ lọc Đảo Tiếng Nói Chính & Diệt Tạp Âm Mồi Đầu/Cuối Câu (Connected Speech Island & Pre-Onset Artifact Eliminator):
+    Bộ lọc Đảo Tiếng Nói Chính & Diệt Tạp Âm / Ảo Giác Đuôi Câu (Connected Speech Island & Tail Hallucination Guard):
     1. Phân tích năng lượng trên dải tần thoại thực (135 Hz – 4,800 Hz) theo khung 10ms.
     2. Nhóm các âm tiết thành các 'đảo âm thanh' (nối qua khoảng ngắt phụ âm < 80ms để bảo vệ trọn vẹn
        phụ âm đầu Tiếng Việt như 'Ch', 'Kh', 'Th', 'Ph', 'S', 'Tr').
-    3. Tự động phát hiện và CẮT BỎ HOÀN TOÀN các đảo tạp âm mồi/lầm bầm nhỏ nằm tách rời ở đầu hoặc cuối câu
-       (hiện tượng rò biên đầu câu 0.00s–0.35s rồi nghỉ dài mới vào tiếng nói thật).
+    3. Tự động phát hiện và CẮT BỎ HOÀN TOÀN các đảo tạp âm mồi ở đầu câu hoặc đảo ảo giác dư thừa
+       tách rời sau khoảng nghỉ dài ở cuối câu.
     4. Thu gọn mượt các khoảng nghỉ chết giữa câu (> 330ms) bằng Raised-Cosine Cross-fade 16ms.
     """
     wav = np.asarray(wav_1d, dtype=np.float32).squeeze()
@@ -1198,15 +1202,27 @@ def trim_clause_edges(wav_1d: np.ndarray, sr: int = DEFAULT_SAMPLE_RATE) -> np.n
                     else:
                         break
 
-                # Cắt bỏ đảo tạp âm thừa ở CUỐI câu (tách rời >= 130ms sau từ cuối và năng lượng nhỏ)
+                # Cắt bỏ đảo tạp âm thừa hoặc câu ảo giác tự bịa ở CUỐI câu:
+                # - Đảo tạp âm nhỏ: tách rời >= 130ms sau từ cuối và năng lượng nhỏ.
+                # - Đảo ảo giác sau khi đã đọc xong câu (VD: câu phụ tự bịa sau khoảng lặng >= 300ms khi thời lượng trước đó đã đủ).
                 while len(islands) >= 2:
                     tail_s, tail_e = islands[-1]
                     _, prev_e = islands[-2]
                     gap_ms = (tail_s - prev_e) * 10.0
                     tail_dur_s = (tail_e - tail_s) * 0.010
+                    body_dur_s = (prev_e - islands[0][0]) * 0.010
                     tail_peak = float(np.max(frms[tail_s:tail_e]))
                     core_peak = float(np.max(frms[islands[0][0] : prev_e]))
-                    if gap_ms >= 130.0 and tail_dur_s <= 0.45 and tail_peak < core_peak * 0.38:
+                    is_weak_tail_artifact = (
+                        gap_ms >= 130.0 and tail_dur_s <= 0.48 and tail_peak < core_peak * 0.40
+                    )
+                    is_detached_post_sentence_hallucination = (
+                        expected_max_sec is not None
+                        and gap_ms >= 300.0
+                        and body_dur_s >= max(0.45, expected_max_sec * 0.62)
+                        and ((tail_e - islands[0][0]) * 0.010) > expected_max_sec * 0.92
+                    )
+                    if is_weak_tail_artifact or is_detached_post_sentence_hallucination:
                         islands.pop()
                     else:
                         break

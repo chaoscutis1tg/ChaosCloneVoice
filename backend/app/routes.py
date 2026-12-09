@@ -44,6 +44,7 @@ from .config import (
     PRODUCTION_DESKTOP_DIR,
     PRODUCTION_WEB_LAN_DIR,
     SAMPLES_DIR,
+    VOICE_STYLE_PRESETS,
     get_deployment_mode,
 )
 from .engine import voice_engine
@@ -569,7 +570,9 @@ def evaluate_uploaded_voice_sample(file: UploadFile = File(...)):
 @router.patch("/profiles/meta")
 def update_profile_meta(payload: ProfileMetaUpdatePayload):
     require_commercial_access()
-    if not is_voice_permitted_by_license(payload.old_name, voice_engine.load_profiles()):
+    lic_now = get_license_status()
+    voice_engine.sync_licensed_voices_from_vault(lic_now)
+    if not is_voice_permitted_by_license(payload.old_name, voice_engine.load_profiles(), lic_now):
         raise HTTPException(
             status_code=403,
             detail="Mã Bản Quyền hiện tại không bao gồm quyền chỉnh sửa giọng mẫu này.",
@@ -587,7 +590,9 @@ def delete_profile_endpoint(
     emotion: Optional[str] = Query(None),
 ):
     require_commercial_access()
-    if not is_voice_permitted_by_license(sample_name, voice_engine.load_profiles()):
+    lic_now = get_license_status()
+    voice_engine.sync_licensed_voices_from_vault(lic_now)
+    if not is_voice_permitted_by_license(sample_name, voice_engine.load_profiles(), lic_now):
         raise HTTPException(
             status_code=403,
             detail="Mã Bản Quyền hiện tại không bao gồm quyền thao tác trên giọng mẫu này.",
@@ -601,7 +606,9 @@ def get_or_detect_profile_transcript(
     emotion: str = Query("normal"),
 ):
     require_commercial_access()
-    if not is_voice_permitted_by_license(sample_name, voice_engine.load_profiles()):
+    lic_now = get_license_status()
+    voice_engine.sync_licensed_voices_from_vault(lic_now)
+    if not is_voice_permitted_by_license(sample_name, voice_engine.load_profiles(), lic_now):
         raise HTTPException(
             status_code=403,
             detail="Mã Bản Quyền hiện tại không bao gồm quyền sử dụng giọng mẫu này.",
@@ -612,7 +619,9 @@ def get_or_detect_profile_transcript(
 @router.put("/profiles/transcript")
 def save_profile_transcript(payload: TranscriptUpdatePayload):
     require_commercial_access()
-    if not is_voice_permitted_by_license(payload.sample_name, voice_engine.load_profiles()):
+    lic_now = get_license_status()
+    voice_engine.sync_licensed_voices_from_vault(lic_now)
+    if not is_voice_permitted_by_license(payload.sample_name, voice_engine.load_profiles(), lic_now):
         raise HTTPException(
             status_code=403,
             detail="Mã Bản Quyền hiện tại không bao gồm quyền chỉnh sửa giọng mẫu này.",
@@ -628,6 +637,7 @@ def save_profile_transcript(payload: TranscriptUpdatePayload):
 async def list_raw_samples(request: Request):
     require_commercial_access()
     lic_status = get_license_status(is_local_request=_is_loopback_request(request))
+    voice_engine.sync_licensed_voices_from_vault(lic_status)
     permitted = filter_profiles_by_license(voice_engine.load_profiles(), lic_status)
     allowed_files: set[str] = set()
     for pdata in permitted.values():
@@ -646,7 +656,9 @@ def get_reference_audio_preview(
     cleaned: bool = Query(True, description="Xem mẫu đã qua bộ lọc chuẩn hóa hay mẫu thô"),
 ):
     require_commercial_access()
-    if not is_voice_permitted_by_license(sample_name, voice_engine.load_profiles()):
+    lic_now = get_license_status()
+    voice_engine.sync_licensed_voices_from_vault(lic_now)
+    if not is_voice_permitted_by_license(sample_name, voice_engine.load_profiles(), lic_now):
         raise HTTPException(
             status_code=403,
             detail="Mã Bản Quyền hiện tại không bao gồm quyền nghe hoặc sử dụng giọng mẫu này.",
@@ -713,6 +725,175 @@ def transcribe_uploaded_audio_to_script(
                 os.remove(tmp_path)
             except OSError:
                 pass
+
+
+@router.get("/voice-styles")
+async def list_voice_style_presets():
+    """Trả về danh sách các kiểu Phong cách Biến đổi Giọng (Voice-to-Voice Style Transfer)."""
+    require_commercial_access()
+    styles = [
+        {"id": sid, **scfg}
+        for sid, scfg in VOICE_STYLE_PRESETS.items()
+    ]
+    return {"styles": styles}
+
+
+@router.post("/voice-convert")
+def convert_voice_and_style(
+    source_file: Optional[UploadFile] = File(None),
+    override_script: Optional[str] = Form(None),
+    target_sample_name: Optional[str] = Form(None),
+    target_voice_file: Optional[UploadFile] = File(None),
+    target_voice_consent: Optional[bool] = Form(False),
+    style_id: Optional[str] = Form("keep_natural"),
+    timing_mode: Optional[str] = Form("sync_original"),
+    speed: Optional[float] = Form(1.0),
+    emotion_override: Optional[str] = Form(None),
+    voice_fx_override: Optional[str] = Form(None),
+    render_device: Optional[str] = Form("auto"),
+    seed: Optional[int] = Form(42),
+):
+    """
+    Biến đổi trực tiếp từ một tệp âm thanh / bản thu giọng nói gốc sang Giọng nhân vật khác & Phong cách khác:
+    1. Nếu truyền `source_file` (và chưa có `override_script`): tự động phân tách khoảng thở VAD + bóc băng Tiếng Việt
+       sạch ảo giác kèm mốc thời gian `.SRT` chính xác từng câu.
+    2. Áp dụng thông số sắc thái, tiết tấu, độ biểu cảm & không gian âm của `style_id` (Thuyết minh phim, Podcast,
+       Phát thanh viên, Cổ trang, Quảng cáo, Xúc động, Thì thầm, Bộ đàm...).
+    3. Hỗ trợ 2 chế độ giữ nhịp:
+       - `'sync_original'` : Khớp khít mốc thời gian từng câu của file gốc (WSOLA Time-Sync cho video CapCut).
+       - `'natural_style'` : Thả nhịp đọc & khoảng nghỉ tự nhiên theo đúng phong cách mới.
+    """
+    require_commercial_access()
+
+    target_name = (target_sample_name or "").strip() or None
+    uploaded_target_bytes = None
+    uploaded_target_ext = ".wav"
+
+    if target_name:
+        lic_now = get_license_status()
+        voice_engine.sync_licensed_voices_from_vault(lic_now)
+        if not is_voice_permitted_by_license(target_name, voice_engine.load_profiles(), lic_now):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Mã Bản Quyền hiện tại không bao gồm quyền chuyển sang giọng mẫu '{target_name}'.",
+            )
+    elif target_voice_file is not None:
+        if not target_voice_consent:
+            raise HTTPException(
+                status_code=400,
+                detail="Vui lòng tích xác nhận quyền sử dụng hợp pháp đối với tệp giọng đích tải lên.",
+            )
+        uploaded_target_bytes = target_voice_file.file.read(MAX_UPLOAD_BYTES + 1)
+        if not uploaded_target_bytes:
+            raise HTTPException(status_code=400, detail="Tệp giọng mẫu đích tải lên đang trống.")
+        if len(uploaded_target_bytes) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Tệp giọng mẫu đích vượt quá 30 MB.")
+        uploaded_target_ext = os.path.splitext(target_voice_file.filename or ".wav")[1] or ".wav"
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Vui lòng chọn Giọng đích trong Kho Giọng hoặc tải lên tệp mẫu giọng đích.",
+        )
+
+    resolved_style_key = (style_id or "keep_natural").strip().lower()
+    if resolved_style_key not in VOICE_STYLE_PRESETS:
+        resolved_style_key = "keep_natural"
+    style_cfg = VOICE_STYLE_PRESETS[resolved_style_key]
+
+    clean_override = (override_script or "").strip()
+    transcription_payload = None
+
+    if clean_override:
+        script_for_job = clean_override
+        is_srt_script = "-->" in clean_override
+        resolved_timing = "sync_original" if is_srt_script else (timing_mode or "natural_style").strip().lower()
+        resolved_mode = "srt" if is_srt_script else (
+            "batch" if len([ln for ln in clean_override.splitlines() if ln.strip()]) > 1 else "single"
+        )
+    else:
+        if source_file is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Vui lòng tải lên tệp âm thanh/video gốc hoặc thu âm giọng cần biến đổi.",
+            )
+        src_bytes = source_file.file.read(MAX_TRANSCRIBE_UPLOAD_BYTES + 1)
+        if not src_bytes:
+            raise HTTPException(status_code=400, detail="Tệp âm thanh nguồn đang trống.")
+        if len(src_bytes) > MAX_TRANSCRIBE_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="Tệp âm thanh/video nguồn vượt quá dung lượng tối đa (120 MB).",
+            )
+        src_ext = os.path.splitext(source_file.filename or ".wav")[1].lower() or ".wav"
+        tmp_src_path = ""
+        try:
+            with tempfile.NamedTemporaryFile(delete=False, suffix=src_ext) as tmp_src:
+                tmp_src.write(src_bytes)
+                tmp_src_path = tmp_src.name
+            transcription_payload = voice_engine.transcribe_audio_to_script(
+                audio_path=tmp_src_path,
+                pause_split_sec=0.32,
+            )
+            transcription_payload["source_filename"] = source_file.filename or f"source{src_ext}"
+        finally:
+            if tmp_src_path and os.path.exists(tmp_src_path):
+                try:
+                    os.remove(tmp_src_path)
+                except OSError:
+                    pass
+
+        resolved_timing = (timing_mode or "sync_original").strip().lower()
+        if resolved_timing == "sync_original" and transcription_payload.get("srt_text"):
+            script_for_job = transcription_payload["srt_text"]
+            resolved_mode = "srt"
+        else:
+            resolved_timing = "natural_style"
+            seg_cnt = int(transcription_payload.get("segment_count") or 1)
+            if seg_cnt > 1:
+                script_for_job = transcription_payload["lines_text"]
+                resolved_mode = "batch"
+            else:
+                script_for_job = transcription_payload["merged_text"]
+                resolved_mode = "single"
+
+    user_spd = max(0.5, min(1.8, float(speed if speed is not None else 1.0)))
+    final_speed = round(float(max(0.55, min(1.85, user_spd * float(style_cfg["speed_mul"])))), 3)
+    final_emo = (emotion_override or "").strip().lower() or str(style_cfg["emotion"])
+    final_fx = (voice_fx_override or "").strip().lower() or str(style_cfg["voice_fx"])
+
+    job = job_manager.create_job(
+        raw_text=script_for_job,
+        is_batch=resolved_mode in ("batch", "srt"),
+        script_mode=resolved_mode,
+        sample_name=target_name,
+        emotion=final_emo,
+        speed=final_speed,
+        temperature=float(style_cfg["temperature"]),
+        denoise=True,
+        render_device=render_device or "auto",
+        guidance_scale=float(style_cfg["guidance_scale"]),
+        num_steps=None,
+        class_temperature=0.03,
+        timbre_match=True,
+        normalize_numbers=True,
+        normalize_lufs=True,
+        voice_fx=final_fx,
+        dialogue_gap_sec=float(style_cfg["gap_sec"]),
+        seed=seed if seed is not None else 42,
+        preset_id="studio",
+        custom_ref_text=None,
+        uploaded_bytes=uploaded_target_bytes,
+        uploaded_ext=uploaded_target_ext,
+    )
+    return {
+        "job": job,
+        "transcription": transcription_payload,
+        "applied_style": {
+            "id": resolved_style_key,
+            "timing_mode": resolved_timing,
+            **style_cfg,
+        },
+    }
 
 
 @router.post("/jobs")

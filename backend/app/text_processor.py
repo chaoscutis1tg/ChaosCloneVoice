@@ -20,6 +20,7 @@ import json
 import os
 import re
 import threading
+import unicodedata
 from typing import Dict, List, Optional
 
 from .config import (
@@ -666,26 +667,45 @@ def parse_emotional_script_segments(
     return compact
 
 
+def strip_hallucination_clauses(raw_text: Optional[str]) -> str:
+    """
+    Loại bỏ triệt để mọi mệnh đề ảo giác quảng cáo / kêu gọi đăng ký kênh YouTube của Whisper
+    (VD: 'Hãy subscribe cho kênh Ghiền Mì Gõ...', 'Hãy đăng ký kênh...', 'Subtitles by...')
+    mà vẫn bảo toàn nguyên vẹn câu thoại thật nằm trước hoặc sau đó.
+    """
+    if not raw_text:
+        return ""
+    cleaned = unicodedata.normalize("NFC", str(raw_text)).strip()
+    if not cleaned:
+        return ""
+    for pattern in WHISPER_HALLUCINATION_PATTERNS:
+        cleaned = re.sub(pattern, " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s+([.,!?;:…])", r"\1", cleaned)
+    cleaned = re.sub(r"[.,;:]{2,}", ".", cleaned)
+    cleaned = re.sub(r"^[.,;!?…\-\s]+", "", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
 def clean_reference_transcript(
     raw_transcript: Optional[str],
     audio_duration_sec: float,
     weight_calculator,
 ) -> Optional[str]:
-    """Kiểm tra văn bản phiên âm tự động từ Whisper ASR để canh thời lượng đọc chuẩn."""
+    """Kiểm tra & làm sạch văn bản phiên âm tự động từ Whisper ASR để canh thời lượng đọc chuẩn."""
     if not raw_transcript:
         return None
 
-    ref_text = raw_transcript.strip()
-    for pattern in WHISPER_HALLUCINATION_PATTERNS:
-        ref_text = re.sub(pattern, "", ref_text, flags=re.IGNORECASE).strip()
-
+    ref_text = strip_hallucination_clauses(raw_transcript)
     if not ref_text:
         return None
 
-    # Giữ nguyên 100% lời thoại thật do Whisper nhận diện để căn chỉnh chính xác biên cuối mẫu giọng
-    # (Tuyệt đối KHÔNG thay bằng câu giả vì lệch chữ với âm thanh mẫu sẽ gây rò tạp âm ở đầu câu sinh ra)
-    ref_text = re.sub(r"\s+", " ", ref_text).strip()
     if len(re.findall(r"[0-9A-Za-zÀ-ỹ]", ref_text)) < 2:
+        return None
+
+    # Loại bỏ chuỗi lặp từ vô nghĩa do nhiễu tĩnh (VD: 'ờ ờ ờ ờ ờ')
+    words = ref_text.split()
+    if len(words) >= 5 and len({w.lower().strip(".,!?…") for w in words}) == 1:
         return None
 
     ref_text = re.sub(r"[.,;!?…]+$", "", ref_text).strip()
@@ -711,12 +731,12 @@ def _is_reserved_acting_or_pause_tag(inner_text: str) -> bool:
 
 
 def _resolve_profile_key(candidate: str, available_profiles: Optional[Dict]) -> Optional[str]:
-    """Đối chiếu tên nhân vật không phân biệt hoa/thường hoặc dấu gạch dưới với Kho Giọng."""
+    """Đối chiếu tên nhân vật chuẩn hóa Unicode NFC (không phân biệt hoa/thường hoặc dấu gạch dưới) với Kho Giọng."""
     if not candidate or not available_profiles:
         return None
-    cand_norm = re.sub(r"[\s_]+", " ", candidate.strip()).lower()
+    cand_norm = re.sub(r"[\s_]+", " ", unicodedata.normalize("NFC", candidate).strip()).lower()
     for prof_name in available_profiles.keys():
-        prof_norm = re.sub(r"[\s_]+", " ", prof_name.strip()).lower()
+        prof_norm = re.sub(r"[\s_]+", " ", unicodedata.normalize("NFC", prof_name).strip()).lower()
         if cand_norm == prof_norm:
             return prof_name
     return None

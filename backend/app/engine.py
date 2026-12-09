@@ -22,6 +22,7 @@ import re
 import sys
 import threading
 import time
+import unicodedata
 from typing import Callable, Dict, List, Optional, Tuple
 
 os.environ.setdefault("TQDM_DISABLE", "1")
@@ -58,6 +59,7 @@ from .network import detect_gpu_info
 from .text_processor import (
     clean_reference_transcript,
     parse_emotional_script_segments,
+    strip_hallucination_clauses,
 )
 
 
@@ -264,9 +266,26 @@ class VoiceCloneEngine:
     # ------------------------------------------------------------------
 
     @staticmethod
+    def _norm_profile_name(val: Optional[str]) -> str:
+        return re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(val or "")).strip()).lower()
+
+    @classmethod
+    def _match_profile_key(cls, profiles: Dict, sample_name: Optional[str]) -> Optional[str]:
+        if not sample_name or not isinstance(profiles, dict):
+            return None
+        if sample_name in profiles:
+            return sample_name
+        target_norm = cls._norm_profile_name(sample_name)
+        if not target_norm:
+            return None
+        for k in profiles.keys():
+            if cls._norm_profile_name(k) == target_norm:
+                return k
+        return None
+    @staticmethod
     def _infer_default_category(char_name: str) -> str:
         """Gợi ý nhóm mặc định thông minh cho các hồ sơ cũ chưa gắn nhãn category."""
-        low = (char_name or "").strip().lower()
+        low = unicodedata.normalize("NFC", (char_name or "")).strip().lower()
         if not low:
             return ""
         if any(k in low for k in ("dẫn chuyện", "dan chuyen", "thuyết minh", "mc ")):
@@ -378,15 +397,13 @@ class VoiceCloneEngine:
         if not catalog_profiles:
             return
 
-        def _norm_v(s: str) -> str:
-            return re.sub(r"\s+", " ", str(s or "").strip()).lower()
-
-        norm_to_cat: Dict[str, str] = {_norm_v(k): k for k in catalog_profiles.keys()}
+        norm_v = self._norm_profile_name
+        norm_to_cat: Dict[str, str] = {norm_v(k): k for k in catalog_profiles.keys()}
 
         if lic_info.get("allowed_voices_mode") == "selected":
             desired_admin_keys: List[str] = []
             for req_v in lic_info.get("allowed_voices") or []:
-                matched_k = norm_to_cat.get(_norm_v(req_v))
+                matched_k = norm_to_cat.get(norm_v(req_v))
                 if matched_k and matched_k not in desired_admin_keys:
                     desired_admin_keys.append(matched_k)
         else:
@@ -428,7 +445,7 @@ class VoiceCloneEngine:
             for pname, pdata in raw_disk_profs.items():
                 if not isinstance(pdata, dict):
                     continue
-                p_norm = _norm_v(pname)
+                p_norm = norm_v(pname)
                 is_cat_entry = bool(pdata.get("bundled_demo")) or (
                     (p_norm in norm_to_cat) and not bool(pdata.get("user_created"))
                 )
@@ -442,7 +459,13 @@ class VoiceCloneEngine:
                             protected_customer_wavs.add(os.path.basename(wf))
                 else:
                     if isinstance(pdata.get("transcripts"), dict) and pdata["transcripts"]:
-                        previous_custom_transcripts[p_norm] = dict(pdata["transcripts"])
+                        sanitized_prev: Dict[str, str] = {}
+                        for ek_prev, tv_prev in pdata["transcripts"].items():
+                            clean_tv = strip_hallucination_clauses(tv_prev)
+                            if clean_tv:
+                                sanitized_prev[ek_prev] = clean_tv
+                        if sanitized_prev:
+                            previous_custom_transcripts[p_norm] = sanitized_prev
 
             # Quét thêm các file .wav khách chép thủ công vào samples/ (không nằm trong danh sách bundled_wavs)
             all_catalog_wav_names = {os.path.basename(k) for k in bundled_wavs_b64.keys()}
@@ -475,18 +498,25 @@ class VoiceCloneEngine:
                     protected_customer_wavs.add(fname)
 
             # Bung đúng các file .wav của các giọng được License Key mới cấp phép từ Vault mã hóa trong RAM
+            # (Tự cập nhật nếu bản .EXE mới có file mẫu chuẩn hóa sạch hơn, vẫn bảo vệ 100% file riêng của khách)
             for wf in sorted(desired_wavs):
                 if wf in protected_customer_wavs:
                     continue
                 b64_data = bundled_wavs_b64.get(wf)
                 if not b64_data:
                     continue
+                try:
+                    raw_wav_bytes = base64.b64decode(b64_data)
+                except Exception:
+                    continue
+                if len(raw_wav_bytes) < 256:
+                    continue
                 dst_wav = os.path.join(SAMPLES_DIR, wf)
-                if not os.path.isfile(dst_wav) or os.path.getsize(dst_wav) < 256:
+                if not os.path.isfile(dst_wav) or os.path.getsize(dst_wav) != len(raw_wav_bytes):
                     try:
                         tmp_w = f"{dst_wav}.tmp"
                         with open(tmp_w, "wb") as out_wf:
-                            out_wf.write(base64.b64decode(b64_data))
+                            out_wf.write(raw_wav_bytes)
                         os.replace(tmp_w, dst_wav)
                     except OSError:
                         pass
@@ -496,14 +526,20 @@ class VoiceCloneEngine:
             for cust_name, cust_data in customer_profiles.items():
                 merged_profs[cust_name] = cust_data
 
-            cust_norm_set = {_norm_v(k) for k in customer_profiles.keys()}
+            cust_norm_set = {norm_v(k) for k in customer_profiles.keys()}
             for ak in desired_admin_keys:
-                if _norm_v(ak) in cust_norm_set:
+                if norm_v(ak) in cust_norm_set:
                     continue
                 cat_entry = dict(catalog_profiles[ak])
-                cat_tx = dict(cat_entry.get("transcripts") or {})
-                prev_tx = previous_custom_transcripts.get(_norm_v(ak)) or {}
-                cat_tx.update(prev_tx)
+                cat_tx = {
+                    ek_c: strip_hallucination_clauses(tv_c)
+                    for ek_c, tv_c in (cat_entry.get("transcripts") or {}).items()
+                    if strip_hallucination_clauses(tv_c)
+                }
+                prev_tx = previous_custom_transcripts.get(norm_v(ak)) or {}
+                for ek_p, tv_p in prev_tx.items():
+                    if ek_p not in cat_tx and tv_p:
+                        cat_tx[ek_p] = tv_p
                 cat_entry["transcripts"] = cat_tx
                 cat_entry["bundled_demo"] = True
                 merged_profs[ak] = cat_entry
@@ -700,13 +736,14 @@ class VoiceCloneEngine:
             }
 
     def resolve_profile_wav_path(self, sample_name: str, emotion: str = "normal") -> Tuple[str, str]:
-        """Trả về `(đường_dẫn_wav, sắc_thái_thực_tế_được_chọn)` của nhân vật."""
+        """Trả về `(đường_dẫn_wav, sắc_thái_thực_tế_được_chọn)` của nhân vật (hỗ trợ chuẩn hóa Unicode NFC)."""
         profiles = self.load_profiles()
         target_path = None
         resolved_emotion = emotion or "normal"
+        matched_key = self._match_profile_key(profiles, sample_name)
 
-        if sample_name in profiles:
-            emotions = profiles[sample_name].get("emotions", {})
+        if matched_key:
+            emotions = profiles[matched_key].get("emotions", {})
             if resolved_emotion in emotions:
                 wav_name = emotions[resolved_emotion]
             elif "normal" in emotions:
@@ -743,20 +780,23 @@ class VoiceCloneEngine:
         if not sample_name or emotion == "normal":
             return True
         profiles = self.load_profiles()
-        if sample_name not in profiles:
+        matched_key = self._match_profile_key(profiles, sample_name)
+        if not matched_key:
             return False
-        emotions = profiles[sample_name].get("emotions", {})
+        emotions = profiles[matched_key].get("emotions", {})
         wav_name = emotions.get(emotion)
         return bool(wav_name and os.path.exists(os.path.join(SAMPLES_DIR, wav_name)))
 
     def get_saved_profile_transcript(self, sample_name: str, emotion: str = "normal") -> Optional[str]:
-        """Lấy lời thoại mẫu gốc đã được lưu trong `profiles.json` (nếu có)."""
+        """Lấy lời thoại mẫu gốc đã được lưu & lọc sạch ảo giác quảng cáo trong `profiles.json` (nếu có)."""
         profiles = self.load_profiles()
-        if sample_name not in profiles:
+        matched_key = self._match_profile_key(profiles, sample_name)
+        if not matched_key:
             return None
-        _, actual_emotion = self.resolve_profile_wav_path(sample_name, emotion)
-        txt = profiles[sample_name].get("transcripts", {}).get(actual_emotion, "")
-        return txt.strip() if txt and txt.strip() else None
+        _, actual_emotion = self.resolve_profile_wav_path(matched_key, emotion)
+        txt = profiles[matched_key].get("transcripts", {}).get(actual_emotion, "")
+        cleaned = strip_hallucination_clauses(txt)
+        return cleaned if cleaned else None
 
     def inspect_or_transcribe_profile(self, sample_name: str, emotion: str = "normal") -> Dict:
         """
@@ -788,8 +828,9 @@ class VoiceCloneEngine:
 
         if auto_text:
             profiles = self.load_profiles()
-            if sample_name in profiles:
-                profiles[sample_name].setdefault("transcripts", {})[actual_emotion] = auto_text
+            matched_key = self._match_profile_key(profiles, sample_name)
+            if matched_key:
+                profiles[matched_key].setdefault("transcripts", {})[actual_emotion] = auto_text
                 self.save_profiles(profiles)
 
         return {
@@ -800,26 +841,27 @@ class VoiceCloneEngine:
         }
 
     def save_custom_profile_transcript(self, sample_name: str, emotion: str, transcript: str) -> Dict:
-        """Lưu lời thoại gốc do người dùng chỉnh sửa và xóa cache cũ để áp dụng ngay."""
+        """Lưu lời thoại gốc do người dùng chỉnh sửa (tự bóc sạch câu quảng cáo ảo giác nếu có) và xóa cache cũ."""
         profiles = self.load_profiles()
-        if sample_name not in profiles:
+        matched_key = self._match_profile_key(profiles, sample_name)
+        if not matched_key:
             raise HTTPException(status_code=404, detail=f"Không tìm thấy nhân vật '{sample_name}'.")
 
-        _, actual_emotion = self.resolve_profile_wav_path(sample_name, emotion)
-        clean_t = transcript.strip()
-        profiles[sample_name].setdefault("transcripts", {})
+        _, actual_emotion = self.resolve_profile_wav_path(matched_key, emotion)
+        clean_t = strip_hallucination_clauses(transcript)
+        profiles[matched_key].setdefault("transcripts", {})
         if clean_t:
             if not clean_t.endswith((".", "!", "?", "…")):
                 clean_t += "."
-            profiles[sample_name]["transcripts"][actual_emotion] = clean_t
+            profiles[matched_key]["transcripts"][actual_emotion] = clean_t
         else:
-            profiles[sample_name]["transcripts"].pop(actual_emotion, None)
+            profiles[matched_key]["transcripts"].pop(actual_emotion, None)
 
         self.save_profiles(profiles)
         self.clear_cache()
         return {
             "success": True,
-            "sample_name": sample_name,
+            "sample_name": matched_key,
             "emotion": actual_emotion,
             "transcript": clean_t,
         }
@@ -895,25 +937,45 @@ class VoiceCloneEngine:
         pad_150 = np.zeros(int(0.15 * asr_sr), dtype=np.float32)
         padded_asr = np.concatenate([pad_150, wav_asr, pad_150])
 
+        dur_sec = len(wav_1d) / float(sr) if sr > 0 else 0.0
         try:
             self._ensure_asr_loaded()
             res = self.model._asr_pipe(
                 {"array": padded_asr, "sampling_rate": asr_sr},
-                generate_kwargs={"language": "vi", "task": "transcribe"},
+                generate_kwargs={
+                    "language": "vi",
+                    "task": "transcribe",
+                    "condition_on_prev_tokens": False,
+                },
             )
-            raw_text = res.get("text", "")
+            raw_text = res.get("text", "") if isinstance(res, dict) else str(res or "")
         except Exception:
-            try:
-                self._ensure_asr_loaded()
-                raw_text = self.model.transcribe((padded_asr, asr_sr))
-            except Exception:
-                return None
+            raw_text = ""
 
-        return clean_reference_transcript(
+        cleaned_vi = clean_reference_transcript(
             raw_transcript=raw_text,
-            audio_duration_sec=len(wav_1d) / float(sr),
+            audio_duration_sec=dur_sec,
             weight_calculator=self.model.duration_estimator.calculate_total_weight,
         )
+        if cleaned_vi:
+            return cleaned_vi
+
+        # Dự phòng nếu khách tải lên mẫu giọng tiếng Anh/đa ngữ hoặc nhiễu đầu câu:
+        # nhận diện tự động nhưng BẮT BUỘC đi qua bộ lọc chặn ảo giác quảng cáo YouTube!
+        try:
+            self._ensure_asr_loaded()
+            res_auto = self.model._asr_pipe(
+                {"array": padded_asr, "sampling_rate": asr_sr},
+                generate_kwargs={"task": "transcribe", "condition_on_prev_tokens": False},
+            )
+            raw_auto = res_auto.get("text", "") if isinstance(res_auto, dict) else str(res_auto or "")
+            return clean_reference_transcript(
+                raw_transcript=raw_auto,
+                audio_duration_sec=dur_sec,
+                weight_calculator=self.model.duration_estimator.calculate_total_weight,
+            )
+        except Exception:
+            return None
 
     @staticmethod
     def _evaluate_clause_qc(
@@ -949,16 +1011,16 @@ class VoiceCloneEngine:
         words = re.findall(r"[0-9A-Za-zÀ-ỹ]+", clean_no_tags)
         n_words = len(words)
 
-        # 1. Kiểm tra tỷ lệ thời lượng / số âm tiết Tiếng Việt
+        # 1. Kiểm tra tỷ lệ thời lượng / số âm tiết Tiếng Việt (chặn câu bị kéo dư sinh ảo giác quảng cáo cuối câu)
         if n_words >= 1:
             spd = max(0.5, float(effective_speed))
             min_expected = max(0.20, (n_words * 0.095) / spd)
-            max_expected = max(1.65, (n_words * 0.64) / spd + 0.85)
+            max_expected = max(1.45, (n_words * 0.52 + 0.68) / spd)
             if dur_s < min_expected:
                 score -= min(45.0, (min_expected - dur_s) / max(min_expected, 0.1) * 65.0 + 16.0)
                 reasons.append("swallowed_syllables")
             elif dur_s > max_expected:
-                score -= min(45.0, (dur_s - max_expected) / max(max_expected, 0.5) * 55.0 + 16.0)
+                score -= min(52.0, (dur_s - max_expected) / max(max_expected, 0.5) * 65.0 + 20.0)
                 reasons.append("runaway_duration")
         else:
             if dur_s < 0.15 or dur_s > 3.8:
@@ -1015,13 +1077,10 @@ class VoiceCloneEngine:
 
     @staticmethod
     def _clean_asr_dialogue_line(raw_text: str) -> str:
-        """Làm sạch câu thoại bóc băng từ file âm thanh và loại bỏ các câu ảo giác trên khoảng lặng."""
-        txt = re.sub(r"\s+", " ", (raw_text or "").strip())
+        """Làm sạch câu thoại bóc băng từ file âm thanh và bóc bỏ mọi vế ảo giác quảng cáo YouTube trên khoảng lặng."""
+        txt = strip_hallucination_clauses(raw_text)
         if not txt:
             return ""
-        for pat in WHISPER_HALLUCINATION_PATTERNS:
-            if re.search(pat, txt, flags=re.IGNORECASE):
-                return ""
         # Bỏ các chuỗi chỉ toàn ký tự đặc biệt hoặc lặp 1 âm vô nghĩa do tiếng ồn nền
         if not re.search(r"[0-9A-Za-zÀ-ỹ]", txt):
             return ""
@@ -1123,7 +1182,11 @@ class VoiceCloneEngine:
 
                     res = self.model._asr_pipe(
                         {"array": padded_clip, "sampling_rate": asr_sr},
-                        generate_kwargs={"language": "vi", "task": "transcribe"},
+                        generate_kwargs={
+                            "language": "vi",
+                            "task": "transcribe",
+                            "condition_on_prev_tokens": False,
+                        },
                     )
                     cleaned_txt = self._clean_asr_dialogue_line(
                         res.get("text", "") if isinstance(res, dict) else str(res or "")
@@ -1249,7 +1312,7 @@ class VoiceCloneEngine:
         sr = int(self.model.sampling_rate)
         cache_key = None
         disk_path = None
-        norm_custom = (custom_ref_text or "").strip()
+        norm_custom = strip_hallucination_clauses(custom_ref_text)
 
         if cacheable and os.path.exists(ref_path):
             st = os.stat(ref_path)
@@ -1270,10 +1333,12 @@ class VoiceCloneEngine:
             if os.path.exists(disk_path):
                 try:
                     loaded = VoiceClonePrompt.load(disk_path, map_location="cpu")
-                    raw_mono = load_mono_waveform(ref_path, target_sr=sr)
-                    cleaned_wav = clean_and_trim_reference(raw_mono, sr=sr, apply_denoise=apply_denoise)
-                    self._store_prompt_in_lru_cache(cache_key, loaded, cleaned_wav)
-                    return loaded, cleaned_wav
+                    loaded_tx = getattr(loaded, "ref_text", "") or ""
+                    if strip_hallucination_clauses(loaded_tx) == loaded_tx.strip():
+                        raw_mono = load_mono_waveform(ref_path, target_sr=sr)
+                        cleaned_wav = clean_and_trim_reference(raw_mono, sr=sr, apply_denoise=apply_denoise)
+                        self._store_prompt_in_lru_cache(cache_key, loaded, cleaned_wav)
+                        return loaded, cleaned_wav
                 except Exception:
                     pass
 
@@ -1285,9 +1350,13 @@ class VoiceCloneEngine:
         else:
             ref_text = self._transcribe_vi(cleaned_wav, sr=sr)
 
+        # TUYỆT ĐỐI KHÔNG truyền `ref_text=None` xuống `create_voice_clone_prompt` vì bên trong thư viện lõi
+        # sẽ tự gọi lại Whisper thô không qua bộ lọc và gắn ảo giác 'Hãy subscribe cho kênh...' vào Prompt!
+        safe_ref_text = ref_text if (ref_text and ref_text.strip()) else ""
+
         prompt = self.model.create_voice_clone_prompt(
             ref_audio=(torch.from_numpy(cleaned_wav), sr),
-            ref_text=ref_text,
+            ref_text=safe_ref_text,
             preprocess_prompt=False,
         )
 
@@ -1300,6 +1369,50 @@ class VoiceCloneEngine:
                     pass
 
         return prompt, cleaned_wav
+
+    def _compute_safe_clause_duration_cap(
+        self,
+        clause_txt: str,
+        voice_prompt: object,
+        effective_speed: float,
+        attempt: int = 0,
+    ) -> Tuple[Optional[float], float]:
+        """
+        Tính trần thời lượng an toàn cho từng vế câu Tiếng Việt:
+        - Ngăn chặn trường hợp mẫu giọng đọc quá chậm hoặc câu ngắn bị bộ ước lượng bậc 3 cấp dư 2–6 giây
+          ở cuối câu (khoảng trống khiến mô hình khuếch tán tự bịa thêm câu kết YouTube 'Hãy subscribe...').
+        - Trả về `(duration_override_sec, max_expected_speech_sec)`.
+        """
+        acting_tags = re.findall(r"\[[^\[\]]+\]", clause_txt or "")
+        plain_txt = re.sub(r"\[[^\[\]]*\]", " ", clause_txt or "")
+        words = re.findall(r"[0-9A-Za-zÀ-ỹ]+", plain_txt)
+        n_words = len(words)
+        n_tags = len(acting_tags)
+        spd = max(0.5, float(effective_speed))
+
+        if n_words <= 4 and n_tags == 0:
+            max_expected_sec = max(0.92, (max(1, n_words) * 0.40 + 0.50) / spd)
+        else:
+            max_expected_sec = max(1.15, (n_words * 0.43 + n_tags * 0.92 + 0.56) / spd)
+
+        try:
+            frame_rate = float(self.model.audio_tokenizer.config.frame_rate)
+            ref_tok_tensor = getattr(voice_prompt, "ref_audio_tokens", None)
+            ref_tok_len = int(ref_tok_tensor.size(-1)) if ref_tok_tensor is not None else None
+            ref_tx = getattr(voice_prompt, "ref_text", None)
+            est_tokens = self.model._estimate_target_tokens(
+                clause_txt, ref_tx, ref_tok_len, speed=spd
+            )
+            raw_est_sec = float(est_tokens) / max(1.0, frame_rate)
+        except Exception:
+            raw_est_sec = 0.0
+
+        cap_sec = max_expected_sec * (0.90 if attempt >= 1 else 1.0)
+        if raw_est_sec > cap_sec:
+            return round(cap_sec, 3), max_expected_sec
+        if attempt >= 2 and raw_est_sec > 0.0:
+            return round(min(raw_est_sec, cap_sec), 3), max_expected_sec
+        return None, max_expected_sec
 
     def synthesize(
         self,
@@ -1462,12 +1575,20 @@ class VoiceCloneEngine:
                             f"[{BRAND_NAME} Auto-QC] Tu dong tinh chinh lai phan doan #{speech_count + 1} (lan thu {attempt + 1}/{max_qc_attempts})..."
                         )
 
+                    dur_cap_override, max_expected_clause_sec = self._compute_safe_clause_duration_cap(
+                        clause_txt=clause_txt,
+                        voice_prompt=voice_prompt,
+                        effective_speed=effective_speed,
+                        attempt=attempt,
+                    )
+
                     try:
                         audios = self.model.generate(
                             text=clause_txt,
                             language="vi",
                             voice_clone_prompt=voice_prompt,
                             instruct=emo_instruct,
+                            duration=dur_cap_override,
                             speed=effective_speed,
                             generation_config=gen_config,
                         )
@@ -1487,7 +1608,11 @@ class VoiceCloneEngine:
 
                     raw_clause = audios[0]
                     del audios
-                    cand_trimmed = trim_clause_edges(raw_clause, sr=sr)
+                    cand_trimmed = trim_clause_edges(
+                        raw_clause,
+                        sr=sr,
+                        expected_max_sec=max_expected_clause_sec,
+                    )
                     qc_score, qc_reason = self._evaluate_clause_qc(
                         raw_wav=raw_clause,
                         trimmed_wav=cand_trimmed,

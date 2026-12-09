@@ -26,6 +26,7 @@ import SellerAdmin from '../pages/SellerAdmin';
 
 const NAV_ITEMS = [
   { path: '/', label: 'Phòng thu giọng AI', iconName: 'waveform' },
+  { path: '/voice-changer', label: 'Đổi giọng & Phong cách', iconName: 'voice-clone' },
   { path: '/settings', label: 'Cài đặt hệ thống', iconName: 'settings' },
 ];
 
@@ -228,9 +229,11 @@ export default function DashboardLayout({ children }) {
 
   const currentPageLabel = isOnSellerRoute
     ? 'Phát hành & Cấp Key'
-    : location.pathname === '/settings'
-      ? 'Cài đặt hệ thống'
-      : 'Phòng thu giọng AI';
+    : location.pathname === '/voice-changer'
+      ? 'Đổi giọng & Phong cách'
+      : location.pathname === '/settings'
+        ? 'Cài đặt hệ thống'
+        : 'Phòng thu giọng AI';
 
   const handleOpenHistoryShortcut = () => {
     setMobileSidebarOpen(false);

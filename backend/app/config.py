@@ -113,7 +113,7 @@ MAX_TRANSCRIBE_UPLOAD_BYTES = 120 * 1024 * 1024  # 120 MB (file âm thanh/video 
 FRONTEND_DIST_DIR = os.path.join(PROJECT_ROOT, "frontend", "dist")
 
 # Phiên bản định dạng cache (đổi chuỗi này nếu cập nhật thuật toán lọc mẫu giọng)
-PROMPT_CACHE_VERSION = "v6_clean_onset_studio48k"
+PROMPT_CACHE_VERSION = "v7_anti_ad_hallucination_guard"
 
 # Cổng mặc định của ứng dụng ở chế độ Production (gộp Web + API trên cùng 1 cổng)
 DEFAULT_APP_PORT = int(os.environ.get("CHAOS_PORT", "5173"))
@@ -251,14 +251,117 @@ EMOTION_PROFILES = {
     },
 }
 
-# Các mẫu câu ảo giác (hallucination) thường gặp của Whisper trên khoảng lặng/nhạc nền
+# Các mẫu câu ảo giác quảng cáo / phụ đề YouTube thường gặp của Whisper trên khoảng lặng hoặc tiếng ồn nền
+# (Thiết kế cắt theo từng mệnh đề/câu để bóc sạch vế ảo giác mà vẫn giữ nguyên lời thoại thật đi kèm)
 WHISPER_HALLUCINATION_PATTERNS = [
-    r"hãy\s+subscribe.*",
-    r"đăng\s+ký\s+kênh.*",
-    r"cảm\s+ơn\s+các\s+bạn\s+đã\s+xem\s+video.*",
-    r"subtitles?\s+by.*",
-    r"amara\.org.*",
+    r"[^.!?…\n]*\bhãy\s+(?:subscribe|sub\b|đăng\s*ký|nhấn\s*đăng\s*ký|bấm\s*đăng\s*ký|bấm\s*like|nhấn\s*like|like\s+và)[^.!?…\n]*[.!?…]?",
+    r"[^.!?…\n]*\b(?:subscribe|đăng\s+ký)\s+(?:cho\s+)?kênh\b[^.!?…\n]*[.!?…]?",
+    r"[^.!?…\n]*\bghiền\s+mì\s+gõ\b[^.!?…\n]*[.!?…]?",
+    r"[^.!?…\n]*\bla\s+la\s+school\b[^.!?…\n]*[.!?…]?",
+    r"[^.!?…\n]*\bpops\s+kids?\b[^.!?…\n]*[.!?…]?",
+    r"[^.!?…\n]*\bđể\s+không\s+bỏ\s+lỡ\s+những\s+video\b[^.!?…\n]*[.!?…]?",
+    r"[^.!?…\n]*\bcảm\s+ơn\s+(?:các\s+bạn|quý\s+vị)\s+đã\s+(?:xem|theo\s+dõi|đón\s+xem|lắng\s+nghe)\s+video\b[^.!?…\n]*[.!?…]?",
+    r"[^.!?…\n]*\bhẹn\s+gặp\s+lại\s+(?:các\s+bạn|quý\s+vị)\s+(?:trong|ở)\s+(?:những\s+)?video\b[^.!?…\n]*[.!?…]?",
+    r"[^.!?…\n]*\bnhấn\s+chuông\s+thông\s+báo\b[^.!?…\n]*[.!?…]?",
+    r"[^.!?…\n]*\bsubtitles?\s+by\b[^.!?…\n]*[.!?…]?",
+    r"[^.!?…\n]*\bamara\.org\b[^.!?…\n]*[.!?…]?",
+    r"[^.!?…\n]*\bthank(?:s|\s+you)\s+for\s+watching\b[^.!?…\n]*[.!?…]?",
+    r"[^.!?…\n]*\bcheering\s+and\s+applause\b[^.!?…\n]*[.!?…]?",
 ]
+
+# Bộ Phong cách Biến đổi Giọng & Diễn xuất (Voice-to-Voice Style Transfer Presets)
+VOICE_STYLE_PRESETS = {
+    "keep_natural": {
+        "label": "Tự nhiên gốc (Chuẩn phòng thu)",
+        "description": "Giữ nhịp đọc tự nhiên, trong trẻo và trung thực nhất với màu giọng đích",
+        "emotion": "normal",
+        "speed_mul": 1.00,
+        "temperature": 0.40,
+        "guidance_scale": 2.25,
+        "voice_fx": "clean",
+        "gap_sec": 0.36,
+    },
+    "movie_recap": {
+        "label": "Thuyết minh Phim / Review Kịch tính",
+        "description": "Tiết tấu cuốn hút, dày giọng phát thanh, dứt khoát chuẩn kênh Review Phim",
+        "emotion": "normal",
+        "speed_mul": 1.08,
+        "temperature": 0.36,
+        "guidance_scale": 2.35,
+        "voice_fx": "broadcast",
+        "gap_sec": 0.24,
+    },
+    "podcast_warm": {
+        "label": "Podcast / Tâm sự Đêm khuya",
+        "description": "Trầm ấm, chậm rãi, giàu chiều sâu cảm xúc và nhịp lấy hơi tự nhiên",
+        "emotion": "sad",
+        "speed_mul": 0.95,
+        "temperature": 0.38,
+        "guidance_scale": 2.25,
+        "voice_fx": "broadcast",
+        "gap_sec": 0.50,
+    },
+    "news_anchor": {
+        "label": "Phát thanh viên / Bản tin Chuyên nghiệp",
+        "description": "Phát âm đĩnh đạc, rõ nét từng chữ, âm lượng phát sóng chuẩn mực",
+        "emotion": "normal",
+        "speed_mul": 1.03,
+        "temperature": 0.28,
+        "guidance_scale": 2.55,
+        "voice_fx": "broadcast",
+        "gap_sec": 0.32,
+    },
+    "epic_historical": {
+        "label": "Cổ trang / Sử thi Hào hùng",
+        "description": "Khí thế uy nghiêm, đanh thép kết hợp không gian vang thần thoại sử thi",
+        "emotion": "angry",
+        "speed_mul": 0.98,
+        "temperature": 0.38,
+        "guidance_scale": 2.40,
+        "voice_fx": "mythic",
+        "gap_sec": 0.40,
+    },
+    "happy_commercial": {
+        "label": "Quảng cáo / TVC Tươi sáng Năng lượng",
+        "description": "Giọng tươi vui, hào hứng, tiết tấu linh hoạt thu hút người nghe",
+        "emotion": "happy",
+        "speed_mul": 1.06,
+        "temperature": 0.45,
+        "guidance_scale": 2.20,
+        "voice_fx": "broadcast",
+        "gap_sec": 0.24,
+    },
+    "emotional_drama": {
+        "label": "Tự sự Xúc động / Nghẹn ngào",
+        "description": "Nhịp đọc sâu lắng, rung cảm xúc tự nhiên cho cảnh phim bi / tâm trạng",
+        "emotion": "crying",
+        "speed_mul": 0.92,
+        "temperature": 0.43,
+        "guidance_scale": 2.20,
+        "voice_fx": "clean",
+        "gap_sec": 0.54,
+    },
+    "mystery_whisper": {
+        "label": "Thì thầm Bí ẩn / Kể chuyện Đêm",
+        "description": "Hơi thở cận mic nhỏ nhẹ, hồi hộp cho truyện trinh thám / bí ẩn",
+        "emotion": "whisper",
+        "speed_mul": 0.94,
+        "temperature": 0.36,
+        "guidance_scale": 2.25,
+        "voice_fx": "clean",
+        "gap_sec": 0.46,
+    },
+    "radio_comms": {
+        "label": "Bộ đàm / Liên lạc Radio Tác chiến",
+        "description": "Màu âm bộ đàm dải hẹp kết hợp giọng nói dứt khoát cho phim / game",
+        "emotion": "angry",
+        "speed_mul": 1.04,
+        "temperature": 0.34,
+        "guidance_scale": 2.35,
+        "voice_fx": "telephone",
+        "gap_sec": 0.26,
+    },
+}
 
 # Khởi tạo sẵn các thư mục dữ liệu cần thiết
 os.makedirs(SAMPLES_DIR, exist_ok=True)

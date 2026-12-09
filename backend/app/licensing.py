@@ -29,6 +29,7 @@ import re
 import sys
 import threading
 import time
+import unicodedata
 import zlib
 from typing import Dict, List, Optional
 
@@ -384,7 +385,11 @@ def issue_license_key(
         clean_voices: List[str] = ["*"]
         voices_mode = "all"
     else:
-        raw_v_list = [str(v).strip() for v in allowed_voices if str(v).strip()]
+        raw_v_list = [
+            unicodedata.normalize("NFC", str(v)).strip()
+            for v in allowed_voices
+            if str(v).strip()
+        ]
         if "*" in raw_v_list:
             clean_voices = ["*"]
             voices_mode = "all"
@@ -392,7 +397,7 @@ def issue_license_key(
             seen_v: set[str] = set()
             clean_voices = []
             for item_v in raw_v_list:
-                v_low = item_v.lower()
+                v_low = re.sub(r"\s+", " ", item_v).lower()
                 if v_low not in seen_v:
                     seen_v.add(v_low)
                     clean_voices.append(item_v[:80])
@@ -993,14 +998,17 @@ def filter_profiles_by_license(all_profiles: Dict, lic_info: Optional[Dict] = No
     info = lic_info if lic_info is not None else get_license_status(is_local_request=True)
     mode = info.get("allowed_voices_mode", "all")
 
+    def _norm_voice_name(val: str) -> str:
+        return re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(val or "")).strip()).lower()
+
     catalog_mem = getattr(sys, "_chaos_voice_catalog", None)
     has_vault_catalog = isinstance(catalog_mem, dict) and bool(catalog_mem.get("catalog_profiles"))
     catalog_norm_names = {
-        re.sub(r"\s+", " ", str(k).strip()).lower()
+        _norm_voice_name(k)
         for k in ((catalog_mem.get("catalog_profiles") or {}).keys() if has_vault_catalog else [])
     }
     default_norm_names = {
-        re.sub(r"\s+", " ", str(k).strip()).lower()
+        _norm_voice_name(k)
         for k in ((catalog_mem.get("default_profiles") or {}).keys() if has_vault_catalog else [])
     }
 
@@ -1008,7 +1016,7 @@ def filter_profiles_by_license(all_profiles: Dict, lic_info: Optional[Dict] = No
         return all_profiles
 
     allowed_norm = {
-        re.sub(r"\s+", " ", str(v).strip()).lower()
+        _norm_voice_name(v)
         for v in (info.get("allowed_voices") or [])
         if str(v).strip()
     }
@@ -1018,7 +1026,7 @@ def filter_profiles_by_license(all_profiles: Dict, lic_info: Optional[Dict] = No
     for cname, pdata in all_profiles.items():
         if not isinstance(pdata, dict):
             continue
-        cname_norm = re.sub(r"\s+", " ", str(cname).strip()).lower()
+        cname_norm = _norm_voice_name(cname)
 
         if seller_env:
             is_user_own = bool(pdata.get("user_created")) or (
@@ -1048,8 +1056,11 @@ def is_voice_permitted_by_license(sample_name: Optional[str], all_profiles: Dict
     permitted = filter_profiles_by_license(all_profiles, info)
     if sample_name in permitted:
         return True
-    cand_norm = re.sub(r"\s+", " ", sample_name.strip()).lower()
-    return any(re.sub(r"\s+", " ", k.strip()).lower() == cand_norm for k in permitted.keys())
+    cand_norm = re.sub(r"\s+", " ", unicodedata.normalize("NFC", sample_name).strip()).lower()
+    return any(
+        re.sub(r"\s+", " ", unicodedata.normalize("NFC", k).strip()).lower() == cand_norm
+        for k in permitted.keys()
+    )
 
 
 def require_commercial_access() -> None:
