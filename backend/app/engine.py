@@ -574,6 +574,18 @@ class VoiceCloneEngine:
             weight_calculator=self.model.duration_estimator.calculate_total_weight,
         )
 
+    def _store_prompt_in_lru_cache(self, cache_key: str, prompt: object, cleaned_wav: np.ndarray) -> None:
+        """Lưu đặc trưng giọng vào bộ đệm RAM theo cơ chế LRU để giữ mức RAM cố định khi chạy dài ngày."""
+        if cache_key in self.prompt_memory_cache:
+            self.prompt_memory_cache.pop(cache_key, None)
+            self.ref_wav_memory_cache.pop(cache_key, None)
+        elif len(self.prompt_memory_cache) >= self.max_memory_cached_voices:
+            oldest_k = next(iter(self.prompt_memory_cache.keys()))
+            self.prompt_memory_cache.pop(oldest_k, None)
+            self.ref_wav_memory_cache.pop(oldest_k, None)
+        self.prompt_memory_cache[cache_key] = prompt
+        self.ref_wav_memory_cache[cache_key] = cleaned_wav
+
     def _get_or_build_prompt(
         self,
         ref_path: str,
@@ -598,7 +610,11 @@ class VoiceCloneEngine:
             cache_key = hashlib.sha1(raw_id.encode("utf-8")).hexdigest()
 
             if cache_key in self.prompt_memory_cache and cache_key in self.ref_wav_memory_cache:
-                return self.prompt_memory_cache[cache_key], self.ref_wav_memory_cache[cache_key]
+                cached_prompt = self.prompt_memory_cache.pop(cache_key)
+                cached_wav = self.ref_wav_memory_cache.pop(cache_key)
+                self.prompt_memory_cache[cache_key] = cached_prompt
+                self.ref_wav_memory_cache[cache_key] = cached_wav
+                return cached_prompt, cached_wav
 
             disk_path = os.path.join(PROMPT_CACHE_DIR, f"{cache_key}.pt")
             if os.path.exists(disk_path):
@@ -606,8 +622,7 @@ class VoiceCloneEngine:
                     loaded = VoiceClonePrompt.load(disk_path, map_location="cpu")
                     raw_mono = load_mono_waveform(ref_path, target_sr=sr)
                     cleaned_wav = clean_and_trim_reference(raw_mono, sr=sr, apply_denoise=apply_denoise)
-                    self.prompt_memory_cache[cache_key] = loaded
-                    self.ref_wav_memory_cache[cache_key] = cleaned_wav
+                    self._store_prompt_in_lru_cache(cache_key, loaded, cleaned_wav)
                     return loaded, cleaned_wav
                 except Exception:
                     pass
@@ -627,13 +642,7 @@ class VoiceCloneEngine:
         )
 
         if cache_key:
-            # Giới hạn số lượng giọng giữ trên RAM (LRU đơn giản) tránh tràn bộ nhớ khi chạy liên tục nhiều ngày
-            if len(self.prompt_memory_cache) >= self.max_memory_cached_voices:
-                oldest_k = next(iter(self.prompt_memory_cache.keys()))
-                self.prompt_memory_cache.pop(oldest_k, None)
-                self.ref_wav_memory_cache.pop(oldest_k, None)
-            self.prompt_memory_cache[cache_key] = prompt
-            self.ref_wav_memory_cache[cache_key] = cleaned_wav
+            self._store_prompt_in_lru_cache(cache_key, prompt, cleaned_wav)
             if disk_path:
                 try:
                     prompt.save(disk_path)
@@ -764,15 +773,31 @@ class VoiceCloneEngine:
                 print(
                     f"[{BRAND_NAME}] Dang tong hop phan doan #{speech_count + 1} (che do={emo_key}, toc do={effective_speed:.2f}x)"
                 )
-                audios = self.model.generate(
-                    text=ev["text"],
-                    language="vi",
-                    voice_clone_prompt=voice_prompt,
-                    instruct=emo_instruct,
-                    speed=effective_speed,
-                    generation_config=gen_config,
-                )
+                try:
+                    audios = self.model.generate(
+                        text=ev["text"],
+                        language="vi",
+                        voice_clone_prompt=voice_prompt,
+                        instruct=emo_instruct,
+                        speed=effective_speed,
+                        generation_config=gen_config,
+                    )
+                except RuntimeError as exc:
+                    if "out of memory" in str(exc).lower():
+                        gc.collect()
+                        if torch.cuda.is_available():
+                            torch.cuda.empty_cache()
+                        raise HTTPException(
+                            status_code=507,
+                            detail=(
+                                "Bộ nhớ Card đồ họa (VRAM) tạm đầy. Hệ thống đã tự động giải phóng bộ đệm — "
+                                "vui lòng bấm thử lại hoặc tách ngắn câu thoại."
+                            ),
+                        ) from exc
+                    raise
+
                 clause_wav = trim_clause_edges(audios[0], sr=sr)
+                del audios
                 clause_wav = apply_emotion_contour_dsp(
                     clause_wav,
                     sr=sr,
@@ -783,6 +808,9 @@ class VoiceCloneEngine:
                 )
                 rendered_speech_map[idx] = clause_wav
                 speech_count += 1
+
+            if speech_count >= 4 and active_dev.startswith("cuda") and torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
         if rendered_speech_map:
             rms_vals = [

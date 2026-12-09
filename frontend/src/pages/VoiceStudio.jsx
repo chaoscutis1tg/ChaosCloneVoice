@@ -59,6 +59,7 @@ import OceanAudioPlayer from '../components/OceanAudioPlayer';
 import JobHistoryDrawer from '../components/JobHistoryDrawer';
 
 const LAST_JOB_STORAGE_KEY = 'chaos_active_job_id';
+const MAX_ANALYZED_BLOB_CACHE = 48;
 
 const ACTING_TAGS = [
   { tag: '[sụt sịt]', label: '+ Sụt sịt', tip: 'Chèn tiếng sụt sịt mũi nhẹ khớp màu âm mẫu', isPause: false },
@@ -148,8 +149,28 @@ export default function VoiceStudio() {
   const [playSeqTick, setPlaySeqTick] = useState(0);
 
   const analyzedCacheRef = useRef(new Map());
+  const referenceInspectUrlRef = useRef('');
   const userInitiatedJobIdRef = useRef(null);
   const restoredFormOnceRef = useRef(false);
+
+  // Giải phóng toàn bộ Blob URL âm thanh khi rời trang để không rò rỉ RAM trình duyệt
+  useEffect(() => {
+    const cacheMap = analyzedCacheRef.current;
+    return () => {
+      cacheMap.forEach((entryPromise) => {
+        Promise.resolve(entryPromise)
+          .then((val) => {
+            if (val?.blobUrl) URL.revokeObjectURL(val.blobUrl);
+          })
+          .catch(() => {});
+      });
+      cacheMap.clear();
+      if (referenceInspectUrlRef.current) {
+        URL.revokeObjectURL(referenceInspectUrlRef.current);
+        referenceInspectUrlRef.current = '';
+      }
+    };
+  }, []);
 
   const [serverStatus, setServerStatus] = useState({
     connected: false,
@@ -169,11 +190,15 @@ export default function VoiceStudio() {
   const activeRoleSpeaker =
     roleSpeaker && profiles[roleSpeaker] ? roleSpeaker : selectedProfile || profileKeys[0] || '';
 
-  // Tải & phân tích Sóng/Phổ 1 lần duy nhất cho mỗi đường dẫn âm thanh kết quả
+  // Tải & phân tích Sóng/Phổ 1 lần duy nhất cho mỗi đường dẫn âm thanh kết quả (có giới hạn LRU chống rò rỉ Blob URL)
   const loadItemAnalysisOnce = useCallback(async (audioUrl, fallbackMetrics) => {
     if (!audioUrl) return null;
-    if (analyzedCacheRef.current.has(audioUrl)) {
-      return analyzedCacheRef.current.get(audioUrl);
+    const cache = analyzedCacheRef.current;
+    if (cache.has(audioUrl)) {
+      const hit = cache.get(audioUrl);
+      cache.delete(audioUrl);
+      cache.set(audioUrl, hit);
+      return hit;
     }
 
     const promise = (async () => {
@@ -185,11 +210,22 @@ export default function VoiceStudio() {
       return { blobUrl: URL.createObjectURL(blob), analysis };
     })();
 
-    analyzedCacheRef.current.set(audioUrl, promise);
+    if (cache.size >= MAX_ANALYZED_BLOB_CACHE) {
+      const oldestKey = cache.keys().next().value;
+      const evictedPromise = cache.get(oldestKey);
+      cache.delete(oldestKey);
+      Promise.resolve(evictedPromise)
+        .then((val) => {
+          if (val?.blobUrl) URL.revokeObjectURL(val.blobUrl);
+        })
+        .catch(() => {});
+    }
+
+    cache.set(audioUrl, promise);
     try {
       return await promise;
     } catch (err) {
-      analyzedCacheRef.current.delete(audioUrl);
+      cache.delete(audioUrl);
       throw err;
     }
   }, []);
@@ -502,10 +538,12 @@ export default function VoiceStudio() {
       const blob = await res.blob();
       const analysis = await analyzeAudioBlobForCharts(blob, serverMetrics);
 
+      const nextRefUrl = URL.createObjectURL(blob);
       setReferenceInspect((prev) => {
         if (prev?.url) URL.revokeObjectURL(prev.url);
+        referenceInspectUrlRef.current = nextRefUrl;
         return {
-          url: URL.createObjectURL(blob),
+          url: nextRefUrl,
           label: `Giọng Mẫu: ${selectedProfile} (${selectedEmotion})`,
           analysis,
           autoPlay: false,

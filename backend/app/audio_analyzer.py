@@ -9,12 +9,12 @@ MODULE: audio_analyzer.py (Phân tích Thông số Âm học, Biên độ & Tầ
     - Độ động tín hiệu / Hệ số đỉnh (Crest Factor dB).
     - Tần số cơ bản giọng nói / Cao độ F0 trung bình, thấp nhất, cao nhất (Hz).
     - Trọng tâm phổ (Spectral Centroid Hz), Băng thông phổ & Ngưỡng dải thông 85% (Rolloff Hz).
-    - Tỷ số Tín hiệu trên Nhiễu nền ước lượng (SNR dB) & Phân bố năng lượng Trầm/Trung/Cao (%).
+    - Tỷ số Tín hiệu trên Nhiễu nền ước lượng (SNR dB), Độ lớn tích hợp chuẩn phát thanh (LUFS)
+      & Phân bố năng lượng Trầm/Trung/Cao (%).
 
 HƯỚNG PHÁT TRIỂN TIẾP:
-    - Bổ sung đo độ chuẩn âm lượng phát thanh LUFS (ITU-R BS.1770) cho sản xuất Podcast/TV.
     - Tính điểm tương đồng giọng nói (Speaker Similarity Cosine Score) giữa mẫu gốc và bản Clone.
-    - Trích xuất Formants (F1, F2, F3) phục vụ nghiên cứu ngữ âm học Tiếng Việt.
+    - Trích xuất Formants (F1, F2, F3) phục vụ phân tích ngữ âm học Tiếng Việt chuyên sâu.
 ================================================================================
 """
 

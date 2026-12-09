@@ -83,7 +83,14 @@ export async function analyzeAudioBlobForCharts(blob, serverMetrics = null, wave
   const arrayBuffer = await blob.arrayBuffer();
   const targetSr = serverMetrics?.sample_rate || 24000;
   const ctx = createOfflineDecoder(targetSr);
-  const audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
+  let audioBuffer;
+  try {
+    audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
+  } finally {
+    if (typeof ctx.close === 'function') {
+      await ctx.close().catch(() => {});
+    }
+  }
 
   const sr = audioBuffer.sampleRate;
   const duration = audioBuffer.duration;
