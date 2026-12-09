@@ -146,7 +146,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           license_key: issuedResult.license_key,
-          accept_legal: true,
+          accept_legal: false,
         }),
       });
       const data = await res.json().catch(() => ({}));

@@ -34,6 +34,7 @@ from .config import (
     BRAND_NAME,
     LEGAL_CONSENT_FILE,
     LICENSE_FILE,
+    LICENSE_LEDGER_FILE,
     SELLER_PRIVATE_KEY_FILE,
     VENDOR_CONTACT_FILE,
     get_deployment_mode,
@@ -55,7 +56,7 @@ PUBLIC_MODULUS_N = int(PUBLIC_MODULUS_N_HEX, 16)
 RSA_BLOCK_LEN = 256
 SIGNATURE_DOMAIN = b"ChaoStudio-Commercial-License-RSA2048-SHA256:"
 
-LEGAL_TERMS_VERSION = "2026.1"
+LEGAL_TERMS_VERSION = "2026.2"
 
 PLAN_LABELS = {
     "trial": "Gói Dùng thử",
@@ -79,9 +80,9 @@ SCOPE_LABELS = {
 }
 
 DEFAULT_VENDOR_CONTACT = {
-    "admin_name": "Admin ChaoStudio",
-    "phone_zalo": "",
-    "contact_link": "",
+    "admin_name": "Đỗ Văn Khoa",
+    "phone_zalo": "0867094975",
+    "contact_link": "dovankhoa091@gmail.com",
     "support_note": "Liên hệ Admin kèm Mã Thiết Bị bên trên để nhận hoặc gia hạn License Key mới.",
 }
 
@@ -96,6 +97,64 @@ def _b64url_encode(raw: bytes) -> str:
 def _b64url_decode(txt: str) -> bytes:
     pad = "=" * ((4 - (len(txt) % 4)) % 4)
     return base64.urlsafe_b64decode((txt + pad).encode("ascii"))
+
+
+def _compute_key_hashes(raw_key: str) -> tuple[str, str]:
+    """Trả về `(full_sha256, short_fingerprint_16)` của một chuỗi License Key đã chuẩn hóa."""
+    clean = re.sub(r"\s+", "", (raw_key or "").strip())
+    if not clean:
+        return "", ""
+    digest = hashlib.sha256(clean.encode("utf-8")).hexdigest()
+    return digest, digest[:16]
+
+
+def _load_license_ledger_unlocked() -> Dict:
+    if os.path.isfile(LICENSE_LEDGER_FILE):
+        try:
+            with open(LICENSE_LEDGER_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return {
+                    "highest_seen_ts": float(data.get("highest_seen_ts") or 0.0),
+                    "retired_keys": dict(data.get("retired_keys") or {}),
+                }
+        except Exception:
+            pass
+    return {"highest_seen_ts": 0.0, "retired_keys": {}}
+
+
+def _save_license_ledger_unlocked(ledger: Dict) -> None:
+    try:
+        tmp = f"{LICENSE_LEDGER_FILE}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(ledger, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, LICENSE_LEDGER_FILE)
+    except Exception:
+        pass
+
+
+def _retire_key_in_ledger_unlocked(
+    raw_key: str,
+    reason: str,
+    expires_at: int = 0,
+    expires_date_vn: str = "",
+) -> None:
+    full_hash, _ = _compute_key_hashes(raw_key)
+    if not full_hash:
+        return
+    ledger = _load_license_ledger_unlocked()
+    now_ts = time.time()
+    ledger["highest_seen_ts"] = max(float(ledger.get("highest_seen_ts") or 0.0), now_ts)
+    existing = ledger["retired_keys"].get(full_hash) or {}
+    # Nếu từng bị đánh dấu 'expired' thì giữ nguyên nhãn 'expired' ưu tiên cao nhất
+    final_reason = "expired" if existing.get("reason") == "expired" else reason
+    ledger["retired_keys"][full_hash] = {
+        "reason": final_reason,
+        "retired_at": int(now_ts),
+        "expires_at": int(expires_at or existing.get("expires_at") or 0),
+        "expires_date_vn": expires_date_vn or str(existing.get("expires_date_vn") or ""),
+    }
+    _save_license_ledger_unlocked(ledger)
 
 
 def normalize_hwid(raw_hwid: str) -> str:
@@ -282,14 +341,16 @@ def verify_license_key(
     current_hwid: Optional[str] = None,
     last_seen_ts: float = 0.0,
 ) -> Dict:
-    """Xác thực chữ ký RSA-2048, đối chiếu Mã Thiết Bị (HWID) và thời hạn bản quyền Offline."""
+    """Xác thực chữ ký RSA-2048, đối chiếu Mã Thiết Bị (HWID), sổ cái thu hồi và thời hạn bản quyền Offline."""
     hwid = current_hwid or get_machine_hwid()
     raw = re.sub(r"\s+", "", (license_key or "").strip())
+    full_hash, key_fp = _compute_key_hashes(raw)
     default_scope = "single_pc" if get_deployment_mode() == "desktop" else "lan_server"
     base_fail = {
         "valid": False,
         "state": "invalid",
         "hwid": hwid,
+        "key_fingerprint": key_fp,
         "customer_name": "",
         "plan": "",
         "plan_label": "Chưa kích hoạt",
@@ -342,8 +403,7 @@ def verify_license_key(
     raw_scope = str(payload.get("s", "")).strip().lower()
     scope_key = raw_scope if raw_scope in SCOPE_LABELS else default_scope
 
-    # Kiểm tra tương thích loại Bản cài đặt vs loại Key:
-    # Không cho phép dùng Key "Chỉ 1 Máy" để kích hoạt trên Bản Web Mạng LAN phát cho nhiều máy
+    # Kiểm tra tương thích loại Bản cài đặt vs loại Key
     if get_deployment_mode() == "web_lan" and not is_seller_machine() and scope_key == "single_pc":
         return {
             **base_fail,
@@ -355,7 +415,6 @@ def verify_license_key(
             ),
         }
 
-    # Bảo vệ chống lùi đồng hồ hệ thống đối với gói có thời hạn
     exp_date_vn = (
         time.strftime("%d/%m/%Y %H:%M", time.localtime(exp_ts))
         if exp_ts > 0
@@ -363,15 +422,45 @@ def verify_license_key(
     )
     resolved_plan_label = PLAN_LABELS.get(plan_key, "Bản quyền Thương mại")
 
-    if exp_ts > 0:
-        ref_floor = max(issued_ts, float(last_seen_ts or 0.0))
-        if now_ts + 172800 < ref_floor:
-            return {
-                **base_fail,
-                "state": "clock_tamper",
-                "reason": "Đồng hồ hệ thống trên máy đang bị lùi ngày giờ bất thường. Vui lòng đồng bộ lại đúng giờ Windows.",
-            }
-        if now_ts > exp_ts:
+    with _LICENSE_LOCK:
+        ledger = _load_license_ledger_unlocked()
+        highest_seen = float(ledger.get("highest_seen_ts") or 0.0)
+        retired_entry = (ledger.get("retired_keys") or {}).get(full_hash)
+
+    # Bảo vệ chống lùi đồng hồ hệ thống (so sánh với cả mốc issued_ts, last_seen_ts và highest_seen_ts)
+    ref_floor = max(issued_ts, float(last_seen_ts or 0.0), highest_seen)
+    if now_ts + 3600 < ref_floor:
+        return {
+            **base_fail,
+            "state": "clock_tamper",
+            "reason": "Đồng hồ hệ thống trên máy đang bị lùi ngày giờ bất thường. Vui lòng đồng bộ lại đúng giờ Windows.",
+        }
+
+    effective_now = max(now_ts, highest_seen)
+
+    if exp_ts > 0 and effective_now > exp_ts:
+        with _LICENSE_LOCK:
+            _retire_key_in_ledger_unlocked(raw, reason="expired", expires_at=exp_ts, expires_date_vn=exp_date_vn)
+        return {
+            **base_fail,
+            "state": "expired",
+            "customer_name": str(payload.get("c", "")),
+            "plan": plan_key,
+            "plan_label": "Đã hết hạn",
+            "previous_plan_label": resolved_plan_label,
+            "scope": scope_key,
+            "scope_label": SCOPE_LABELS[scope_key],
+            "expires_at": exp_ts,
+            "expires_date_vn": exp_date_vn,
+            "reason": (
+                f"Mã Bản Quyền ({resolved_plan_label}) đã hết hạn vào lúc {exp_date_vn} và không thể tiếp tục sử dụng. "
+                "Vui lòng liên hệ Admin để nhận Key mới."
+            ),
+        }
+
+    if retired_entry:
+        ret_reason = str(retired_entry.get("reason") or "replaced")
+        if ret_reason == "expired":
             return {
                 **base_fail,
                 "state": "expired",
@@ -384,11 +473,28 @@ def verify_license_key(
                 "expires_at": exp_ts,
                 "expires_date_vn": exp_date_vn,
                 "reason": (
-                    f"{resolved_plan_label} đã hết hạn vào {exp_date_vn}. "
-                    "Vui lòng liên hệ Admin để nhận Key mới — chỉ cần dán Key mới vào bên dưới là tiếp tục sử dụng ngay."
+                    f"Mã Bản Quyền ({resolved_plan_label}) đã hết hạn sử dụng và không thể kích hoạt lại. "
+                    "Vui lòng nhập Key mới do Admin cấp."
                 ),
             }
-        rem_sec = max(1.0, float(exp_ts) - now_ts)
+        return {
+            **base_fail,
+            "state": "revoked",
+            "customer_name": str(payload.get("c", "")),
+            "plan": plan_key,
+            "plan_label": "Key cũ đã thu hồi",
+            "scope": scope_key,
+            "scope_label": SCOPE_LABELS[scope_key],
+            "expires_at": exp_ts,
+            "expires_date_vn": exp_date_vn,
+            "reason": (
+                "Mã Bản Quyền cũ này không còn hiệu lực do đã được thay thế hoặc gỡ khỏi thiết bị. "
+                "Vui lòng nhập License Key mới nhất."
+            ),
+        }
+
+    if exp_ts > 0:
+        rem_sec = max(1.0, float(exp_ts) - effective_now)
         days_rem = max(1, int(math.ceil(rem_sec / 86400.0)))
         hours_rem = max(1, int(math.ceil(rem_sec / 3600.0)))
         expiring_soon = rem_sec <= (3 * 86400)
@@ -402,6 +508,7 @@ def verify_license_key(
         "state": "active",
         "hwid": hwid,
         "licensed_hwid": lic_hwid,
+        "key_fingerprint": key_fp,
         "customer_name": str(payload.get("c", "Khách hàng ChaoStudio")),
         "plan": plan_key,
         "plan_label": resolved_plan_label,
@@ -456,16 +563,22 @@ def get_license_status(is_local_request: bool = True) -> Dict:
         info = verify_license_key(raw_key, current_hwid=hwid, last_seen_ts=last_seen)
         info["is_seller_machine"] = seller_mode
 
-        # Cập nhật mốc thời gian hoạt động hợp lệ gần nhất
-        if info["valid"] and time.time() > last_seen + 3600:
+        # Cập nhật mốc thời gian hoạt động hợp lệ gần nhất & sổ cái chống lùi giờ
+        now_cur = time.time()
+        ledger = _load_license_ledger_unlocked()
+        if now_cur > float(ledger.get("highest_seen_ts") or 0.0) + 120:
+            ledger["highest_seen_ts"] = now_cur
+            _save_license_ledger_unlocked(ledger)
+
+        if info["valid"] and now_cur > last_seen + 1800:
             try:
                 tmp = f"{LICENSE_FILE}.tmp"
                 with open(tmp, "w", encoding="utf-8") as f:
                     json.dump(
                         {
                             "license_key": raw_key,
-                            "activated_at": saved.get("activated_at", int(time.time())),
-                            "last_seen_ts": int(time.time()),
+                            "activated_at": saved.get("activated_at", int(now_cur)),
+                            "last_seen_ts": int(now_cur),
                         },
                         f,
                         ensure_ascii=False,
@@ -479,22 +592,62 @@ def get_license_status(is_local_request: bool = True) -> Dict:
 
 def activate_license_key(
     license_key: str,
-    accept_terms: bool = True,
+    accept_terms: bool = False,
     is_local_request: bool = True,
 ) -> Dict:
-    """Kích hoạt Mã Bản Quyền xuống đĩa nếu khớp Mã Thiết Bị hiện tại (kèm lưu đồng ý điều khoản)."""
+    """
+    Kích hoạt Mã Bản Quyền mới xuống đĩa:
+    - Từ chối ngay lập tức nếu Key đã hết hạn hoặc là Key cũ đã bị thay thế/gỡ bỏ.
+    - Tự động thu hồi Key cũ trước đó vào sổ cái để không bao giờ dùng lại được Key cũ.
+    - Mặc định `accept_terms=False` để bắt buộc hiển thị Modal Điều khoản & Miễn trừ trách nhiệm
+      (yêu cầu người dùng cuộn đọc hết 100% rồi mới bấm Đồng ý & Xác nhận).
+    """
     with _LICENSE_LOCK:
         clean_key = re.sub(r"\s+", "", (license_key or "").strip())
         info = verify_license_key(clean_key)
         if not info["valid"]:
+            if info.get("state") == "expired":
+                exp_str = f" (hết hạn lúc {info['expires_date_vn']})" if info.get("expires_date_vn") else ""
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Mã Bản Quyền (License Key) này đã hết hạn sử dụng{exp_str} và không thể sử dụng được nữa. "
+                        "Vui lòng liên hệ Admin để nhận Key mới."
+                    ),
+                )
             raise HTTPException(status_code=400, detail=info["reason"] or "Mã Bản Quyền không hợp lệ.")
 
+        # Nếu trên máy đang có một Key cũ khác với Key mới vừa nhập -> Đưa Key cũ vào sổ cái thu hồi vĩnh viễn
+        old_raw_key = ""
+        if os.path.isfile(LICENSE_FILE):
+            try:
+                with open(LICENSE_FILE, "r", encoding="utf-8") as f:
+                    prev_saved = json.load(f)
+                old_raw_key = re.sub(r"\s+", "", str(prev_saved.get("license_key") or "").strip())
+            except Exception:
+                old_raw_key = ""
+
+        if old_raw_key and old_raw_key != clean_key:
+            old_check = verify_license_key(old_raw_key)
+            old_reason = "expired" if old_check.get("state") == "expired" else "replaced"
+            _retire_key_in_ledger_unlocked(
+                old_raw_key,
+                reason=old_reason,
+                expires_at=int(old_check.get("expires_at") or 0),
+                expires_date_vn=str(old_check.get("expires_date_vn") or ""),
+            )
+
         now_ts = int(time.time())
+        ledger = _load_license_ledger_unlocked()
+        ledger["highest_seen_ts"] = max(float(ledger.get("highest_seen_ts") or 0.0), float(now_ts))
+        _save_license_ledger_unlocked(ledger)
+
         tmp = f"{LICENSE_FILE}.tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(
                 {
                     "license_key": clean_key,
+                    "key_fingerprint": info["key_fingerprint"],
                     "hwid": info["hwid"],
                     "customer_name": info["customer_name"],
                     "activated_at": now_ts,
@@ -505,34 +658,91 @@ def activate_license_key(
                 indent=2,
             )
         os.replace(tmp, LICENSE_FILE)
+
+        # Mỗi lần nhập Key mới thành công: đặt lại trạng thái chờ cuộn đọc & đồng ý Modal Pháp lý cho Key này
         if accept_terms:
-            accept_legal_terms(accepted_by=info["customer_name"] or "Người sử dụng hợp pháp")
+            accept_legal_terms(
+                accepted_by=info["customer_name"] or "Người sử dụng hợp pháp",
+                scrolled_to_end=True,
+            )
+        else:
+            if os.path.isfile(LEGAL_CONSENT_FILE):
+                try:
+                    os.remove(LEGAL_CONSENT_FILE)
+                except OSError:
+                    pass
+
         info["is_seller_machine"] = bool(is_seller_machine() and is_local_request)
         return info
 
 
 def deactivate_license_key(is_local_request: bool = True) -> Dict:
-    """Gỡ Mã Bản Quyền hiện tại và đưa phần mềm về trạng thái Khóa bắt buộc nhập lại Key."""
+    """Gỡ Mã Bản Quyền hiện tại, thu hồi vào sổ cái chống dùng lại và đưa phần mềm về trạng thái Khóa."""
     with _LICENSE_LOCK:
         if os.path.isfile(LICENSE_FILE):
             try:
+                with open(LICENSE_FILE, "r", encoding="utf-8") as f:
+                    prev_saved = json.load(f)
+                old_raw_key = re.sub(r"\s+", "", str(prev_saved.get("license_key") or "").strip())
+                if old_raw_key:
+                    old_check = verify_license_key(old_raw_key)
+                    old_reason = "expired" if old_check.get("state") == "expired" else "deactivated"
+                    _retire_key_in_ledger_unlocked(
+                        old_raw_key,
+                        reason=old_reason,
+                        expires_at=int(old_check.get("expires_at") or 0),
+                        expires_date_vn=str(old_check.get("expires_date_vn") or ""),
+                    )
+            except Exception:
+                pass
+            try:
                 os.remove(LICENSE_FILE)
+            except OSError:
+                pass
+        if os.path.isfile(LEGAL_CONSENT_FILE):
+            try:
+                os.remove(LEGAL_CONSENT_FILE)
             except OSError:
                 pass
         return get_license_status(is_local_request=is_local_request)
 
 
+def _get_active_key_fingerprint_unlocked() -> str:
+    if os.path.isfile(LICENSE_FILE):
+        try:
+            with open(LICENSE_FILE, "r", encoding="utf-8") as f:
+                saved = json.load(f)
+            raw_key = str(saved.get("license_key") or "")
+            _, fp = _compute_key_hashes(raw_key)
+            return fp
+        except Exception:
+            pass
+    return ""
+
+
 def get_legal_consent_status() -> Dict:
-    """Kiểm tra người dùng trên máy này đã đọc và đồng ý Điều khoản Pháp lý Việt Nam chưa."""
+    """
+    Kiểm tra người dùng trên máy chủ đã cuộn đọc hết 100% và đồng ý Điều khoản Dịch vụ &
+    Miễn trừ trách nhiệm đối với **chính License Key đang kích hoạt hiện tại** hay chưa.
+    """
     with _LICENSE_LOCK:
+        active_fp = _get_active_key_fingerprint_unlocked()
         if os.path.isfile(LEGAL_CONSENT_FILE):
             try:
                 with open(LEGAL_CONSENT_FILE, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                if data.get("accepted") and data.get("terms_version") == LEGAL_TERMS_VERSION:
+                saved_fp = str(data.get("key_fingerprint") or "")
+                fp_matches = (not active_fp) or (saved_fp == active_fp)
+                if (
+                    data.get("accepted")
+                    and data.get("scrolled_to_end") is True
+                    and data.get("terms_version") == LEGAL_TERMS_VERSION
+                    and fp_matches
+                ):
                     return {
                         "accepted": True,
                         "terms_version": LEGAL_TERMS_VERSION,
+                        "key_fingerprint": saved_fp,
                         "accepted_at": data.get("accepted_at", 0),
                         "accepted_by": data.get("accepted_by", ""),
                     }
@@ -541,26 +751,36 @@ def get_legal_consent_status() -> Dict:
         return {
             "accepted": False,
             "terms_version": LEGAL_TERMS_VERSION,
+            "key_fingerprint": active_fp,
             "accepted_at": 0,
             "accepted_by": "",
         }
 
 
-def accept_legal_terms(accepted_by: str = "") -> Dict:
-    """Lưu biên bản đồng ý Điều khoản Pháp lý & Miễn trừ trách nhiệm xuống máy chủ."""
+def accept_legal_terms(accepted_by: str = "", scrolled_to_end: bool = True) -> Dict:
+    """Lưu biên bản điện tử xác nhận đã cuộn đọc hết 100% Điều khoản Dịch vụ & Miễn trừ trách nhiệm."""
+    if not scrolled_to_end:
+        raise HTTPException(
+            status_code=400,
+            detail="Vui lòng kéo đọc hết toàn bộ nội dung Điều khoản Dịch vụ & Miễn trừ trách nhiệm xuống cuối trang trước khi xác nhận.",
+        )
     with _LICENSE_LOCK:
         now_ts = int(time.time())
+        active_fp = _get_active_key_fingerprint_unlocked()
         record = {
             "accepted": True,
+            "scrolled_to_end": True,
             "terms_version": LEGAL_TERMS_VERSION,
+            "key_fingerprint": active_fp,
             "accepted_at": now_ts,
             "accepted_iso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now_ts)),
             "hwid": get_machine_hwid(),
             "accepted_by": (accepted_by or "Người sử dụng hợp pháp").strip()[:80],
-            "regulations_acknowledged": [
-                "Nghị định 13/2023/NĐ-CP & Luật Bảo vệ dữ liệu cá nhân (Dữ liệu sinh trắc học giọng nói)",
-                "Điều 32 Bộ luật Dân sự & Luật Sở hữu trí tuệ",
-                "Luật An ninh mạng & Quy định minh bạch nội dung AI tạo sinh",
+            "disclaimers_acknowledged": [
+                "Phần mềm chạy Offline 100% cục bộ — Nhà phát triển & Bên cung cấp Key không lưu trữ, không kiểm duyệt và không can thiệp dữ liệu người dùng",
+                "Miễn trừ toàn diện trách nhiệm Dân sự / Hình sự / Hành chính cho Nhà phát triển & Bên cung cấp đối với mọi nội dung do người dùng tạo ra",
+                "Tuân thủ Nghị định 13/2023/NĐ-CP (dữ liệu sinh trắc học giọng nói), Bộ luật Dân sự, Luật SHTT, Luật An ninh mạng; cấm giả mạo giọng lừa đảo/bôi nhọ",
+                "Nghĩa vụ tự bồi thường: Người sử dụng chịu 100% trách nhiệm pháp lý độc lập và bồi thường toàn bộ thiệt hại nếu vi phạm quyền bên thứ ba",
             ],
         }
         tmp = f"{LEGAL_CONSENT_FILE}.tmp"
@@ -570,6 +790,7 @@ def accept_legal_terms(accepted_by: str = "") -> Dict:
         return {
             "accepted": True,
             "terms_version": LEGAL_TERMS_VERSION,
+            "key_fingerprint": active_fp,
             "accepted_at": now_ts,
             "accepted_by": record["accepted_by"],
         }

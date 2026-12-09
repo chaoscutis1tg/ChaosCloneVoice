@@ -25,8 +25,8 @@ import {
   Globe,
   EyeOff,
 } from 'lucide-react';
-import { apiFetch } from '../services/api';
-import LegalAndLicenseGate from '../components/LegalAndLicenseGate';
+import { apiFetch, buildBrowserLegalAckKey } from '../services/api';
+import LegalAndLicenseGate, { LegalTermsScrollModal } from '../components/LegalAndLicenseGate';
 import SellerAdmin from '../pages/SellerAdmin';
 
 const NAV_ITEMS = [
@@ -48,6 +48,7 @@ export default function DashboardLayout({ children }) {
     edition_label: 'Bản Web • Mạng LAN',
   });
   const [showLicenseModal, setShowLicenseModal] = useState(false);
+  const [browserAckTick, setBrowserAckTick] = useState(0);
 
   // '' (chế độ thật) | 'desktop' (mô phỏng Bản App 1 Máy) | 'web_lan' (mô phỏng Bản Web LAN)
   const [previewEdition, setPreviewEdition] = useState('');
@@ -123,6 +124,20 @@ export default function DashboardLayout({ children }) {
     };
   }, []);
 
+  // Tự động khóa phần mềm đúng từng giây ngay khoảnh khắc License Key hết hạn
+  useEffect(() => {
+    if (!licenseInfo?.valid || !(licenseInfo?.expires_at > 0)) return undefined;
+    const msLeft = licenseInfo.expires_at * 1000 - Date.now();
+    const delayMs = Math.max(250, Math.min(msLeft + 350, 30000));
+    const expTimer = setTimeout(() => {
+      if (Date.now() >= licenseInfo.expires_at * 1000) {
+        setShowLicenseModal(false);
+      }
+      syncGlobalStatus();
+    }, delayMs);
+    return () => clearTimeout(expTimer);
+  }, [licenseInfo?.valid, licenseInfo?.expires_at, syncGlobalStatus]);
+
   const isRealPublisherMachine = Boolean(licenseInfo?.is_seller_machine);
   const isSimulatingCustomer = isRealPublisherMachine && Boolean(previewEdition);
   const effectiveIsPublisher = isRealPublisherMachine && !isSimulatingCustomer;
@@ -133,6 +148,10 @@ export default function DashboardLayout({ children }) {
       : previewEdition === 'web_lan'
         ? 'lan_server'
         : licenseInfo?.scope;
+
+  const effectiveDeploymentMode = isSimulatingCustomer
+    ? previewEdition
+    : serverEditionInfo.deployment_mode || 'web_lan';
 
   const effectiveLicense = licenseInfo
     ? {
@@ -154,8 +173,25 @@ export default function DashboardLayout({ children }) {
       ? 'Bản Ứng Dụng • 1 Máy'
       : 'Bản Web • Mạng LAN';
 
-  const isUnlocked = Boolean(licenseInfo?.valid && legalInfo?.accepted);
-  const isExpired = Boolean(licenseInfo && !licenseInfo.valid && licenseInfo.state === 'expired');
+  // Trên Bản Web LAN: mỗi trình duyệt máy trạm truy cập lần đầu (theo từng Key mới) đều phải cuộn đọc & xác nhận Pháp lý
+  let hasBrowserAckForCurrentKey = Boolean(legalInfo?.accepted);
+  if (licenseInfo?.valid && effectiveDeploymentMode === 'web_lan') {
+    try {
+      const ackKey = buildBrowserLegalAckKey(licenseInfo, legalInfo);
+      hasBrowserAckForCurrentKey = localStorage.getItem(ackKey) === '1' && Boolean(legalInfo?.accepted);
+    } catch {
+      hasBrowserAckForCurrentKey = Boolean(legalInfo?.accepted);
+    }
+  }
+  void browserAckTick;
+
+  const needsMandatoryLegalScrollModal = Boolean(
+    licenseInfo?.valid && (!legalInfo?.accepted || !hasBrowserAckForCurrentKey)
+  );
+  const isUnlocked = Boolean(licenseInfo?.valid && legalInfo?.accepted && !needsMandatoryLegalScrollModal);
+  const isExpired = Boolean(
+    licenseInfo && !licenseInfo.valid && (licenseInfo.state === 'expired' || licenseInfo.state === 'revoked')
+  );
   const isOnSellerRoute = location.pathname === '/seller' && effectiveIsPublisher;
 
   const headerLicenseLabel = !statusLoaded
@@ -166,9 +202,11 @@ export default function DashboardLayout({ children }) {
         : licenseInfo.expiring_soon
           ? `License: Còn ${licenseInfo.days_remaining} ngày • Gia hạn`
           : `License: ${licenseInfo.plan_label} (${licenseInfo.days_remaining} ngày)`
-      : isExpired
-        ? 'License: Đã hết hạn • Nhập Key mới'
-        : 'License: Chưa kích hoạt • Nhập Key';
+      : needsMandatoryLegalScrollModal
+        ? 'Pháp lý: Chờ xác nhận Điều khoản'
+        : isExpired
+          ? 'License: Đã hết hạn • Nhập Key mới'
+          : 'License: Chưa kích hoạt • Nhập Key';
 
   return (
     <div className="app-shell">
@@ -244,10 +282,22 @@ export default function DashboardLayout({ children }) {
         license={effectiveLicense}
         legal={legalInfo}
         vendorContact={vendorContact}
-        openModal={showLicenseModal}
+        openModal={showLicenseModal && !needsMandatoryLegalScrollModal}
         onCloseModal={() => setShowLicenseModal(false)}
         onStateUpdated={syncGlobalStatus}
       />
+
+      {statusLoaded && !isOnSellerRoute && needsMandatoryLegalScrollModal && (
+        <LegalTermsScrollModal
+          key={effectiveLicense?.key_fingerprint || 'legal'}
+          license={effectiveLicense}
+          legal={legalInfo}
+          onAccepted={async () => {
+            setBrowserAckTick((n) => n + 1);
+            await syncGlobalStatus();
+          }}
+        />
+      )}
 
       <header className="top-navbar">
         <div className="brand-group">
@@ -471,6 +521,21 @@ export default function DashboardLayout({ children }) {
           </div>
         ) : isOnSellerRoute ? (
           <SellerAdmin licenseInfo={licenseInfo} onLicenseUpdated={syncGlobalStatus} />
+        ) : needsMandatoryLegalScrollModal ? (
+          <div
+            className="studio-card"
+            style={{
+              maxWidth: '520px',
+              margin: '3.5rem auto',
+              padding: '1.6rem',
+              textAlign: 'center',
+              color: '#bae6fd',
+              fontSize: '0.84rem',
+              lineHeight: 1.55,
+            }}
+          >
+            Vui lòng đọc hết nội dung và xác nhận <strong>Điều khoản Dịch vụ & Tuyên bố Miễn trừ Trách nhiệm</strong> trên hộp thoại đang mở để truy cập Phòng Thu.
+          </div>
         ) : !isUnlocked ? (
           <LegalAndLicenseGate
             license={effectiveLicense}

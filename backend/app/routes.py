@@ -117,6 +117,7 @@ class VendorContactPayload(BaseModel):
 
 class LegalAcceptPayload(BaseModel):
     accepted_by: str = "Người sử dụng hợp pháp"
+    scrolled_to_end: bool = False
 
 
 class StorySplitPayload(BaseModel):
@@ -252,20 +253,16 @@ async def read_license_status(request: Request):
 
 @router.post("/license/activate")
 def activate_commercial_license(payload: LicenseActivatePayload, request: Request):
-    if not payload.accept_legal:
-        raise HTTPException(
-            status_code=400,
-            detail="Vui lòng tích đồng ý với Điều khoản Sử dụng & Pháp luật Việt Nam trước khi kích hoạt.",
-        )
     info = activate_license_key(
         payload.license_key,
-        accept_terms=True,
+        accept_terms=False,
         is_local_request=_is_loopback_request(request),
     )
     return {
         "success": True,
         "license": info,
         "legal": get_legal_consent_status(),
+        "requires_legal_modal": True,
     }
 
 
@@ -415,7 +412,10 @@ def split_long_story_endpoint(payload: StorySplitPayload):
 
 @router.post("/legal/accept")
 def accept_commercial_legal_terms(payload: LegalAcceptPayload):
-    legal = accept_legal_terms(accepted_by=payload.accepted_by)
+    legal = accept_legal_terms(
+        accepted_by=payload.accepted_by,
+        scrolled_to_end=bool(payload.scrolled_to_end),
+    )
     return {"success": True, "legal": legal}
 
 

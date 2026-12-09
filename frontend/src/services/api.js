@@ -148,3 +148,10 @@ export function decodeMetricsHeader(response) {
     return null;
   }
 }
+
+export function buildBrowserLegalAckKey(license, legal) {
+  const ver = legal?.terms_version || '2026.2';
+  const fp = license?.key_fingerprint || legal?.key_fingerprint || 'default';
+  const hwid = license?.hwid || 'host';
+  return `chaostudio_legal_ack_${ver}_${hwid}_${fp}`;
+}
