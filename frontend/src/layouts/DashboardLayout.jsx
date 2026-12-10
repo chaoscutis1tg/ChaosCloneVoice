@@ -16,12 +16,14 @@ import {
   Monitor,
   Globe,
   EyeOff,
+  ArrowUpCircle,
 } from 'lucide-react';
 import { ChaoLogo, ChaoMascot, ChaoIcon } from '../components/brand';
 import { apiFetch, buildBrowserLegalAckKey } from '../services/api';
 import { attachGlobalVietnameseIme } from '../utils/vietnameseIme';
 import { useChaoTheme } from '../utils/theme';
 import LegalAndLicenseGate, { LegalTermsScrollModal } from '../components/LegalAndLicenseGate';
+import AutoUpdateModal from '../components/AutoUpdateModal';
 import SellerAdmin from '../pages/SellerAdmin';
 
 const NAV_ITEMS = [
@@ -47,9 +49,31 @@ export default function DashboardLayout({ children }) {
     edition_label: 'Bản Web • Mạng LAN',
   });
   const [showLicenseModal, setShowLicenseModal] = useState(false);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [buildVersion, setBuildVersion] = useState('');
   const [browserAckTick, setBrowserAckTick] = useState(0);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const workspaceScrollRef = useRef(null);
+
+  const checkSoftwareUpdate = useCallback(async (force = false) => {
+    setCheckingUpdate(true);
+    try {
+      const res = await apiFetch(`/api/system/update/check${force ? '?force=true' : ''}`);
+      if (res.ok) {
+        const data = await res.json();
+        setUpdateInfo(data);
+        window.dispatchEvent(new CustomEvent('chaostudio-update-info', { detail: data }));
+        return data;
+      }
+    } catch {
+      // Bỏ qua êm khi khách dùng Offline không có mạng
+    } finally {
+      setCheckingUpdate(false);
+    }
+    return null;
+  }, []);
 
   useEffect(() => {
     if (workspaceScrollRef.current) {
@@ -78,6 +102,7 @@ export default function DashboardLayout({ children }) {
       if (data.license) setLicenseInfo(data.license);
       if (data.legal) setLegalInfo(data.legal);
       if (data.vendor_contact) setVendorContact(data.vendor_contact);
+      if (data.build_version) setBuildVersion(data.build_version);
       if (typeof data.total_profiles === 'number') setTotalProfiles(data.total_profiles);
       setServerEditionInfo({
         deployment_mode: data.deployment_mode || 'web_lan',
@@ -117,6 +142,7 @@ export default function DashboardLayout({ children }) {
           if (data.license) setLicenseInfo(data.license);
           if (data.legal) setLegalInfo(data.legal);
           if (data.vendor_contact) setVendorContact(data.vendor_contact);
+          if (data.build_version) setBuildVersion(data.build_version);
           if (typeof data.total_profiles === 'number') setTotalProfiles(data.total_profiles);
           setServerEditionInfo({
             deployment_mode: data.deployment_mode || 'web_lan',
@@ -133,20 +159,37 @@ export default function DashboardLayout({ children }) {
     poll();
     const id = setInterval(poll, 3000);
     const handleOpenLicense = () => setShowLicenseModal(true);
+    const handleOpenUpdater = (ev) => {
+      setShowUpdateModal(true);
+      if (ev?.detail?.forceCheck) {
+        checkSoftwareUpdate(true);
+      }
+    };
     const handleRefreshLicense = () => {
       poll();
     };
+    const initCheckTimer = setTimeout(() => {
+      checkSoftwareUpdate(false);
+    }, 2400);
+    const periodicUpdateTimer = setInterval(() => {
+      checkSoftwareUpdate(false);
+    }, 15 * 60 * 1000);
+
     window.addEventListener('chaostudio-open-license', handleOpenLicense);
     window.addEventListener('chaostudio-open-legal', handleOpenLicense);
+    window.addEventListener('chaostudio-open-updater', handleOpenUpdater);
     window.addEventListener('chaostudio-license-updated', handleRefreshLicense);
     return () => {
       mounted = false;
       clearInterval(id);
+      clearTimeout(initCheckTimer);
+      clearInterval(periodicUpdateTimer);
       window.removeEventListener('chaostudio-open-license', handleOpenLicense);
       window.removeEventListener('chaostudio-open-legal', handleOpenLicense);
+      window.removeEventListener('chaostudio-open-updater', handleOpenUpdater);
       window.removeEventListener('chaostudio-license-updated', handleRefreshLicense);
     };
-  }, []);
+  }, [checkSoftwareUpdate]);
 
   // Tự động khóa phần mềm đúng từng giây ngay khoảnh khắc License Key hết hạn
   useEffect(() => {
@@ -300,6 +343,15 @@ export default function DashboardLayout({ children }) {
           </div>
         </div>
       )}
+
+      <AutoUpdateModal
+        open={showUpdateModal}
+        onClose={() => setShowUpdateModal(false)}
+        updateInfo={updateInfo}
+        isChecking={checkingUpdate}
+        onRecheck={checkSoftwareUpdate}
+        isPublisher={effectiveIsPublisher}
+      />
 
       <LegalAndLicenseGate
         license={effectiveLicense}
@@ -500,7 +552,7 @@ export default function DashboardLayout({ children }) {
                   background: isUnlocked ? 'var(--cs-success)' : 'var(--cs-warning)',
                 }}
               />
-              <span>ChaoStudio v2.0</span>
+              <span>ChaoStudio {buildVersion || 'v3.0'}</span>
             </span>
             <span>Pastel Fox</span>
           </div>
@@ -546,6 +598,25 @@ export default function DashboardLayout({ children }) {
                       : activeJob.voice_label || 'Giọng AI'}
                   </span>
                 </Link>
+              )}
+
+              {/* Nút báo hiệu Cập nhật tự động 1 chạm khi trên GitHub có bản Production mới hơn */}
+              {updateInfo?.update_available && (
+                <button
+                  type="button"
+                  onClick={() => setShowUpdateModal(true)}
+                  className="nav-running-pill"
+                  style={{
+                    cursor: 'pointer',
+                    background: 'var(--cs-success-surface)',
+                    borderColor: 'color-mix(in srgb, var(--cs-success) 48%, var(--cs-border))',
+                    color: 'var(--cs-success)',
+                  }}
+                  title={`Đã có bản cập nhật mới ${updateInfo.latest_version} — Nhấn để tự động cập nhật 1 chạm`}
+                >
+                  <ArrowUpCircle size={15} />
+                  <span>Cập nhật mới {updateInfo.latest_version}</span>
+                </button>
               )}
 
               {/* Nút chuyển chế độ Sáng / Tối */}

@@ -43,6 +43,7 @@ samples/.prompt_cache/
 samples/.jobs/
 samples/.logs/
 samples/.exports/
+samples/.updates/
 samples/.license*.json
 samples/.legal_consent*.json
 samples/.production_manifest.json

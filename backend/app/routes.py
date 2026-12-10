@@ -71,6 +71,12 @@ from .text_processor import (
     save_pronunciation_dict,
     split_long_story_into_chunks,
 )
+from .updater import (
+    check_for_updates,
+    get_running_build_info,
+    get_update_job_status,
+    trigger_one_click_update,
+)
 
 router = APIRouter(prefix="/api", tags=["ChaoStudio Commercial API"])
 
@@ -220,6 +226,7 @@ async def get_system_status(request: Request):
     return {
         "brand": BRAND_NAME,
         "version": APP_VERSION,
+        "build_version": get_running_build_info().get("current_version", APP_VERSION),
         "edition": "publisher" if is_publisher_edition else ("desktop" if not lan_allowed else "web_lan"),
         "edition_label": ed_label,
         "deployment_mode": dep_mode,
@@ -268,6 +275,39 @@ def retry_voice_engine_startup():
         "loading": voice_engine.loading,
         "init_stage": voice_engine.init_stage,
     }
+
+
+@router.get("/system/update/check")
+def check_software_update_endpoint(
+    request: Request,
+    force: bool = Query(False, description="Bỏ qua cache 15 phút để kiểm tra trực tiếp trên GitHub Releases"),
+):
+    return check_for_updates(force=bool(force), is_local_request=_is_loopback_request(request))
+
+
+@router.get("/system/update/status")
+def read_software_update_progress():
+    return get_update_job_status()
+
+
+@router.post("/system/update/apply")
+def apply_one_click_software_update(request: Request):
+    host_header = request.headers.get("host", "")
+    port = int(os.environ.get("CHAOS_PORT", str(DEFAULT_APP_PORT)) or DEFAULT_APP_PORT)
+    if ":" in host_header:
+        try:
+            req_p = int(host_header.rsplit(":", 1)[1])
+            if req_p > 0:
+                port = req_p
+        except ValueError:
+            pass
+
+    has_active_job = job_manager.get_active_job_summary() is not None
+    return trigger_one_click_update(
+        is_local_request=_is_loopback_request(request),
+        has_active_synthesis_job=has_active_job,
+        active_port=port,
+    )
 
 
 @router.get("/license/status")

@@ -29,13 +29,16 @@ PROJECT_ROOT = os.path.abspath(os.environ.get("CHAOS_APP_ROOT") or _DEFAULT_ROOT
 # Thương hiệu sản phẩm thương mại thống nhất
 BRAND_NAME = "ChaoStudio"
 APP_VERSION = "3.0 Commercial"
+APP_BUILD_TAG = "v3.0.13"
+GITHUB_RELEASE_REPO = os.environ.get("CHAOS_UPDATE_REPO", "chaoscutis1tg/ChaosCloneVoice").strip()
 
-# Đường dẫn kho mẫu giọng (.wav), file cấu hình nhân vật, bản quyền & pháp lý
+# Đường dẫn kho mẫu giọng (.wav), file cấu hình nhân vật, bản quyền, pháp lý & cập nhật tự động
 SAMPLES_DIR = os.path.join(PROJECT_ROOT, "samples")
 PROMPT_CACHE_DIR = os.path.join(SAMPLES_DIR, ".prompt_cache")
 JOBS_DIR = os.path.join(SAMPLES_DIR, ".jobs")
 LOGS_DIR = os.path.join(SAMPLES_DIR, ".logs")
 EXPORTS_DIR = os.path.join(SAMPLES_DIR, ".exports")
+UPDATES_DIR = os.path.join(SAMPLES_DIR, ".updates")
 PRODUCTION_DIR = os.path.join(PROJECT_ROOT, "production")
 PRODUCTION_DESKTOP_DIR = os.path.join(PRODUCTION_DIR, "Ban_Ung_Dung_1_May")
 PRODUCTION_WEB_LAN_DIR = os.path.join(PRODUCTION_DIR, "Ban_Web_Mang_LAN")

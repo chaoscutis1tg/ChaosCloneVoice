@@ -42,6 +42,7 @@ from typing import Dict, List, Optional, Tuple
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
     from app.config import (
+        APP_BUILD_TAG,
         APP_ICON_FILE,
         BACKEND_DIR,
         BRAND_NAME,
@@ -56,6 +57,7 @@ if __package__ in (None, ""):
     from app.text_processor import DEFAULT_PRONUNCIATION_ENTRIES
 else:
     from .config import (
+        APP_BUILD_TAG,
         APP_ICON_FILE,
         BACKEND_DIR,
         BRAND_NAME,
@@ -155,6 +157,7 @@ for _mname, _minfo in _vault["modules"].items():
 _ASSETS = {k: base64.b64decode(v) for k, v in _vault["assets"].items()}
 sys._chaos_mem_assets = _ASSETS
 sys._chaos_locked_edition = str(_vault.get("edition", "desktop"))
+sys._chaos_build_meta = _vault.get("build_meta") or {}
 
 
 class _ChaosMemLoader(importlib.abc.Loader):
@@ -356,6 +359,8 @@ def _build_encrypted_core_pak(
     demo_profiles_out: Dict[str, Dict],
     bundled_wavs_bytes: Optional[Dict[str, bytes]] = None,
     catalog_profiles_out: Optional[Dict[str, Dict]] = None,
+    build_version: str = "",
+    build_source: str = "local",
 ) -> Tuple[bytes, bytes, bytes]:
     """
     Biên dịch toàn bộ Backend (`app/*.py`, loại bỏ `packager.py`) + Giao diện (`frontend/dist`)
@@ -398,6 +403,11 @@ def _build_encrypted_core_pak(
 
     vault_obj = {
         "edition": mode_clean,
+        "build_meta": {
+            "build_version": (build_version or APP_BUILD_TAG).strip(),
+            "build_source": (build_source or "local").strip(),
+            "built_at_ts": int(time.time()),
+        },
         "modules": modules_payload,
         "assets": assets_payload,
         "bundled_wavs": bundled_wavs_b64,
@@ -540,7 +550,9 @@ namespace ChaoStudioStandalone
                 IntPtr hJob = CreateJobObject(IntPtr.Zero, null);
                 if (hJob == IntPtr.Zero) return IntPtr.Zero;
                 JOBOBJECT_EXTENDED_LIMIT_INFORMATION info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
-                info.BasicLimitInformation.LimitFlags = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                // 0x2000 = KILL_ON_JOB_CLOSE (dọn sạch tiến trình con khi bấm [X])
+                // 0x0800 = BREAKAWAY_OK (cho phép riêng tiến trình Auto-Updater tách độc lập khi nâng cấp 1 chạm)
+                info.BasicLimitInformation.LimitFlags = 0x2000 | 0x0800;
                 int len = Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION));
                 IntPtr ptr = Marshal.AllocHGlobal(len);
                 try
@@ -1479,6 +1491,7 @@ namespace ChaoStudioStandalone
             psi.EnvironmentVariables["CHAOS_APP_ROOT"] = appRoot;
             psi.EnvironmentVariables["CHAOS_ICON_PATH"] = icoPath;
             psi.EnvironmentVariables["CHAOS_EXE_PATH"] = Application.ExecutablePath;
+            psi.EnvironmentVariables["CHAOS_LAUNCHER_PID"] = Process.GetCurrentProcess().Id.ToString();
             psi.EnvironmentVariables["CHAOS_PORT"] = port.ToString();
             psi.EnvironmentVariables["CHAOS_PROCESS_ROLE"] = role;
             psi.EnvironmentVariables["CHAOS_RUNTIME_MODE"] = IS_DESKTOP_EDITION ? "desktop" : "web_lan";
@@ -1642,6 +1655,8 @@ def _compile_standalone_customer_exe(
     out_exe_path: str,
     bundled_wavs_bytes: Optional[Dict[str, bytes]] = None,
     catalog_profiles_out: Optional[Dict[str, Dict]] = None,
+    build_version: str = "",
+    build_source: str = "local",
 ) -> None:
     """Biên dịch file `.EXE` độc lập nhúng toàn bộ gói lõi đã mã hóa 256-bit `core.pak`."""
     if not os.path.isfile(CSC_COMPILER_PATH):
@@ -1654,6 +1669,8 @@ def _compile_standalone_customer_exe(
         demo_profiles_out,
         bundled_wavs_bytes=bundled_wavs_bytes,
         catalog_profiles_out=catalog_profiles_out,
+        build_version=build_version or APP_BUILD_TAG,
+        build_source=build_source or "local",
     )
     boot_compressed = zlib.compress(IN_MEMORY_PYTHON_BOOTSTRAP.encode("utf-8"), level=9)
     bootstrap_b64 = base64.b64encode(boot_compressed).decode("ascii")
@@ -1998,6 +2015,8 @@ def build_commercial_package_zip(
                 out_exe_path=compiled_exe_path,
                 bundled_wavs_bytes=catalog_wav_bytes_map,
                 catalog_profiles_out=catalog_profiles_out,
+                build_version=APP_BUILD_TAG,
+                build_source="local",
             )
 
             with zipfile.ZipFile(tmp_zip_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -2089,6 +2108,8 @@ def build_ci_release_assets(version_tag: str, out_dir: str) -> Dict[str, str]:
                 out_exe_path=exe_out,
                 bundled_wavs_bytes=ci_catalog_wav_bytes,
                 catalog_profiles_out=ci_catalog_profiles,
+                build_version=clean_ver,
+                build_source="ci",
             )
             zip_out = os.path.join(out_dir, zip_name)
             with zipfile.ZipFile(zip_out, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:

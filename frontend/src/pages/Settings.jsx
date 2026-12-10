@@ -24,6 +24,7 @@ import {
   Plus,
   KeyRound,
   Monitor,
+  ArrowUpCircle,
 } from 'lucide-react';
 import { ChaoIcon } from '../components/brand';
 import { chaoAsset } from '../components/brand/assetPaths';
@@ -48,6 +49,8 @@ export default function Settings() {
   const [shortcutDone, setShortcutDone] = useState(false);
   const [noticeMsg, setNoticeMsg] = useState('');
   const [previewEdition, setPreviewEdition] = useState(() => window.__chaos_preview_edition || '');
+  const [updateSummary, setUpdateSummary] = useState(null);
+  const [checkingVer, setCheckingVer] = useState(false);
 
   const [prefs, setPrefs] = useState(() => loadStudioPreferences());
   const [prefsSaved, setPrefsSaved] = useState(false);
@@ -101,13 +104,30 @@ export default function Settings() {
     };
     poll();
     loadDict();
+    const loadUpdateState = async () => {
+      try {
+        const res = await apiFetch('/api/system/update/check');
+        if (active && res.ok) {
+          const uData = await res.json();
+          setUpdateSummary(uData);
+        }
+      } catch {
+        // ignore offline
+      }
+    };
+    loadUpdateState();
     const timer = setInterval(poll, 3500);
     const onPreviewChange = (ev) => setPreviewEdition(ev.detail || '');
+    const onUpdateBroadcast = (ev) => {
+      if (ev?.detail) setUpdateSummary(ev.detail);
+    };
     window.addEventListener('chaostudio-preview-changed', onPreviewChange);
+    window.addEventListener('chaostudio-update-info', onUpdateBroadcast);
     return () => {
       active = false;
       clearInterval(timer);
       window.removeEventListener('chaostudio-preview-changed', onPreviewChange);
+      window.removeEventListener('chaostudio-update-info', onUpdateBroadcast);
     };
   }, [fetchStatusData]);
 
@@ -458,6 +478,63 @@ export default function Settings() {
                   <span>Tối Navy</span>
                 </button>
               </div>
+            </div>
+
+            {/* Phiên bản & Tự động cập nhật 1 chạm từ GitHub Releases */}
+            <div
+              style={{
+                marginTop: '0.68rem',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '0.7rem',
+                padding: '0.72rem 0.9rem',
+                borderRadius: '12px',
+                background: updateSummary?.update_available ? 'var(--cs-success-surface)' : 'var(--cs-well-bg)',
+                border: `1px solid ${
+                  updateSummary?.update_available
+                    ? 'color-mix(in srgb, var(--cs-success) 42%, var(--cs-border))'
+                    : 'var(--cs-border)'
+                }`,
+              }}
+            >
+              <div style={{ minWidth: 0 }}>
+                <strong style={{ display: 'block', fontSize: '0.84rem', color: 'var(--cs-text)' }}>
+                  Phiên bản & Cập nhật Tự động ({status?.build_version || updateSummary?.current_version || 'v3.0'})
+                </strong>
+                <span style={{ fontSize: '0.75rem', color: updateSummary?.update_available ? 'var(--cs-success)' : 'var(--cs-text-muted)' }}>
+                  {updateSummary?.update_available
+                    ? `Đã có bản Production mới ${updateSummary.latest_version} — Cập nhật 1 chạm giữ nguyên Key & dữ liệu`
+                    : updateSummary?.offline
+                      ? 'Đang chạy Offline ổn định (kết nối mạng khi muốn kiểm tra bản mới)'
+                      : 'Tự động tải bản mới từ GitHub Releases, không cần cài lại 0–100%'}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  setCheckingVer(true);
+                  window.dispatchEvent(
+                    new CustomEvent('chaostudio-open-updater', { detail: { forceCheck: true } })
+                  );
+                  setTimeout(() => setCheckingVer(false), 600);
+                }}
+                className={updateSummary?.update_available ? 'btn-generate' : 'btn-secondary'}
+                style={
+                  updateSummary?.update_available
+                    ? { width: 'auto', minHeight: '38px', padding: '0 1rem', fontSize: '0.8rem' }
+                    : { borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }
+                }
+              >
+                <ArrowUpCircle size={15} className={checkingVer ? 'loader' : ''} />
+                <span>
+                  {updateSummary?.update_available
+                    ? `Cập nhật ngay (${updateSummary.latest_version})`
+                    : 'Kiểm tra bản cập nhật'}
+                </span>
+              </button>
             </div>
           </div>
 
