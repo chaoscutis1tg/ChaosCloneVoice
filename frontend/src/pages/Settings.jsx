@@ -5,7 +5,7 @@
  * ============================================================================
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Wifi,
   RefreshCw,
@@ -25,11 +25,16 @@ import {
   KeyRound,
   Monitor,
   ArrowUpCircle,
+  Download,
+  Upload,
+  Archive,
+  Loader2,
 } from 'lucide-react';
 import { ChaoIcon } from '../components/brand';
 import { chaoAsset } from '../components/brand/assetPaths';
 import {
   apiFetch,
+  buildApiUrl,
   copyTextSafe,
   DEFAULT_STUDIO_PREFS,
   loadStudioPreferences,
@@ -62,6 +67,9 @@ export default function Settings() {
   const [newTerm, setNewTerm] = useState('');
   const [newPron, setNewPron] = useState('');
   const [newNote, setNewNote] = useState('');
+  const [restoringBackup, setRestoringBackup] = useState(false);
+  const [backupFeedback, setBackupFeedback] = useState('');
+  const backupFileInputRef = useRef(null);
 
   const fetchStatusData = useCallback(async () => {
     try {
@@ -237,6 +245,45 @@ export default function Settings() {
     const nextList = dictEntries.filter((_, i) => i !== idx);
     setDictEntries(nextList);
     await persistPronunciationEntries(nextList);
+  };
+
+  const handleRestoreBackupZip = async (e) => {
+    const chosen = e.target.files?.[0];
+    e.target.value = '';
+    if (!chosen || restoringBackup) return;
+    setRestoringBackup(true);
+    setBackupFeedback('');
+    setNoticeMsg('');
+    try {
+      const fd = new FormData();
+      fd.append('file', chosen);
+      const res = await apiFetch('/api/system/backup/restore', {
+        method: 'POST',
+        body: fd,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || 'Không thể khôi phục từ tệp sao lưu này.');
+      }
+      setBackupFeedback(
+        `Đã khôi phục thành công ${data.restored_voices || 0} giọng riêng và ${data.restored_dict_entries || 0} mục từ điển phát âm!`
+      );
+      window.dispatchEvent(new CustomEvent('chaostudio-license-updated'));
+      try {
+        const dRes = await apiFetch('/api/pronunciation-dict');
+        if (dRes.ok) {
+          const dData = await dRes.json();
+          setDictEntries(Array.isArray(dData.entries) ? dData.entries : []);
+        }
+      } catch {
+        // ignore
+      }
+      await reloadStatus();
+    } catch (err) {
+      setNoticeMsg(err.message || 'Lỗi khi khôi phục tệp sao lưu.');
+    } finally {
+      setRestoringBackup(false);
+    }
   };
 
   const isOnline = Boolean(status);
@@ -968,6 +1015,74 @@ export default function Settings() {
                 </button>
               </div>
             </div>
+          </div>
+
+          {/* KHỐI SAO LƯU & KHÔI PHỤC KHO GIỌNG RIÊNG & TỪ ĐIỂN (.ZIP) */}
+          <div className="studio-card">
+            <div className="section-header">
+              <div className="section-title">
+                <Archive size={17} style={{ color: 'var(--cs-primary-ink)' }} />
+                <span>{prefsStepNum + 1}. Sao Lưu & Khôi Phục Dữ Liệu Riêng (.ZIP)</span>
+              </div>
+              <span className="readonly-badge" style={{ textTransform: 'none' }}>
+                An toàn 100%
+              </span>
+            </div>
+
+            <p style={{ fontSize: '0.81rem', color: 'var(--cs-text-muted)', lineHeight: 1.52, marginBottom: '0.8rem' }}>
+              Đóng gói toàn bộ <strong>Giọng mẫu riêng do bạn tự thu/tải lên</strong> (kèm lời mẫu, phân nhóm) và <strong>Từ điển phát âm riêng</strong> thành 1 tệp <code>.ZIP</code> để lưu dự phòng hoặc chuyển nhanh sang máy tính mới.
+            </p>
+
+            <input
+              ref={backupFileInputRef}
+              type="file"
+              accept=".zip,application/zip"
+              style={{ display: 'none' }}
+              onChange={handleRestoreBackupZip}
+            />
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
+              <a
+                href={buildApiUrl('/api/system/backup/export')}
+                className="btn-secondary"
+                style={{
+                  borderColor: 'var(--cs-primary)',
+                  color: 'var(--cs-primary-ink)',
+                }}
+                title="Tải tệp .ZIP sao lưu kho giọng riêng & từ điển phát âm"
+              >
+                <Download size={15} />
+                <span>Tải Bản Sao Lưu (.ZIP)</span>
+              </a>
+
+              <button
+                type="button"
+                onClick={() => backupFileInputRef.current?.click()}
+                disabled={restoringBackup || !isOnline}
+                className="btn-secondary"
+                title="Chọn tệp .ZIP đã sao lưu để khôi phục giọng riêng & từ điển phát âm"
+              >
+                {restoringBackup ? <Loader2 size={15} className="loader" /> : <Upload size={15} />}
+                <span>{restoringBackup ? 'Đang khôi phục...' : 'Khôi Phục Từ File (.ZIP)'}</span>
+              </button>
+            </div>
+
+            {backupFeedback && (
+              <div
+                style={{
+                  marginTop: '0.68rem',
+                  padding: '0.52rem 0.75rem',
+                  borderRadius: '10px',
+                  background: 'var(--cs-success-surface)',
+                  border: '1px solid color-mix(in srgb, var(--cs-success) 42%, var(--cs-border))',
+                  color: 'var(--cs-success)',
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                }}
+              >
+                ✓ {backupFeedback}
+              </div>
+            )}
           </div>
         </div>
       </div>

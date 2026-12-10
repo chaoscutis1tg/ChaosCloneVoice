@@ -106,6 +106,122 @@ def load_mono_waveform(audio_path: str, target_sr: int = DEFAULT_SAMPLE_RATE) ->
     return np.nan_to_num(mono, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
 
 
+def isolate_vocal_from_background_music(
+    audio_path: str,
+    target_sr: int = 16000,
+) -> np.ndarray:
+    """
+    Tách giảm nhạc nền stereo khỏi tệp âm thanh/video gốc (Mid/Side Center-Channel Vocal Extraction
+    + Speech Formant Band-Pass 95–7200 Hz + Stationary Chord Floor Subtraction):
+    - Tuyệt đối không chèn bất kỳ âm nhạc nào; chỉ lọc bớt nhạc nền có sẵn trong video TikTok/CapCut
+      của người dùng để nâng cao độ chính xác khi bóc băng lời thoại và biến đổi giọng.
+    """
+    stereo: Optional[np.ndarray] = None
+    sr: int = target_sr
+
+    try:
+        raw_2d, sr = sf.read(audio_path, dtype="float32", always_2d=True)
+        stereo = raw_2d.astype(np.float32)
+    except Exception:
+        import shutil
+        import subprocess
+
+        ffmpeg_bin = shutil.which("ffmpeg")
+        if ffmpeg_bin:
+            try:
+                proc = subprocess.run(
+                    [
+                        ffmpeg_bin,
+                        "-nostdin",
+                        "-v",
+                        "error",
+                        "-i",
+                        audio_path,
+                        "-vn",
+                        "-ac",
+                        "2",
+                        "-ar",
+                        str(int(target_sr)),
+                        "-f",
+                        "f32le",
+                        "pipe:1",
+                    ],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=90,
+                    check=False,
+                )
+                if proc.returncode == 0 and len(proc.stdout) >= 8:
+                    raw_flat = np.frombuffer(proc.stdout, dtype=np.float32).copy()
+                    n_frames = len(raw_flat) // 2
+                    stereo = raw_flat[: n_frames * 2].reshape(n_frames, 2)
+                    sr = target_sr
+            except Exception:
+                stereo = None
+
+    if stereo is None or len(stereo) == 0:
+        mono = load_mono_waveform(audio_path, target_sr=target_sr)
+    else:
+        stereo = np.nan_to_num(stereo, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+        if stereo.shape[1] >= 2:
+            left = stereo[:, 0]
+            right = stereo[:, 1]
+            if sr != target_sr and len(left) > 0:
+                t_lr = torch.from_numpy(np.stack([left, right], axis=0))
+                res_lr = torchaudio.functional.resample(t_lr, orig_freq=sr, new_freq=target_sr).numpy()
+                left, right = res_lr[0], res_lr[1]
+
+            mid = 0.5 * (left + right)
+            side = 0.5 * (left - right)
+            if len(mid) >= 1024 and float(np.std(side)) > 1e-5:
+                n_fft = 512
+                _, _, z_mid = signal.stft(mid, fs=target_sr, nperseg=n_fft, noverlap=(n_fft * 3) // 4)
+                _, _, z_side = signal.stft(side, fs=target_sr, nperseg=n_fft, noverlap=(n_fft * 3) // 4)
+                mag_m = np.abs(z_mid)
+                mag_s = np.abs(z_side)
+                # Khử thành phần nhạc đệm trải rộng 2 kênh trái/phải, giữ trục giọng nói trung tâm
+                clean_mag = np.maximum(mag_m - 0.65 * mag_s, 0.15 * mag_m)
+                phase_m = z_mid / (mag_m + 1e-10)
+                _, rec = signal.istft(clean_mag * phase_m, fs=target_sr, nperseg=n_fft, noverlap=(n_fft * 3) // 4)
+                mono = rec[: len(mid)].astype(np.float32)
+                if len(mono) < len(mid):
+                    mono = np.pad(mono, (0, len(mid) - len(mono)))
+            else:
+                mono = mid.astype(np.float32)
+        else:
+            mono = stereo[:, 0].astype(np.float32)
+            if sr != target_sr and len(mono) > 0:
+                mono = torchaudio.functional.resample(
+                    torch.from_numpy(mono), orig_freq=sr, new_freq=target_sr
+                ).numpy()
+
+    if len(mono) < 512:
+        return np.nan_to_num(mono, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+
+    # Lọc thông dải đặc trưng tiếng nói (95 Hz – 7200 Hz) loại bỏ trống trầm sub-bass & chũm chọe nhạc nền
+    nyq = 0.5 * float(target_sr)
+    lo = min(95.0 / nyq, 0.25)
+    hi = min(7200.0 / nyq, 0.94)
+    if 0.005 < lo < hi:
+        sos_bp = signal.butter(4, [lo, hi], btype="bandpass", output="sos")
+        mono = signal.sosfiltfilt(sos_bp, mono).astype(np.float32)
+
+    # Khử nền hợp âm nhạc kéo dài (Stationary Musical Pad Floor Subtraction) trong miền STFT
+    if len(mono) >= 1024:
+        n_fft = 512
+        _, _, zxx = signal.stft(mono, fs=target_sr, nperseg=n_fft, noverlap=(n_fft * 3) // 4)
+        mag = np.abs(zxx)
+        floor_est = np.percentile(mag, 22, axis=1, keepdims=True)
+        gain = np.clip((mag - 0.85 * floor_est) / (mag + 1e-9), 0.16, 1.0)
+        _, denoised = signal.istft(zxx * gain, fs=target_sr, nperseg=n_fft, noverlap=(n_fft * 3) // 4)
+        mono = denoised[: len(mono)].astype(np.float32)
+
+    peak = float(np.max(np.abs(mono)))
+    if peak > 1e-4:
+        mono = (mono / peak * 0.88).astype(np.float32)
+    return np.nan_to_num(mono, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+
+
 def detect_speech_segments_vad(
     wav_1d: np.ndarray,
     sr: int = 16000,

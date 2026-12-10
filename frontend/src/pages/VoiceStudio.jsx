@@ -139,6 +139,7 @@ export default function VoiceStudio() {
   const transcribeAudioInputRef = useRef(null);
   const [showAudioTranscriber, setShowAudioTranscriber] = useState(false);
   const [transcribeFormat, setTranscribeFormat] = useState('lines');
+  const [isolateTranscribeVocals, setIsolateTranscribeVocals] = useState(false);
   const [isTranscribingAudio, setIsTranscribingAudio] = useState(false);
   const [transcribeError, setTranscribeError] = useState('');
   const [transcribedResult, setTranscribedResult] = useState(null);
@@ -823,6 +824,7 @@ export default function VoiceStudio() {
       const formData = new FormData();
       formData.append('file', chosen);
       formData.append('pause_split_sec', '0.32');
+      formData.append('isolate_vocals', isolateTranscribeVocals ? 'true' : 'false');
 
       const res = await apiFetch('/api/audio/transcribe', {
         method: 'POST',
@@ -990,7 +992,7 @@ export default function VoiceStudio() {
     }
   };
 
-  const handleRetrySingleItem = async (itemIndex) => {
+  const handleRetrySingleItem = async (itemIndex, edits = null) => {
     if (!currentJob?.job_id || isJobRunning) return;
     setStudioNotice('');
     try {
@@ -999,9 +1001,12 @@ export default function VoiceStudio() {
           analyzedCacheRef.current.delete(k);
         }
       }
-      const res = await apiFetch(`/api/jobs/${currentJob.job_id}/items/${itemIndex}/retry`, {
-        method: 'POST',
-      });
+      const fetchOpts = { method: 'POST' };
+      if (edits && typeof edits === 'object') {
+        fetchOpts.headers = { 'Content-Type': 'application/json' };
+        fetchOpts.body = JSON.stringify(edits);
+      }
+      const res = await apiFetch(`/api/jobs/${currentJob.job_id}/items/${itemIndex}/retry`, fetchOpts);
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.detail || 'Không thể tạo lại câu này');
@@ -1512,6 +1517,26 @@ export default function VoiceStudio() {
                     )}
                   </button>
                 </div>
+
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.45rem',
+                    fontSize: '0.75rem',
+                    color: 'var(--cs-text-muted)',
+                    cursor: 'pointer',
+                  }}
+                  title="Tự động lọc giảm nhạc nền từ video gốc để bóc tách chữ chính xác hơn (không chèn thêm bất kỳ nhạc nền nào)"
+                >
+                  <input
+                    type="checkbox"
+                    checked={isolateTranscribeVocals}
+                    onChange={(e) => setIsolateTranscribeVocals(e.target.checked)}
+                    style={{ width: '14px', height: '14px', accentColor: 'var(--cs-primary)' }}
+                  />
+                  <span>Lọc giảm nhạc nền có sẵn trong video gốc (Tách chữ chuẩn hơn khi video gốc vướng nhạc)</span>
+                </label>
 
                 {transcribedResult && !isTranscribingAudio && (
                   <div
@@ -2115,7 +2140,8 @@ export default function VoiceStudio() {
                     jobId={currentJob?.job_id}
                     index={idx}
                     item={item}
-                    showSpeakerBadge={Boolean(isDialogueJob)}
+                    availableSpeakers={profileKeys}
+                    showSpeakerBadge={Boolean(isDialogueJob || item.has_speaker_tag)}
                     isSelected={activeTab === 'cloned' && clonedInspect?.sourceKey === item.sourceKey}
                     playTrigger={autoPlayBatchIdx === idx ? playSeqTick : 0}
                     isJobBusy={isJobRunning}

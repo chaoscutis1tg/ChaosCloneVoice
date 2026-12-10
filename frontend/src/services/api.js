@@ -12,6 +12,7 @@
 
 const LEGACY_API_KEY = 'chaos_custom_api_base';
 const STUDIO_PREFS_KEY = 'chaos_studio_preferences_v1';
+const FAVORITE_VOICES_KEY = 'chaostudio_favorite_voices_v1';
 
 export const DEFAULT_STUDIO_PREFS = {
   defaultPreset: 'natural',      // 'natural' | 'similarity' | 'studio'
@@ -211,4 +212,43 @@ export function buildBrowserLegalAckKey(license, legal) {
   const fp = license?.key_fingerprint || legal?.key_fingerprint || 'default';
   const hwid = license?.hwid || 'host';
   return `chaostudio_legal_ack_${ver}_${hwid}_${fp}`;
+}
+
+export function loadFavoriteVoices() {
+  try {
+    const raw = localStorage.getItem(FAVORITE_VOICES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string' && x.trim()) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function toggleFavoriteVoice(voiceName) {
+  const clean = (voiceName || '').trim();
+  if (!clean) return loadFavoriteVoices();
+  const current = loadFavoriteVoices();
+  const next = current.includes(clean)
+    ? current.filter((x) => x !== clean)
+    : [clean, ...current];
+  try {
+    localStorage.setItem(FAVORITE_VOICES_KEY, JSON.stringify(next));
+    window.dispatchEvent(new CustomEvent('chaostudio-favorites-changed', { detail: next }));
+  } catch {
+    // ignore
+  }
+  return next;
+}
+
+export function sortWithFavoritesFirst(keys, favoriteList) {
+  if (!Array.isArray(keys) || !Array.isArray(favoriteList) || favoriteList.length === 0) {
+    return keys;
+  }
+  const favSet = new Set(favoriteList);
+  return [...keys].sort((a, b) => {
+    const fa = favSet.has(a) ? 0 : 1;
+    const fb = favSet.has(b) ? 0 : 1;
+    return fa - fb;
+  });
 }

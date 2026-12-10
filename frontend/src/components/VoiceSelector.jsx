@@ -5,7 +5,7 @@
  * ============================================================================
  */
 
-import { useRef, useState, useCallback } from 'react';
+import { useRef, useState, useCallback, useEffect } from 'react';
 import {
   UploadCloud,
   Save,
@@ -20,10 +20,18 @@ import {
   Mic,
   ShieldCheck,
   AlertTriangle,
+  Star,
 } from 'lucide-react';
 import { ChaoIcon } from './brand';
 import { chaoAsset } from './brand/assetPaths';
-import { apiFetch, EMOTION_OPTIONS, VOICE_CATEGORY_OPTIONS } from '../services/api';
+import {
+  apiFetch,
+  EMOTION_OPTIONS,
+  VOICE_CATEGORY_OPTIONS,
+  loadFavoriteVoices,
+  toggleFavoriteVoice,
+  sortWithFavoritesFirst,
+} from '../services/api';
 import { useChaoTheme } from '../utils/theme';
 import VoiceMicRecorder from './VoiceMicRecorder';
 
@@ -67,14 +75,37 @@ export default function VoiceSelector({
   const [searchTerm, setSearchTerm] = useState('');
   const [activeCategory, setActiveCategory] = useState('all');
   const [addSourceMode, setAddSourceMode] = useState('upload');
+  const [favoriteVoices, setFavoriteVoices] = useState(() => loadFavoriteVoices());
 
-  const filteredProfileKeys = profileKeys.filter((k) => {
-    const matchCat =
-      activeCategory === 'all' || (profiles[k]?.category || '') === activeCategory;
-    const matchSearch =
-      !searchTerm.trim() || k.toLowerCase().includes(searchTerm.trim().toLowerCase());
-    return matchCat && matchSearch;
-  });
+  useEffect(() => {
+    const onFavSync = (ev) => {
+      if (Array.isArray(ev?.detail)) {
+        setFavoriteVoices(ev.detail);
+      } else {
+        setFavoriteVoices(loadFavoriteVoices());
+      }
+    };
+    window.addEventListener('chaostudio-favorites-changed', onFavSync);
+    return () => window.removeEventListener('chaostudio-favorites-changed', onFavSync);
+  }, []);
+
+  const favCountInLibrary = profileKeys.filter((k) => favoriteVoices.includes(k)).length;
+  const isCurrentFavorite = Boolean(selectedProfile && favoriteVoices.includes(selectedProfile));
+
+  const filteredProfileKeys = sortWithFavoritesFirst(
+    profileKeys.filter((k) => {
+      const matchCat =
+        activeCategory === 'all'
+          ? true
+          : activeCategory === 'favorites'
+            ? favoriteVoices.includes(k)
+            : (profiles[k]?.category || '') === activeCategory;
+      const matchSearch =
+        !searchTerm.trim() || k.toLowerCase().includes(searchTerm.trim().toLowerCase());
+      return matchCat && matchSearch;
+    }),
+    favoriteVoices
+  );
 
   const [showTranscriptEditor, setShowTranscriptEditor] = useState(false);
   const [refTranscript, setRefTranscript] = useState('');
@@ -297,8 +328,39 @@ export default function VoiceSelector({
 
       {!isCreatingProfile ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-          {/* Thanh lọc Nhóm thẻ nhân vật */}
+          {/* Thanh lọc Nhóm thẻ nhân vật + Giọng Yêu Thích */}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.32rem' }}>
+            {favCountInLibrary > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const nextCat = activeCategory === 'favorites' ? 'all' : 'favorites';
+                  setActiveCategory(nextCat);
+                  if (nextCat === 'favorites') {
+                    const favPool = profileKeys.filter((k) => favoriteVoices.includes(k));
+                    if (favPool.length > 0 && !favPool.includes(selectedProfile)) {
+                      setSelectedProfile(favPool[0]);
+                      setSelectedEmotion('normal');
+                      syncManageFields(favPool[0]);
+                    }
+                  }
+                }}
+                className="tag-pill"
+                style={{
+                  fontSize: '0.72rem',
+                  padding: '0.2rem 0.56rem',
+                  background: activeCategory === 'favorites' ? 'var(--cs-warning-surface)' : 'var(--cs-well-bg)',
+                  borderColor:
+                    activeCategory === 'favorites'
+                      ? 'color-mix(in srgb, var(--cs-warning) 55%, var(--cs-border))'
+                      : 'var(--cs-border)',
+                  color: activeCategory === 'favorites' ? 'var(--cs-warning)' : 'var(--cs-text-muted)',
+                  fontWeight: activeCategory === 'favorites' ? 700 : 600,
+                }}
+              >
+                ★ Yêu thích ({favCountInLibrary})
+              </button>
+            )}
             {VOICE_CATEGORY_OPTIONS.map((cat) => {
               const count =
                 cat.id === 'all'
@@ -422,35 +484,64 @@ export default function VoiceSelector({
                   </span>
                 )}
               </div>
-              <select
-                value={filteredProfileKeys.includes(selectedProfile) ? selectedProfile : (filteredProfileKeys[0] || '')}
-                onChange={(e) => {
-                  const nextProf = e.target.value;
-                  setSelectedProfile(nextProf);
-                  setSelectedEmotion('normal');
-                  syncManageFields(nextProf);
-                  if (showTranscriptEditor && nextProf) {
-                    loadTranscriptForCurrent(nextProf, 'normal');
-                  }
-                }}
-                className="control-select"
-              >
-                {filteredProfileKeys.length === 0 ? (
-                  <option value="">
-                    {profileKeys.length === 0
-                      ? connected
-                        ? '(Chưa có nhân vật)'
-                        : '(Đang tải kho giọng...)'
-                      : '(Không khớp bộ lọc)'}
-                  </option>
-                ) : (
-                  filteredProfileKeys.map((p) => (
-                    <option key={p} value={p}>
-                      {p}
+              <div style={{ display: 'flex', gap: '0.38rem', alignItems: 'center' }}>
+                <select
+                  value={filteredProfileKeys.includes(selectedProfile) ? selectedProfile : (filteredProfileKeys[0] || '')}
+                  onChange={(e) => {
+                    const nextProf = e.target.value;
+                    setSelectedProfile(nextProf);
+                    setSelectedEmotion('normal');
+                    syncManageFields(nextProf);
+                    if (showTranscriptEditor && nextProf) {
+                      loadTranscriptForCurrent(nextProf, 'normal');
+                    }
+                  }}
+                  className="control-select"
+                  style={{ flex: 1, minWidth: 0 }}
+                >
+                  {filteredProfileKeys.length === 0 ? (
+                    <option value="">
+                      {profileKeys.length === 0
+                        ? connected
+                          ? '(Chưa có nhân vật)'
+                          : '(Đang tải kho giọng...)'
+                        : '(Không khớp bộ lọc)'}
                     </option>
-                  ))
+                  ) : (
+                    filteredProfileKeys.map((p) => (
+                      <option key={p} value={p}>
+                        {favoriteVoices.includes(p) ? `★ ${p}` : p}
+                      </option>
+                    ))
+                  )}
+                </select>
+
+                {selectedProfile && (
+                  <button
+                    type="button"
+                    onClick={() => setFavoriteVoices(toggleFavoriteVoice(selectedProfile))}
+                    className="btn-secondary"
+                    style={{
+                      minHeight: '40px',
+                      padding: '0 0.58rem',
+                      flexShrink: 0,
+                      borderColor: isCurrentFavorite
+                        ? 'color-mix(in srgb, var(--cs-warning) 55%, var(--cs-border))'
+                        : undefined,
+                      background: isCurrentFavorite ? 'var(--cs-warning-surface)' : undefined,
+                      color: isCurrentFavorite ? 'var(--cs-warning)' : 'var(--cs-text-muted)',
+                    }}
+                    title={
+                      isCurrentFavorite
+                        ? `Bỏ ghim "${selectedProfile}" khỏi giọng Yêu thích`
+                        : `Ghim "${selectedProfile}" lên đầu danh sách Yêu thích`
+                    }
+                    aria-label="Ghim giọng yêu thích"
+                  >
+                    <Star size={14} fill={isCurrentFavorite ? 'currentColor' : 'none'} />
+                  </button>
                 )}
-              </select>
+              </div>
             </div>
 
             <div>

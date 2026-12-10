@@ -14,14 +14,19 @@ MODULE: routes.py (REST API Thương mại ChaoStudio, Bản quyền HWID & Phá
 """
 
 import io
+import json
 import os
+import re
+import sys
 import tempfile
+import time
 import uuid
+import zipfile
 from typing import List, Optional
 
 import soundfile as sf
 import torch
-from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Body, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
@@ -112,11 +117,24 @@ class LicenseActivatePayload(BaseModel):
 class LicenseIssuePayload(BaseModel):
     target_hwid: str
     customer_name: str = "Khách hàng ChaoStudio"
+    customer_contact: str = ""
+    customer_note: str = ""
     plan: str = "lifetime"
     scope: str = "single_pc"
     duration_days: Optional[int] = None
     duration_seconds: Optional[int] = None
     allowed_voices: Optional[List[str]] = None
+
+
+class VoiceComboSavePayload(BaseModel):
+    name: str
+    voices: List[str]
+
+
+class RetrySingleItemPayload(BaseModel):
+    text: Optional[str] = None
+    speaker: Optional[str] = None
+    emotion: Optional[str] = None
 
 
 class VendorContactPayload(BaseModel):
@@ -344,6 +362,7 @@ def deactivate_commercial_license(request: Request):
 def seller_management_info(request: Request):
     _require_local_seller(request)
     from .packager import get_production_packages_status
+    from .seller_crm import get_all_voice_combos, list_seller_customers
 
     profs = voice_engine.load_profiles()
     return {
@@ -353,6 +372,8 @@ def seller_management_info(request: Request):
         "royalty_free_voices": [
             k for k, v in profs.items() if isinstance(v, dict) and v.get("royalty_free")
         ],
+        "voice_combos": get_all_voice_combos(profs),
+        "customers_data": list_seller_customers(),
         "vendor_contact": get_vendor_contact(),
         "production_packages": get_production_packages_status(),
     }
@@ -374,6 +395,7 @@ def seller_update_vendor_contact(payload: VendorContactPayload, request: Request
 def seller_issue_commercial_license(payload: LicenseIssuePayload, request: Request):
     _require_local_seller(request)
     from .packager import ensure_production_packages_include_voices
+    from .seller_crm import list_seller_customers, record_issued_customer_license
 
     issued = issue_license_key(
         target_hwid=payload.target_hwid,
@@ -384,15 +406,72 @@ def seller_issue_commercial_license(payload: LicenseIssuePayload, request: Reque
         duration_seconds=payload.duration_seconds,
         allowed_voices=payload.allowed_voices,
     )
+    customer_rec = record_issued_customer_license(
+        issued,
+        customer_contact=payload.customer_contact,
+        customer_note=payload.customer_note,
+    )
     auto_synced, prod_status = ensure_production_packages_include_voices(
         required_voices=issued.get("allowed_voices"),
     )
     return {
         "success": True,
         "issued": issued,
+        "customer_record": customer_rec,
+        "customers_data": list_seller_customers(),
         "production_auto_synced": auto_synced,
         "production_packages": prod_status,
     }
+
+
+@router.get("/seller/customers")
+def seller_list_customers_endpoint(request: Request):
+    _require_local_seller(request)
+    from .seller_crm import list_seller_customers
+
+    return list_seller_customers()
+
+
+@router.get("/seller/customers/export-csv")
+def seller_export_customers_csv_endpoint(request: Request):
+    _require_local_seller(request)
+    from .seller_crm import export_seller_customers_csv_bytes
+
+    csv_bytes, fname = export_seller_customers_csv_bytes()
+    return Response(
+        content=csv_bytes,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Cache-Control": "no-cache",
+            "Content-Disposition": f'attachment; filename="{fname}"',
+        },
+    )
+
+
+@router.delete("/seller/customers/{customer_id}")
+def seller_delete_customer_endpoint(customer_id: str, request: Request):
+    _require_local_seller(request)
+    from .seller_crm import delete_seller_customer
+
+    return {"success": True, "customers_data": delete_seller_customer(customer_id)}
+
+
+@router.post("/seller/combos")
+def seller_save_voice_combo_endpoint(payload: VoiceComboSavePayload, request: Request):
+    _require_local_seller(request)
+    from .seller_crm import save_custom_voice_combo
+
+    combos = save_custom_voice_combo(payload.name, payload.voices, voice_engine.load_profiles())
+    return {"success": True, "voice_combos": combos}
+
+
+@router.delete("/seller/combos/{combo_id}")
+def seller_delete_voice_combo_endpoint(combo_id: str, request: Request):
+    _require_local_seller(request)
+    from .seller_crm import delete_custom_voice_combo
+
+    combos = delete_custom_voice_combo(combo_id, voice_engine.load_profiles())
+    return {"success": True, "voice_combos": combos}
 
 
 @router.post("/license/prepare-package")
@@ -529,6 +608,253 @@ def update_custom_pronunciation_dict(payload: PronunciationDictPayload):
     ]
     saved = save_pronunciation_dict(raw_list)
     return {"success": True, "entries": saved}
+
+
+@router.get("/system/backup/export")
+def export_user_studio_backup():
+    """
+    Sao lưu 1 chạm toàn bộ dữ liệu cá nhân của người dùng ra 1 tệp `.ZIP`:
+    - Toàn bộ Giọng mẫu riêng do người dùng tự tải lên / thu âm (`user_created: True`, kèm lời mẫu & phân nhóm).
+    - Toàn bộ Từ điển Phát âm Riêng (`pronunciation_dict.json`).
+    - Tuyệt đối KHÔNG xuất các file `.wav` thuộc kho giọng bản quyền đóng gói của nhà phát hành (`bundled_demo`).
+    """
+    require_commercial_access()
+    cat = getattr(sys, "_chaos_voice_catalog", None)
+    catalog_names_norm = set()
+    if isinstance(cat, dict):
+        for ck in (cat.get("catalog_profiles") or {}).keys():
+            catalog_names_norm.add(voice_engine._norm_profile_name(ck))
+
+    all_profs = voice_engine.load_profiles()
+    export_profiles = {}
+    wav_files_to_pack = {}
+
+    for pname, pdata in all_profs.items():
+        if not isinstance(pdata, dict):
+            continue
+        if pdata.get("bundled_demo"):
+            continue
+        norm_p = voice_engine._norm_profile_name(pname)
+        is_custom = bool(pdata.get("user_created")) or (
+            not is_seller_machine() and norm_p not in catalog_names_norm
+        )
+        if not is_custom:
+            continue
+
+        clean_emos = {}
+        for emo_k, wf_name in (pdata.get("emotions") or {}).items():
+            base_wf = os.path.basename(str(wf_name or ""))
+            full_wf = os.path.join(SAMPLES_DIR, base_wf)
+            if base_wf and os.path.isfile(full_wf):
+                clean_emos[str(emo_k)] = base_wf
+                wav_files_to_pack[base_wf] = full_wf
+        if not clean_emos:
+            continue
+
+        export_profiles[pname] = {
+            "emotions": clean_emos,
+            "transcripts": dict(pdata.get("transcripts") or {}),
+            "category": str(pdata.get("category") or ""),
+            "user_created": True,
+        }
+
+    dict_entries = load_pronunciation_dict()
+    manifest = {
+        "format": "chaostudio_user_backup_v1",
+        "brand": BRAND_NAME,
+        "version": APP_VERSION,
+        "exported_at": int(time.time()),
+        "voice_count": len(export_profiles),
+        "dict_entry_count": len(dict_entries),
+    }
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+        zf.writestr("custom_profiles.json", json.dumps(export_profiles, ensure_ascii=False, indent=2))
+        zf.writestr("pronunciation_dict.json", json.dumps(dict_entries, ensure_ascii=False, indent=2))
+        for base_wf, full_wf in wav_files_to_pack.items():
+            zf.write(full_wf, arcname=f"wavs/{base_wf}")
+
+    fname = f"ChaoStudio_Backup_{time.strftime('%Y%m%d_%H%M')}.zip"
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={
+            "Cache-Control": "no-cache",
+            "Content-Disposition": f'attachment; filename="{fname}"',
+        },
+    )
+
+
+@router.post("/system/backup/restore")
+def restore_user_studio_backup(file: UploadFile = File(...)):
+    """
+    Khôi phục kho giọng riêng & từ điển phát âm từ tệp `.ZIP` sao lưu của ChaoStudio:
+    - Chống Zip-Slip & giới hạn dung lượng giải nén an toàn.
+    - Xác thực từng file âm thanh `.wav` bằng DSP (chuẩn hóa 24kHz Mono PCM_16).
+    - Không ghi đè lên các giọng mẫu đóng gói bản quyền của nhà phát hành.
+    """
+    require_commercial_access()
+    raw_bytes = file.file.read(MAX_TRANSCRIBE_UPLOAD_BYTES + 1)
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Tệp sao lưu tải lên đang trống.")
+    if len(raw_bytes) > MAX_TRANSCRIBE_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Tệp sao lưu vượt quá dung lượng cho phép (120 MB).")
+
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(raw_bytes), "r")
+    except zipfile.BadZipFile:
+        raise HTTPException(status_code=400, detail="Tệp tải lên không phải định dạng .ZIP hợp lệ.")
+
+    with zf:
+        total_uncompressed = sum(info.file_size for info in zf.infolist())
+        if total_uncompressed > MAX_TRANSCRIBE_UPLOAD_BYTES * 2:
+            raise HTTPException(status_code=413, detail="Nội dung giải nén vượt quá giới hạn an toàn.")
+
+        namelist = set(zf.namelist())
+        if "manifest.json" not in namelist or (
+            "custom_profiles.json" not in namelist and "pronunciation_dict.json" not in namelist
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Tệp .ZIP này không phải bản sao lưu hợp lệ của ChaoStudio.",
+            )
+
+        try:
+            raw_profs = (
+                json.loads(zf.read("custom_profiles.json").decode("utf-8"))
+                if "custom_profiles.json" in namelist
+                else {}
+            )
+        except Exception:
+            raw_profs = {}
+
+        try:
+            raw_dict = (
+                json.loads(zf.read("pronunciation_dict.json").decode("utf-8"))
+                if "pronunciation_dict.json" in namelist
+                else []
+            )
+        except Exception:
+            raw_dict = []
+
+        cat = getattr(sys, "_chaos_voice_catalog", None)
+        protected_voice_norms = set()
+        protected_wav_names = set()
+        if isinstance(cat, dict):
+            for ck, cv in (cat.get("catalog_profiles") or {}).items():
+                protected_voice_norms.add(voice_engine._norm_profile_name(ck))
+                if isinstance(cv, dict):
+                    for cwf in (cv.get("emotions") or {}).values():
+                        if cwf:
+                            protected_wav_names.add(os.path.basename(str(cwf)).lower())
+
+        restored_voices = 0
+        with voice_engine.profile_lock:
+            current_profs = voice_engine.load_profiles()
+            for ex_k, ex_v in current_profs.items():
+                if isinstance(ex_v, dict) and (ex_v.get("bundled_demo") or not ex_v.get("user_created")):
+                    if is_seller_machine() or ex_v.get("bundled_demo"):
+                        protected_voice_norms.add(voice_engine._norm_profile_name(ex_k))
+                        for ewf in (ex_v.get("emotions") or {}).values():
+                            if ewf:
+                                protected_wav_names.add(os.path.basename(str(ewf)).lower())
+
+            if isinstance(raw_profs, dict):
+                for pname, pdata in raw_profs.items():
+                    clean_pname = str(pname or "").strip()[:80]
+                    if not clean_pname or not isinstance(pdata, dict):
+                        continue
+                    target_name = clean_pname
+                    if voice_engine._norm_profile_name(target_name) in protected_voice_norms:
+                        target_name = f"{clean_pname} (Cá nhân)"
+
+                    restored_emos = {}
+                    for emo_k, wf_rel in (pdata.get("emotions") or {}).items():
+                        base_wf = os.path.basename(str(wf_rel or ""))
+                        arc_key = f"wavs/{base_wf}"
+                        if not base_wf or arc_key not in namelist:
+                            continue
+                        wav_bytes = zf.read(arc_key)
+                        if not wav_bytes or len(wav_bytes) > MAX_UPLOAD_BYTES:
+                            continue
+
+                        safe_stem = re.sub(r'[<>:"/\\|?*]+', "_", target_name.replace(" ", "_"))
+                        safe_emo = re.sub(r"[^a-zA-Z0-9_-]+", "", str(emo_k or "normal")) or "normal"
+                        dst_wf = f"{safe_stem}_{safe_emo}.wav"
+                        if dst_wf.lower() in protected_wav_names:
+                            dst_wf = f"user_{dst_wf}"
+
+                        with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as tmp_w:
+                            tmp_w.write(wav_bytes)
+                            tmp_w_path = tmp_w.name
+                        try:
+                            mono_24k = load_mono_waveform(tmp_w_path, target_sr=DEFAULT_SAMPLE_RATE)
+                            if len(mono_24k) < int(0.3 * DEFAULT_SAMPLE_RATE):
+                                continue
+                            sf.write(
+                                os.path.join(SAMPLES_DIR, dst_wf),
+                                mono_24k,
+                                DEFAULT_SAMPLE_RATE,
+                                subtype="PCM_16",
+                            )
+                            restored_emos[safe_emo] = dst_wf
+                        finally:
+                            if os.path.exists(tmp_w_path):
+                                try:
+                                    os.remove(tmp_w_path)
+                                except OSError:
+                                    pass
+
+                    if restored_emos:
+                        prev_entry = current_profs.get(target_name) if isinstance(current_profs.get(target_name), dict) else {}
+                        merged_emos = dict(prev_entry.get("emotions") or {})
+                        merged_emos.update(restored_emos)
+                        merged_tx = dict(prev_entry.get("transcripts") or {})
+                        for tk, tv in (pdata.get("transcripts") or {}).items():
+                            if tv and str(tv).strip():
+                                merged_tx[str(tk)] = str(tv).strip()
+
+                        current_profs[target_name] = {
+                            "emotions": merged_emos,
+                            "transcripts": merged_tx,
+                            "category": str(pdata.get("category") or prev_entry.get("category") or ""),
+                            "user_created": True,
+                            "consent_verified_at": int(time.time()),
+                        }
+                        restored_voices += 1
+
+            if restored_voices > 0:
+                voice_engine.save_profiles(current_profs)
+                voice_engine.clear_cache()
+
+        restored_dict_count = 0
+        if isinstance(raw_dict, list) and raw_dict:
+            existing_dict = load_pronunciation_dict()
+            by_term = {str(item.get("term", "")).strip().lower(): dict(item) for item in existing_dict if isinstance(item, dict) and str(item.get("term", "")).strip()}
+            for item in raw_dict:
+                if not isinstance(item, dict):
+                    continue
+                term = str(item.get("term") or "").strip()
+                pron = str(item.get("pronunciation") or "").strip()
+                if not term or not pron:
+                    continue
+                by_term[term.lower()] = {
+                    "term": term,
+                    "pronunciation": pron,
+                    "enabled": bool(item.get("enabled", True)),
+                    "note": str(item.get("note") or ""),
+                }
+                restored_dict_count += 1
+            if restored_dict_count > 0:
+                save_pronunciation_dict(list(by_term.values()))
+
+    return {
+        "success": True,
+        "restored_voices": restored_voices,
+        "restored_dict_entries": restored_dict_count,
+    }
 
 
 @router.get("/profiles")
@@ -748,6 +1074,7 @@ async def list_recent_jobs():
 def transcribe_uploaded_audio_to_script(
     file: UploadFile = File(...),
     pause_split_sec: Optional[float] = Form(0.32),
+    isolate_vocals: Optional[bool] = Form(False),
 ):
     """Bóc băng file âm thanh/video có sẵn thành từng dòng thoại & phụ đề .SRT khớp mốc giây CapCut."""
     require_commercial_access()
@@ -769,6 +1096,7 @@ def transcribe_uploaded_audio_to_script(
         result = voice_engine.transcribe_audio_to_script(
             audio_path=tmp_path,
             pause_split_sec=pause_split_sec if pause_split_sec is not None else 0.32,
+            isolate_vocals=bool(isolate_vocals),
         )
         result["source_filename"] = file.filename or f"audio{ext}"
         return result
@@ -805,6 +1133,7 @@ def convert_voice_and_style(
     voice_fx_override: Optional[str] = Form(None),
     render_device: Optional[str] = Form("auto"),
     seed: Optional[int] = Form(42),
+    isolate_vocals: Optional[bool] = Form(False),
 ):
     """
     Biến đổi trực tiếp từ một tệp âm thanh / bản thu giọng nói gốc sang Giọng nhân vật khác & Phong cách khác:
@@ -886,6 +1215,7 @@ def convert_voice_and_style(
             transcription_payload = voice_engine.transcribe_audio_to_script(
                 audio_path=tmp_src_path,
                 pause_split_sec=0.32,
+                isolate_vocals=bool(isolate_vocals),
             )
             transcription_payload["source_filename"] = source_file.filename or f"source{src_ext}"
         finally:
@@ -1096,9 +1426,21 @@ def download_job_subtitles_srt(job_id: str):
 
 
 @router.post("/jobs/{job_id}/items/{item_index}/retry")
-def retry_job_single_item(job_id: str, item_index: int):
+def retry_job_single_item(
+    job_id: str,
+    item_index: int,
+    payload: Optional[RetrySingleItemPayload] = Body(default=None),
+):
     require_commercial_access()
-    return {"job": job_manager.retry_single_item(job_id, item_index)}
+    return {
+        "job": job_manager.retry_single_item(
+            job_id,
+            item_index,
+            new_text=payload.text if payload else None,
+            new_speaker=payload.speaker if payload else None,
+            new_emotion=payload.emotion if payload else None,
+        )
+    }
 
 
 @router.get("/jobs/{job_id}/zip")

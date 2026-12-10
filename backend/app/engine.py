@@ -37,6 +37,7 @@ from .audio_dsp import (
     apply_emotion_contour_dsp,
     clean_and_trim_reference,
     detect_speech_segments_vad,
+    isolate_vocal_from_background_music,
     load_mono_waveform,
     postprocess_generated_audio,
     synthesize_acoustic_cue,
@@ -1105,9 +1106,11 @@ class VoiceCloneEngine:
         audio_path: str,
         pause_split_sec: float = 0.32,
         max_segment_sec: float = 10.5,
+        isolate_vocals: bool = False,
     ) -> Dict:
         """
         Tách lời thoại Tiếng Việt từng câu từ file âm thanh/video có sẵn (VD: bản dựng CapCut):
+        - Tùy chọn `isolate_vocals=True`: lọc giảm nhạc nền stereo & hợp âm nền trước khi nhận diện.
         - Chia phân đoạn chính xác theo khoảng ngắt hơi âm học (VAD) ở 16 kHz.
         - Nhận diện Tiếng Việt từng câu trên GPU và tự chia nhỏ nếu 1 hơi đọc ghép nhiều câu dài.
         - Trả về đồng thời cả 3 định dạng: Từng dòng (`lines_text`), Phụ đề khớp mốc giây (`srt_text`)
@@ -1126,7 +1129,10 @@ class VoiceCloneEngine:
 
         asr_sr = 16000
         try:
-            wav_16k = load_mono_waveform(audio_path, target_sr=asr_sr)
+            if isolate_vocals:
+                wav_16k = isolate_vocal_from_background_music(audio_path, target_sr=asr_sr)
+            else:
+                wav_16k = load_mono_waveform(audio_path, target_sr=asr_sr)
         except Exception as exc:
             raise HTTPException(
                 status_code=400,

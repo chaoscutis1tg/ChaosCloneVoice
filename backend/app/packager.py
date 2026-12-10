@@ -372,7 +372,7 @@ def _build_encrypted_core_pak(
 
     modules_payload: Dict[str, Dict] = {}
     for fn in sorted(os.listdir(backend_app_dir)):
-        if not fn.endswith(".py") or fn == "packager.py":
+        if not fn.endswith(".py") or fn in ("packager.py", "seller_crm.py"):
             continue
         if not is_desktop_pkg and fn == "desktop_app.py":
             continue

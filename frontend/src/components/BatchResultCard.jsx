@@ -5,8 +5,8 @@
  * ============================================================================
  */
 
-import { useEffect, useRef } from 'react';
-import { BarChart2, Download, Clock, RotateCcw, User } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { BarChart2, Download, Clock, RotateCcw, User, Edit3, Check, X } from 'lucide-react';
 import { buildApiUrl, EMOTION_OPTIONS } from '../services/api';
 import { useChaoTheme } from '../utils/theme';
 import OceanAudioPlayer from './OceanAudioPlayer';
@@ -24,6 +24,7 @@ export default function BatchResultCard({
   jobId,
   index,
   item,
+  availableSpeakers = [],
   showSpeakerBadge = false,
   isSelected,
   playTrigger = 0,
@@ -35,6 +36,32 @@ export default function BatchResultCard({
 }) {
   const miniCanvasRef = useRef(null);
   const { isDark } = useChaoTheme();
+  const [isEditing, setIsEditing] = useState(false);
+  const [editText, setEditText] = useState('');
+  const [editSpeaker, setEditSpeaker] = useState('');
+  const [editEmotion, setEditEmotion] = useState('normal');
+
+  const toggleInlineEditor = () => {
+    if (isEditing) {
+      setIsEditing(false);
+      return;
+    }
+    setEditText(item?.line || '');
+    setEditSpeaker(item?.speaker || item?.speaker_label || availableSpeakers[0] || '');
+    setEditEmotion(item?.emotion || 'normal');
+    setIsEditing(true);
+  };
+
+  const handleApplyInlineEdit = () => {
+    const cleanTxt = editText.trim();
+    if (!cleanTxt || isJobBusy || !onRetrySingle) return;
+    setIsEditing(false);
+    onRetrySingle(index, {
+      text: cleanTxt,
+      speaker: editSpeaker || undefined,
+      emotion: editEmotion || 'normal',
+    });
+  };
 
   useEffect(() => {
     const canvas = miniCanvasRef.current;
@@ -143,17 +170,37 @@ export default function BatchResultCard({
           )}
 
           {(item.status === 'completed' || item.status === 'failed' || item.status === 'cancelled') && onRetrySingle && (
-            <button
-              type="button"
-              onClick={() => onRetrySingle(index)}
-              disabled={isJobBusy}
-              className="btn-secondary"
-              style={{ padding: '0.22rem 0.5rem', minHeight: '30px', fontSize: '0.72rem' }}
-              title="Tạo lại riêng câu này (tự động ghép lại file Master & cập nhật phụ đề .SRT)"
-            >
-              <RotateCcw size={11} />
-              <span>{item.status === 'cancelled' ? 'Tạo tiếp' : 'Tạo lại'}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={toggleInlineEditor}
+                disabled={isJobBusy}
+                className="btn-secondary"
+                style={{
+                  padding: '0.22rem 0.5rem',
+                  minHeight: '30px',
+                  fontSize: '0.72rem',
+                  borderColor: isEditing ? 'var(--cs-primary)' : undefined,
+                  color: isEditing ? 'var(--cs-primary-ink)' : undefined,
+                }}
+                title="Sửa lời thoại, đổi nhân vật hoặc đổi cảm xúc riêng câu này (tự ghép lại Master & .SRT)"
+              >
+                <Edit3 size={11} />
+                <span>{isEditing ? 'Đóng sửa' : 'Sửa câu'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onRetrySingle(index)}
+                disabled={isJobBusy}
+                className="btn-secondary"
+                style={{ padding: '0.22rem 0.5rem', minHeight: '30px', fontSize: '0.72rem' }}
+                title="Tạo lại riêng câu này (tự động ghép lại file Master & cập nhật phụ đề .SRT)"
+              >
+                <RotateCcw size={11} />
+                <span>{item.status === 'cancelled' ? 'Tạo tiếp' : 'Tạo lại'}</span>
+              </button>
+            </>
           )}
 
           {item.status === 'completed' && item.url && (
@@ -202,6 +249,83 @@ export default function BatchResultCard({
           )}
         </div>
       </div>
+
+      {isEditing && (
+        <div
+          className="sub-drawer"
+          style={{
+            marginTop: '0.45rem',
+            padding: '0.58rem 0.7rem',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.45rem',
+          }}
+        >
+          <textarea
+            className="control-textarea"
+            rows={2}
+            value={editText}
+            onChange={(e) => setEditText(e.target.value)}
+            placeholder="Nhập lại lời thoại cho câu này..."
+            style={{ minHeight: '56px', fontSize: '0.82rem', background: 'var(--cs-card-bg)' }}
+          />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.42rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', flex: '1 1 240px' }}>
+              {availableSpeakers.length > 0 && (
+                <select
+                  value={availableSpeakers.includes(editSpeaker) ? editSpeaker : availableSpeakers[0]}
+                  onChange={(e) => setEditSpeaker(e.target.value)}
+                  className="control-select"
+                  style={{ minHeight: '32px', fontSize: '0.76rem', padding: '0.2rem 0.55rem', flex: '1 1 135px' }}
+                  title="Đổi giọng nhân vật riêng cho câu này"
+                >
+                  {availableSpeakers.map((sp) => (
+                    <option key={sp} value={sp}>
+                      Vai: {sp}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <select
+                value={editEmotion}
+                onChange={(e) => setEditEmotion(e.target.value)}
+                className="control-select"
+                style={{ minHeight: '32px', fontSize: '0.76rem', padding: '0.2rem 0.55rem', flex: '1 1 125px' }}
+                title="Đổi sắc thái diễn xuất riêng cho câu này"
+              >
+                {EMOTION_OPTIONS.map((em) => (
+                  <option key={em.id} value={em.id}>
+                    {em.shortLabel}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+              <button
+                type="button"
+                onClick={() => setIsEditing(false)}
+                className="btn-secondary"
+                style={{ minHeight: '32px', padding: '0 0.55rem', fontSize: '0.73rem' }}
+              >
+                <X size={12} />
+                <span>Hủy</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleApplyInlineEdit}
+                disabled={isJobBusy || !editText.trim()}
+                className="btn-generate"
+                style={{ width: 'auto', minHeight: '32px', padding: '0 0.75rem', fontSize: '0.74rem' }}
+              >
+                <Check size={12} />
+                <span>Lưu & Tạo lại câu này</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {item.status === 'completed' && item.url ? (
         <div className="batch-player-row">

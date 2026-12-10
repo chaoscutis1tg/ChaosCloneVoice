@@ -26,6 +26,7 @@ import {
   Waves,
   Clock,
   Edit3,
+  Star,
 } from 'lucide-react';
 import { ChaoMascot, ChaoIcon } from '../components/brand';
 import { chaoAsset } from '../components/brand/assetPaths';
@@ -35,6 +36,9 @@ import {
   VOICE_STYLE_PRESET_OPTIONS,
   VOICE_CATEGORY_OPTIONS,
   loadStudioPreferences,
+  loadFavoriteVoices,
+  toggleFavoriteVoice,
+  sortWithFavoritesFirst,
 } from '../services/api';
 import { useChaoTheme } from '../utils/theme';
 import VoiceMicRecorder from '../components/VoiceMicRecorder';
@@ -62,6 +66,8 @@ export default function VoiceChanger() {
   const [sourceMode, setSourceMode] = useState('upload'); // 'upload' | 'mic'
   const [sourceFile, setSourceFile] = useState(null);
   const [sourcePreviewUrl, setSourcePreviewUrl] = useState('');
+  const [isolateVocals, setIsolateVocals] = useState(false);
+  const [favoriteVoices, setFavoriteVoices] = useState(() => loadFavoriteVoices());
   const sourceInputRef = useRef(null);
   const targetInputRef = useRef(null);
   const sourceUrlRef = useRef('');
@@ -130,10 +136,15 @@ export default function VoiceChanger() {
     const onLicChanged = () => {
       fetchProfiles();
     };
+    const onFavSync = (ev) => {
+      setFavoriteVoices(Array.isArray(ev?.detail) ? ev.detail : loadFavoriteVoices());
+    };
     window.addEventListener('chaostudio-license-updated', onLicChanged);
+    window.addEventListener('chaostudio-favorites-changed', onFavSync);
     return () => {
       active = false;
       window.removeEventListener('chaostudio-license-updated', onLicChanged);
+      window.removeEventListener('chaostudio-favorites-changed', onFavSync);
     };
   }, [fetchProfiles]);
 
@@ -191,6 +202,7 @@ export default function VoiceChanger() {
       const fd = new FormData();
       fd.append('file', sourceFile);
       fd.append('pause_split_sec', '0.32');
+      fd.append('isolate_vocals', isolateVocals ? 'true' : 'false');
       const res = await apiFetch('/api/audio/transcribe', { method: 'POST', body: fd });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || 'Không nhận diện được lời thoại từ tệp nguồn.');
@@ -312,6 +324,7 @@ export default function VoiceChanger() {
     fd.append('style_id', styleId);
     fd.append('timing_mode', timingMode);
     fd.append('speed', String(speed));
+    fd.append('isolate_vocals', isolateVocals ? 'true' : 'false');
     fd.append('render_device', initialPrefs.defaultDevice || 'auto');
     fd.append('seed', String(initialPrefs.seedLocked ? initialPrefs.defaultSeed || 42 : 0));
 
@@ -375,12 +388,22 @@ export default function VoiceChanger() {
   };
 
   const profileKeys = Object.keys(profiles);
-  const filteredVoices = profileKeys.filter((k) => {
-    const matchCat = voiceCategory === 'all' || (profiles[k]?.category || '') === voiceCategory;
-    const matchSearch =
-      !voiceSearch.trim() || k.toLowerCase().includes(voiceSearch.trim().toLowerCase());
-    return matchCat && matchSearch;
-  });
+  const favCountInLibrary = profileKeys.filter((k) => favoriteVoices.includes(k)).length;
+  const isTargetFavorite = Boolean(targetProfile && favoriteVoices.includes(targetProfile));
+  const filteredVoices = sortWithFavoritesFirst(
+    profileKeys.filter((k) => {
+      const matchCat =
+        voiceCategory === 'all'
+          ? true
+          : voiceCategory === 'favorites'
+            ? favoriteVoices.includes(k)
+            : (profiles[k]?.category || '') === voiceCategory;
+      const matchSearch =
+        !voiceSearch.trim() || k.toLowerCase().includes(voiceSearch.trim().toLowerCase());
+      return matchCat && matchSearch;
+    }),
+    favoriteVoices
+  );
 
   const activeStyleObj =
     VOICE_STYLE_PRESET_OPTIONS.find((s) => s.id === styleId) || VOICE_STYLE_PRESET_OPTIONS[0];
@@ -568,6 +591,29 @@ export default function VoiceChanger() {
               <VoiceMicRecorder onRecordedFile={(wavFile) => assignSourceFile(wavFile)} />
             )}
 
+            {sourceMode === 'upload' && (
+              <label
+                style={{
+                  marginTop: '0.58rem',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.45rem',
+                  fontSize: '0.75rem',
+                  color: 'var(--cs-text-muted)',
+                  cursor: 'pointer',
+                }}
+                title="Tự động lọc giảm tiếng nhạc nền có sẵn trong video gốc để bóc tách giọng nói rõ hơn (không chèn thêm bất kỳ nhạc nền nào)"
+              >
+                <input
+                  type="checkbox"
+                  checked={isolateVocals}
+                  onChange={(e) => setIsolateVocals(e.target.checked)}
+                  style={{ width: '14px', height: '14px', accentColor: 'var(--cs-primary)' }}
+                />
+                <span>Lọc giảm nhạc nền có sẵn trong video gốc (Tách giọng rõ hơn khi video vướng nhạc)</span>
+              </label>
+            )}
+
             {sourcePreviewUrl && (
               <div
                 style={{
@@ -678,6 +724,35 @@ export default function VoiceChanger() {
             {targetMode === 'library' ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.58rem', marginBottom: '0.9rem' }}>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem' }}>
+                  {favCountInLibrary > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextCat = voiceCategory === 'favorites' ? 'all' : 'favorites';
+                        setVoiceCategory(nextCat);
+                        if (nextCat === 'favorites') {
+                          const pool = profileKeys.filter((k) => favoriteVoices.includes(k));
+                          if (pool.length > 0 && !pool.includes(targetProfile)) {
+                            setTargetProfile(pool[0]);
+                          }
+                        }
+                      }}
+                      className="tag-pill"
+                      style={{
+                        fontSize: '0.71rem',
+                        padding: '0.18rem 0.54rem',
+                        background: voiceCategory === 'favorites' ? 'var(--cs-warning-surface)' : 'var(--cs-well-bg)',
+                        borderColor:
+                          voiceCategory === 'favorites'
+                            ? 'color-mix(in srgb, var(--cs-warning) 55%, var(--cs-border))'
+                            : 'var(--cs-border)',
+                        color: voiceCategory === 'favorites' ? 'var(--cs-warning)' : 'var(--cs-text-muted)',
+                        fontWeight: voiceCategory === 'favorites' ? 700 : 600,
+                      }}
+                    >
+                      ★ Yêu thích ({favCountInLibrary})
+                    </button>
+                  )}
                   {VOICE_CATEGORY_OPTIONS.map((cat) => {
                     const isAct = voiceCategory === cat.id;
                     return (
@@ -759,24 +834,51 @@ export default function VoiceChanger() {
                       ) : (
                         filteredVoices.map((p) => (
                           <option key={p} value={p}>
-                            Đổi sang giọng: {p}
+                            Đổi sang giọng: {favoriteVoices.includes(p) ? `★ ${p}` : p}
                           </option>
                         ))
                       )}
                     </select>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={handlePreviewTargetVoice}
-                    disabled={!targetProfile || loadingTargetPreview}
-                    className="btn-secondary"
-                    style={{ minHeight: '38px', padding: '0 0.72rem', fontSize: '0.76rem' }}
-                    title="Nghe thử màu âm của giọng đích"
-                  >
-                    {loadingTargetPreview ? <Loader2 size={13} className="loader" /> : <Headphones size={13} />}
-                    <span>Nghe mẫu</span>
-                  </button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                    {targetProfile && (
+                      <button
+                        type="button"
+                        onClick={() => setFavoriteVoices(toggleFavoriteVoice(targetProfile))}
+                        className="btn-secondary"
+                        style={{
+                          minHeight: '38px',
+                          padding: '0 0.54rem',
+                          borderColor: isTargetFavorite
+                            ? 'color-mix(in srgb, var(--cs-warning) 55%, var(--cs-border))'
+                            : undefined,
+                          background: isTargetFavorite ? 'var(--cs-warning-surface)' : undefined,
+                          color: isTargetFavorite ? 'var(--cs-warning)' : 'var(--cs-text-muted)',
+                        }}
+                        title={
+                          isTargetFavorite
+                            ? `Bỏ ghim "${targetProfile}" khỏi giọng Yêu thích`
+                            : `Ghim "${targetProfile}" lên đầu danh sách Yêu thích`
+                        }
+                        aria-label="Ghim giọng đích yêu thích"
+                      >
+                        <Star size={13} fill={isTargetFavorite ? 'currentColor' : 'none'} />
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handlePreviewTargetVoice}
+                      disabled={!targetProfile || loadingTargetPreview}
+                      className="btn-secondary"
+                      style={{ minHeight: '38px', padding: '0 0.72rem', fontSize: '0.76rem' }}
+                      title="Nghe thử màu âm của giọng đích"
+                    >
+                      {loadingTargetPreview ? <Loader2 size={13} className="loader" /> : <Headphones size={13} />}
+                      <span>Nghe mẫu</span>
+                    </button>
+                  </div>
                 </div>
 
                 {targetPreviewUrl && (

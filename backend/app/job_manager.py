@@ -995,8 +995,51 @@ class BackgroundJobManager:
         v_slug = _ascii_slug(job.get("voice_label") or "Subtitles", max_len=28, fallback="subtitles")
         return raw_bytes, f"{BRAND_NAME}_PhuDe_{v_slug}_{job_id[-6:]}.srt"
 
-    def retry_single_item(self, job_id: str, item_index: int) -> Dict:
-        """Tạo lại riêng 1 câu lẻ và tự động ghép lại file Master + cập nhật mốc thời gian SRT."""
+    def retry_single_item(
+        self,
+        job_id: str,
+        item_index: int,
+        new_text: Optional[str] = None,
+        new_speaker: Optional[str] = None,
+        new_emotion: Optional[str] = None,
+    ) -> Dict:
+        """
+        Sửa nhanh lời thoại / vai nhân vật / cảm xúc và tạo lại riêng 1 câu lẻ,
+        sau đó tự động khâu lại file Master tổng + tính lại toàn bộ mốc thời gian phụ đề `.SRT`.
+        """
+        resolved_speaker_key: Optional[str] = None
+        if new_speaker is not None and new_speaker.strip():
+            req_sp = new_speaker.strip()
+            lic_now = get_license_status()
+            voice_engine.sync_licensed_voices_from_vault(lic_now)
+            all_profs = voice_engine.load_profiles()
+            if not is_voice_permitted_by_license(req_sp, all_profs, lic_now):
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Mã Bản Quyền hiện tại không bao gồm quyền sử dụng giọng mẫu '{req_sp}'.",
+                )
+            matched_sp = voice_engine._match_profile_key(all_profs, req_sp)
+            if not matched_sp:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Không tìm thấy nhân vật '{req_sp}' trong Kho Giọng.",
+                )
+            resolved_speaker_key = matched_sp
+
+        cleaned_new_text: Optional[str] = None
+        if new_text is not None:
+            cand_txt = new_text.strip()
+            if not cand_txt or not re.search(r"[0-9A-Za-zÀ-ỹ]", cand_txt):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Nội dung câu thoại chỉnh sửa không được để trống.",
+                )
+            cleaned_new_text = cand_txt
+
+        cleaned_new_emo: Optional[str] = None
+        if new_emotion is not None and new_emotion.strip():
+            cleaned_new_emo = new_emotion.strip().lower()
+
         with self._lock:
             job = self.jobs.get(job_id)
             if not job:
@@ -1007,8 +1050,31 @@ class BackgroundJobManager:
                 raise HTTPException(status_code=404, detail="Chỉ mục câu thoại không hợp lệ.")
 
             target = job["items"][item_index]
+            if cleaned_new_text is not None:
+                target["line"] = cleaned_new_text
+                target["raw_line"] = cleaned_new_text
+
+            if resolved_speaker_key is not None:
+                target["speaker"] = resolved_speaker_key
+                target["speaker_label"] = resolved_speaker_key
+                target["has_speaker_tag"] = True
+
+            if cleaned_new_emo is not None:
+                target["emotion"] = cleaned_new_emo
+
             if not target.get("speaker") and not os.path.exists(job.get("ref_path", "")):
                 raise HTTPException(status_code=400, detail="File mẫu gốc của phiên tạm đã hết hạn, hãy bấm Tạo mới.")
+
+            # Cập nhật lại danh sách các nhân vật tham gia phiên thu nếu có đổi vai ở câu lẻ
+            distinct_sp: List[str] = []
+            for it_chk in job["items"]:
+                sp_lb = (it_chk.get("speaker_label") or it_chk.get("speaker") or "").strip()
+                if sp_lb and sp_lb not in distinct_sp:
+                    distinct_sp.append(sp_lb)
+            if distinct_sp:
+                job["speakers"] = distinct_sp
+                if len(distinct_sp) > 1:
+                    job["voice_label"] = f"{len(distinct_sp)} nhân vật ({', '.join(distinct_sp[:2])}{'...' if len(distinct_sp) > 2 else ''})"
 
             target["status"] = "pending"
             target["error"] = None
