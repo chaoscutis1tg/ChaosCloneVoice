@@ -907,7 +907,7 @@ export default function Settings() {
                       opacity: entry.enabled ? 1 : 0.68,
                     }}
                   >
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', flex: 1, minWidth: 0, flexWrap: 'wrap', wordBreak: 'break-word' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', flex: '1 1 200px', minWidth: 0, flexWrap: 'wrap', wordBreak: 'break-word' }}>
                       <input
                         type="checkbox"
                         checked={Boolean(entry.enabled)}
@@ -1152,7 +1152,7 @@ export default function Settings() {
                           opacity: rule.enabled ? 1 : 0.62,
                         }}
                       >
-                        <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', flex: 1, minWidth: 0, flexWrap: 'wrap', wordBreak: 'break-word', fontSize: '0.79rem' }}>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', flex: '1 1 200px', minWidth: 0, flexWrap: 'wrap', wordBreak: 'break-word', fontSize: '0.79rem' }}>
                           <input
                             type="checkbox"
                             checked={Boolean(rule.enabled)}

@@ -74,6 +74,7 @@ export default function ChaoMascot({
         width: typeof width === 'number' ? `${width}px` : width,
         height: typeof height === 'number' ? `${height}px` : height,
         maxWidth: '100%',
+        flexShrink: 0,
         objectFit: 'contain',
         borderRadius: shouldSpin ? '50%' : undefined,
         ...style,
@@ -88,6 +89,7 @@ export default function ChaoMascot({
         style={{
           width: typeof width === 'number' ? `${width + 24}px` : undefined,
           height: typeof height === 'number' ? `${height + 24}px` : undefined,
+          flexShrink: 0,
         }}
       >
         <span className="cs-mascot-orbit-ring" aria-hidden="true" />

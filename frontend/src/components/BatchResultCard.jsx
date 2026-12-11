@@ -372,6 +372,7 @@ export default function BatchResultCard({
         >
           <textarea
             className="control-textarea"
+            data-no-vn-ime={language && language !== 'vi' ? 'true' : undefined}
             rows={2}
             value={editText}
             onChange={(e) => setEditText(e.target.value)}

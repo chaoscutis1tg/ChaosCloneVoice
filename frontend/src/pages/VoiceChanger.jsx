@@ -552,7 +552,7 @@ export default function VoiceChanger() {
                     cursor: isBusy ? 'not-allowed' : 'pointer',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0, flex: 1 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0, flex: '1 1 230px' }}>
                     <img
                       src={chaoAsset(`illustrations/upload-audio-${theme}.svg`)}
                       alt=""
@@ -564,14 +564,15 @@ export default function VoiceChanger() {
                       <strong
                         style={{
                           display: 'block',
-                          fontSize: '0.85rem',
+                          fontSize: '0.84rem',
                           color: 'var(--cs-text)',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
+                          overflow: sourceFile ? 'hidden' : 'visible',
+                          textOverflow: sourceFile ? 'ellipsis' : 'clip',
+                          whiteSpace: sourceFile ? 'nowrap' : 'normal',
+                          lineHeight: 1.38,
                         }}
                       >
-                        {sourceFile ? sourceFile.name : 'Chọn tệp Giọng gốc hoặc Video CapCut cần đổi giọng'}
+                        {sourceFile ? sourceFile.name : 'Chọn tệp Giọng gốc hoặc Video CapCut'}
                       </strong>
                       <span style={{ fontSize: '0.75rem', color: 'var(--cs-text-muted)' }}>
                         {sourceFile
@@ -1123,84 +1124,82 @@ export default function VoiceChanger() {
                     gap: '0.65rem',
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.55rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0 }}>
-                      <ChaoMascot
-                        state={isBusy ? 'loading' : 'success'}
-                        theme={theme}
-                        width={46}
-                        height={46}
-                        orbit={false}
-                        decorative
-                      />
-                      <div style={{ minWidth: 0 }}>
-                        <strong style={{ display: 'block', fontSize: '0.88rem', color: 'var(--cs-text)' }}>
-                          Giọng Mới: {activeJob.voice_label} • {activeStyleObj.label}
-                        </strong>
-                        <span style={{ fontSize: '0.75rem', color: 'var(--cs-text-muted)' }}>
-                          {timingMode === 'sync_original'
-                            ? 'Đã khớp đúng mốc thời gian bản gốc (CapCut Time-Sync)'
-                            : 'Đã diễn đạt theo nhịp tự nhiên của phong cách mới'}{' '}
-                          {activeJob.master_metrics?.duration_sec ? `• ${activeJob.master_metrics.duration_sec}s` : ''}
-                        </span>
-                      </div>
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.65rem', minWidth: 0 }}>
+                    <ChaoMascot
+                      state={isBusy ? 'loading' : 'success'}
+                      theme={theme}
+                      width={44}
+                      height={44}
+                      orbit={false}
+                      decorative
+                    />
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <strong style={{ display: 'block', fontSize: '0.9rem', color: 'var(--cs-text)', lineHeight: 1.38 }}>
+                        Giọng Mới: {activeJob.voice_label} • {activeStyleObj.label}
+                      </strong>
+                      <span style={{ fontSize: '0.76rem', color: 'var(--cs-text-muted)', display: 'block', marginTop: '0.14rem', lineHeight: 1.45 }}>
+                        {timingMode === 'sync_original'
+                          ? 'Đã khớp đúng mốc thời gian bản gốc (CapCut Time-Sync)'
+                          : 'Đã diễn đạt theo nhịp tự nhiên của phong cách mới'}{' '}
+                        {activeJob.master_metrics?.duration_sec ? `• ${activeJob.master_metrics.duration_sec}s` : ''}
+                      </span>
                     </div>
+                  </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem', flexWrap: 'wrap' }}>
-                      {primaryDownloadWavUrl && (
-                        <a
-                          href={primaryDownloadWavUrl}
-                          className="btn-secondary"
-                          style={{ minHeight: '30px', padding: '0.2rem 0.55rem', fontSize: '0.73rem', borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
-                        >
-                          <Download size={12} />
-                          <span>WAV</span>
-                        </a>
-                      )}
-
-                      {primaryDownloadMp3Url && (
-                        <a
-                          href={primaryDownloadMp3Url}
-                          className="btn-secondary"
-                          style={{ minHeight: '30px', padding: '0.2rem 0.55rem', fontSize: '0.73rem' }}
-                        >
-                          <Download size={12} />
-                          <span>MP3</span>
-                        </a>
-                      )}
-
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.36rem', flexWrap: 'wrap' }}>
+                    {primaryDownloadWavUrl && (
                       <a
-                        href={buildApiUrl(`/api/jobs/${activeJob.job_id}/srt`)}
+                        href={primaryDownloadWavUrl}
                         className="btn-secondary"
-                        style={{ minHeight: '30px', padding: '0.2rem 0.52rem', fontSize: '0.73rem' }}
-                        title="Tải phụ đề .SRT khớp giây"
+                        style={{ minHeight: '31px', padding: '0.22rem 0.56rem', fontSize: '0.74rem', borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
                       >
-                        <FileText size={12} />
-                        <span>.SRT</span>
+                        <Download size={13} />
+                        <span>Tải WAV</span>
                       </a>
+                    )}
 
+                    {primaryDownloadMp3Url && (
                       <a
-                        href={buildApiUrl(`/api/jobs/${activeJob.job_id}/srt?style=short`)}
+                        href={primaryDownloadMp3Url}
                         className="btn-secondary"
-                        style={{ minHeight: '30px', padding: '0.2rem 0.52rem', fontSize: '0.73rem' }}
-                        title="Tải phụ đề .SRT nhịp ngắn 3–5 chữ cho video dọc TikTok / Shorts"
+                        style={{ minHeight: '31px', padding: '0.22rem 0.56rem', fontSize: '0.74rem' }}
                       >
-                        <FileText size={12} />
-                        <span>.SRT TikTok</span>
+                        <Download size={13} />
+                        <span>Tải MP3</span>
                       </a>
+                    )}
 
-                      {totalCount > 1 && (
-                        <a
-                          href={buildApiUrl(`/api/jobs/${activeJob.job_id}/zip?format=wav`)}
-                          className="btn-secondary"
-                          style={{ minHeight: '30px', padding: '0.2rem 0.52rem', fontSize: '0.73rem' }}
-                          title="Tải trọn bộ ZIP từng câu + Master + SRT"
-                        >
-                          <DownloadCloud size={12} />
-                          <span>ZIP</span>
-                        </a>
-                      )}
-                    </div>
+                    <a
+                      href={buildApiUrl(`/api/jobs/${activeJob.job_id}/srt`)}
+                      className="btn-secondary"
+                      style={{ minHeight: '31px', padding: '0.22rem 0.54rem', fontSize: '0.74rem' }}
+                      title="Tải phụ đề .SRT khớp giây"
+                    >
+                      <FileText size={13} />
+                      <span>.SRT</span>
+                    </a>
+
+                    <a
+                      href={buildApiUrl(`/api/jobs/${activeJob.job_id}/srt?style=short`)}
+                      className="btn-secondary"
+                      style={{ minHeight: '31px', padding: '0.22rem 0.54rem', fontSize: '0.74rem' }}
+                      title="Tải phụ đề .SRT nhịp ngắn 3–5 chữ cho video dọc TikTok / Shorts"
+                    >
+                      <FileText size={13} />
+                      <span>.SRT TikTok</span>
+                    </a>
+
+                    {totalCount > 1 && (
+                      <a
+                        href={buildApiUrl(`/api/jobs/${activeJob.job_id}/zip?format=wav`)}
+                        className="btn-secondary"
+                        style={{ minHeight: '31px', padding: '0.22rem 0.54rem', fontSize: '0.74rem' }}
+                        title="Tải trọn bộ ZIP từng câu + Master + SRT"
+                      >
+                        <DownloadCloud size={13} />
+                        <span>ZIP</span>
+                      </a>
+                    )}
                   </div>
 
                   <OceanAudioPlayer

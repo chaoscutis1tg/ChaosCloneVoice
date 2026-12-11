@@ -316,13 +316,15 @@ code,
 
 .cs-nav-badge {
   margin-left: auto;
-  font-size: 0.7rem;
+  font-size: 0.67rem;
   font-weight: 650;
-  padding: 0.12rem 0.46rem;
+  padding: 0.1rem 0.44rem;
   border-radius: 999px;
   background: var(--cs-card-elevated);
   border: 1px solid var(--cs-border);
   color: var(--cs-text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .cs-sidebar-spacer {

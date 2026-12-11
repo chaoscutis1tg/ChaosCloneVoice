@@ -1136,7 +1136,8 @@ export default function VoiceStudio() {
           analyzedCacheRef.current.delete(k);
         }
       }
-      const res = await apiFetch(`/api/jobs/${currentDisplay.jobId}/items/0/apply-take`, {
+      const targetItemIdx = typeof currentDisplay.itemIndex === 'number' ? currentDisplay.itemIndex : 0;
+      const res = await apiFetch(`/api/jobs/${currentDisplay.jobId}/items/${targetItemIdx}/apply-take`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1998,49 +1999,60 @@ export default function VoiceStudio() {
                   </select>
                 </div>
 
-                <div
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.26rem',
-                    padding: '0.16rem 0.48rem',
-                    borderRadius: '999px',
-                    background: vnImeMode !== 'off' ? 'var(--cs-success-surface)' : 'var(--cs-well-bg)',
-                    border: `1px solid ${vnImeMode !== 'off'
-                        ? 'color-mix(in srgb, var(--cs-success) 40%, var(--cs-border))'
-                        : 'var(--cs-border)'
-                      }`,
-                  }}
-                  title="Bộ gõ Tiếng Việt tích hợp sẵn (Alt + Z để đổi nhanh)"
-                >
-                  <Keyboard
-                    size={12}
-                    style={{ color: vnImeMode !== 'off' ? 'var(--cs-success)' : 'var(--cs-text-subtle)' }}
-                  />
-                  <select
-                    value={vnImeMode}
-                    onChange={(e) => {
-                      const next = saveVnImeMode(e.target.value);
-                      setVnImeMode(next);
-                      scriptTextareaRef.current?.focus();
-                    }}
-                    aria-label="Chế độ bộ gõ Tiếng Việt"
+                {language === 'vi' ? (
+                  <div
                     style={{
-                      background: 'transparent',
-                      border: 'none',
-                      outline: 'none',
-                      color: vnImeMode !== 'off' ? 'var(--cs-success)' : 'var(--cs-text-muted)',
-                      fontSize: '0.71rem',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      padding: 0,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.26rem',
+                      padding: '0.16rem 0.48rem',
+                      borderRadius: '999px',
+                      background: vnImeMode !== 'off' ? 'var(--cs-success-surface)' : 'var(--cs-well-bg)',
+                      border: `1px solid ${vnImeMode !== 'off'
+                          ? 'color-mix(in srgb, var(--cs-success) 40%, var(--cs-border))'
+                          : 'var(--cs-border)'
+                        }`,
                     }}
+                    title="Bộ gõ Tiếng Việt tích hợp sẵn (Alt + Z để đổi nhanh)"
                   >
-                    <option value="telex">TV: Telex</option>
-                    <option value="vni">TV: VNI</option>
-                    <option value="off">TV: Tắt</option>
-                  </select>
-                </div>
+                    <Keyboard
+                      size={12}
+                      style={{ color: vnImeMode !== 'off' ? 'var(--cs-success)' : 'var(--cs-text-subtle)' }}
+                    />
+                    <select
+                      value={vnImeMode}
+                      onChange={(e) => {
+                        const next = saveVnImeMode(e.target.value);
+                        setVnImeMode(next);
+                        scriptTextareaRef.current?.focus();
+                      }}
+                      aria-label="Chế độ bộ gõ Tiếng Việt"
+                      style={{
+                        background: 'transparent',
+                        border: 'none',
+                        outline: 'none',
+                        color: vnImeMode !== 'off' ? 'var(--cs-success)' : 'var(--cs-text-muted)',
+                        fontSize: '0.71rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        padding: 0,
+                      }}
+                    >
+                      <option value="telex">TV: Telex</option>
+                      <option value="vni">TV: VNI</option>
+                      <option value="off">TV: Tắt</option>
+                    </select>
+                  </div>
+                ) : (
+                  <span
+                    className="readonly-badge"
+                    style={{ textTransform: 'none', fontSize: '0.69rem' }}
+                    title="Đã tự động tạm nhường bộ gõ Telex Tiếng Việt để gõ chuẩn ngôn ngữ quốc tế"
+                  >
+                    <Keyboard size={11} />
+                    <span>Gõ Quốc tế</span>
+                  </span>
+                )}
 
                 {scriptMode === 'srt' && srtCueCount > 0 && (
                   <span className="readonly-badge" style={{ textTransform: 'none' }}>
@@ -2706,6 +2718,7 @@ export default function VoiceStudio() {
             <textarea
               ref={scriptTextareaRef}
               className="control-textarea"
+              data-no-vn-ime={language !== 'vi' ? 'true' : undefined}
               placeholder={
                 scriptMode === 'srt'
                   ? '1\n00:00:01,200 --> 00:00:04,000\nXin chào mọi người, hôm nay chúng ta cùng khám phá câu chuyện mới.\n\n2\n00:00:05,500 --> 00:00:08,200\nHệ thống tự căn tốc độ đọc khớp đúng từng mốc giây của Video!'
@@ -3166,7 +3179,7 @@ export default function VoiceStudio() {
                       }}
                       placeholder="VD: \\192.168.1.100\TenShare\DuAn_Voice hoặc Z:\Voice hoặc D:\Voice"
                       className="control-input mono"
-                      style={{ flex: '1 1 240px', minWidth: 0, minHeight: '32px', padding: '0.32rem 0.6rem', fontSize: '0.75rem' }}
+                      style={{ flex: '1 1 175px', minWidth: 0, minHeight: '32px', padding: '0.32rem 0.6rem', fontSize: '0.75rem' }}
                     />
 
                     <button
@@ -3457,132 +3470,153 @@ export default function VoiceStudio() {
                       background: 'var(--cs-well-bg)',
                       border: '1px solid var(--cs-border)',
                       borderRadius: '14px',
-                      padding: '0.85rem 1rem',
+                      padding: '0.9rem 1rem',
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: '0.65rem',
+                      gap: '0.68rem',
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.6rem' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0, flex: 1 }}>
-                        <ChaoMascot
-                          state={activeTab === 'reference' ? 'listening' : 'success'}
-                          theme={theme}
-                          width={46}
-                          height={46}
-                          decorative
-                        />
-                        <div style={{ minWidth: 0 }}>
-                          <span style={{ fontSize: '0.88rem', fontWeight: 700, color: 'var(--cs-text)', display: 'block' }}>
-                            {currentDisplay.label}
-                          </span>
-                          {currentDisplay.textLine && (
-                            <span
-                              style={{
-                                fontSize: '0.78rem',
-                                color: 'var(--cs-text-muted)',
-                                display: 'block',
-                                marginTop: '0.12rem',
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap',
-                              }}
-                            >
-                              &ldquo;{currentDisplay.textLine}&rdquo;
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
-                        <a
-                          href={
-                            activeTab === 'cloned' && currentDisplay.jobId
-                              ? buildApiUrl(
-                                  typeof currentDisplay.itemIndex === 'number'
-                                    ? `/api/jobs/${currentDisplay.jobId}/items/${currentDisplay.itemIndex}/audio?format=wav&download=true`
-                                    : `/api/jobs/${currentDisplay.jobId}/master-audio?format=wav&download=true`
-                                )
-                              : currentDisplay.url
-                          }
-                          download={`${(currentDisplay.label || 'ChaoStudio').replace(/[^a-z0-9]/gi, '_')}.wav`}
-                          className="btn-secondary"
+                    {/* Tầng 1: Linh vật + Tên giọng & Toàn bộ lời thoại (100% chiều ngang, không bao giờ bị ép chữ) */}
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.68rem', minWidth: 0 }}>
+                      <ChaoMascot
+                        state={activeTab === 'reference' ? 'listening' : 'success'}
+                        theme={theme}
+                        width={44}
+                        height={44}
+                        decorative
+                      />
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <strong
                           style={{
-                            borderColor: 'var(--cs-primary)',
-                            color: 'var(--cs-primary-ink)',
+                            fontSize: '0.9rem',
+                            fontWeight: 700,
+                            color: 'var(--cs-text)',
+                            display: 'block',
+                            lineHeight: 1.38,
                           }}
                         >
-                          <Download size={14} />
-                          <span>Tải WAV</span>
-                        </a>
-
-                        {activeTab === 'cloned' && currentDisplay.jobId && (
-                          <>
-                            <a
-                              href={buildApiUrl(
-                                typeof currentDisplay.itemIndex === 'number'
-                                  ? `/api/jobs/${currentDisplay.jobId}/items/${currentDisplay.itemIndex}/audio?format=mp3&download=true`
-                                  : `/api/jobs/${currentDisplay.jobId}/master-audio?format=mp3&download=true`
-                              )}
-                              className="btn-secondary"
-                              title="Tải định dạng .MP3 gọn nhẹ gửi Zalo/Web"
-                            >
-                              <Download size={14} />
-                              <span>Tải MP3</span>
-                            </a>
-
-                            <a
-                              href={buildApiUrl(`/api/jobs/${currentDisplay.jobId}/srt`)}
-                              className="btn-secondary"
-                              title="Tải phụ đề .SRT chuẩn"
-                            >
-                              <FileText size={14} />
-                              <span>.SRT</span>
-                            </a>
-
-                            <a
-                              href={buildApiUrl(`/api/jobs/${currentDisplay.jobId}/srt?style=short`)}
-                              className="btn-secondary"
-                              title="Tải phụ đề .SRT nhịp ngắn 3–5 từ cho TikTok / Shorts"
-                            >
-                              <FileText size={14} />
-                              <span>.SRT TikTok</span>
-                            </a>
-
-                            <button
-                              type="button"
-                              onClick={handleGenerateSingleThreeTakes}
-                              disabled={isGeneratingSingleTakes || isJobRunning}
-                              className="btn-secondary"
-                              style={{ color: 'var(--cs-primary-ink)', borderColor: 'var(--cs-primary)' }}
-                              title="Đạo diễn chọn Take: Tạo 3 biến thể nhấn nhá tự nhiên khác nhau để chọn bản ưng nhất"
-                            >
-                              {isGeneratingSingleTakes ? <Loader2 size={14} className="loader" /> : <Sparkles size={14} />}
-                              <span>3 Biến thể</span>
-                            </button>
-
-                            {isLocalExportHost && !showBatchSection && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setShowNasExporter((v) => !v);
-                                  setNasSaveError('');
-                                }}
-                                className="btn-secondary"
-                                style={{
-                                  borderColor: showNasExporter ? 'var(--cs-primary)' : undefined,
-                                  background: showNasExporter ? 'var(--cs-primary-soft)' : undefined,
-                                  color: showNasExporter ? 'var(--cs-primary-ink)' : undefined,
-                                }}
-                                title="Ghi thẳng âm thanh & phụ đề ra Server NAS (\\IP_NAS\Share) hoặc ổ mạng Z:\"
-                              >
-                                <FolderOpen size={14} />
-                                <span>Lưu NAS</span>
-                              </button>
-                            )}
-                          </>
+                          {currentDisplay.label}
+                        </strong>
+                        {currentDisplay.textLine && (
+                          <p
+                            style={{
+                              fontSize: '0.82rem',
+                              color: 'var(--cs-text-muted)',
+                              margin: '0.18rem 0 0',
+                              lineHeight: 1.5,
+                              wordBreak: 'break-word',
+                            }}
+                          >
+                            &ldquo;{currentDisplay.textLine}&rdquo;
+                          </p>
                         )}
                       </div>
+                    </div>
+
+                    {/* Tầng 2: Cụm nút Tải âm thanh, Phụ đề, 3 Biến thể & Lưu NAS trên một hàng riêng thoáng gọn */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+                      <a
+                        href={
+                          activeTab === 'cloned' && currentDisplay.jobId
+                            ? buildApiUrl(
+                                typeof currentDisplay.itemIndex === 'number'
+                                  ? `/api/jobs/${currentDisplay.jobId}/items/${currentDisplay.itemIndex}/audio?format=wav&download=true`
+                                  : `/api/jobs/${currentDisplay.jobId}/master-audio?format=wav&download=true`
+                              )
+                            : currentDisplay.url
+                        }
+                        download={`${(currentDisplay.label || 'ChaoStudio').replace(/[^a-z0-9]/gi, '_')}.wav`}
+                        className="btn-secondary"
+                        style={{
+                          padding: '0.2rem 0.48rem',
+                          minHeight: '30px',
+                          fontSize: '0.72rem',
+                          borderColor: 'var(--cs-primary)',
+                          color: 'var(--cs-primary-ink)',
+                        }}
+                      >
+                        <Download size={12} />
+                        <span>Tải WAV</span>
+                      </a>
+
+                      {activeTab === 'cloned' && currentDisplay.jobId && (
+                        <>
+                          <a
+                            href={buildApiUrl(
+                              typeof currentDisplay.itemIndex === 'number'
+                                ? `/api/jobs/${currentDisplay.jobId}/items/${currentDisplay.itemIndex}/audio?format=mp3&download=true`
+                                : `/api/jobs/${currentDisplay.jobId}/master-audio?format=mp3&download=true`
+                            )}
+                            className="btn-secondary"
+                            style={{ padding: '0.2rem 0.46rem', minHeight: '30px', fontSize: '0.72rem' }}
+                            title="Tải định dạng .MP3 gọn nhẹ gửi Zalo/Web"
+                          >
+                            <Download size={12} />
+                            <span>Tải MP3</span>
+                          </a>
+
+                          <a
+                            href={buildApiUrl(`/api/jobs/${currentDisplay.jobId}/srt`)}
+                            className="btn-secondary"
+                            style={{ padding: '0.2rem 0.44rem', minHeight: '30px', fontSize: '0.72rem' }}
+                            title="Tải phụ đề .SRT chuẩn"
+                          >
+                            <FileText size={12} />
+                            <span>.SRT</span>
+                          </a>
+
+                          <a
+                            href={buildApiUrl(`/api/jobs/${currentDisplay.jobId}/srt?style=short`)}
+                            className="btn-secondary"
+                            style={{ padding: '0.2rem 0.44rem', minHeight: '30px', fontSize: '0.72rem' }}
+                            title="Tải phụ đề .SRT nhịp ngắn 3–5 từ cho TikTok / Shorts"
+                          >
+                            <FileText size={12} />
+                            <span>.SRT TikTok</span>
+                          </a>
+
+                          <button
+                            type="button"
+                            onClick={handleGenerateSingleThreeTakes}
+                            disabled={isGeneratingSingleTakes || isJobRunning}
+                            className="btn-secondary"
+                            style={{
+                              padding: '0.2rem 0.46rem',
+                              minHeight: '30px',
+                              fontSize: '0.72rem',
+                              color: 'var(--cs-primary-ink)',
+                              borderColor: 'var(--cs-primary)',
+                            }}
+                            title="Đạo diễn chọn Take: Tạo 3 biến thể nhấn nhá tự nhiên khác nhau để chọn bản ưng nhất"
+                          >
+                            {isGeneratingSingleTakes ? <Loader2 size={12} className="loader" /> : <Sparkles size={12} />}
+                            <span>3 Biến thể</span>
+                          </button>
+
+                          {isLocalExportHost && !showBatchSection && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowNasExporter((v) => !v);
+                                setNasSaveError('');
+                              }}
+                              className="btn-secondary"
+                              style={{
+                                padding: '0.2rem 0.46rem',
+                                minHeight: '30px',
+                                fontSize: '0.72rem',
+                                borderColor: showNasExporter ? 'var(--cs-primary)' : undefined,
+                                background: showNasExporter ? 'var(--cs-primary-soft)' : undefined,
+                                color: showNasExporter ? 'var(--cs-primary-ink)' : undefined,
+                              }}
+                              title="Ghi thẳng âm thanh & phụ đề ra Server NAS (\\IP_NAS\Share) hoặc ổ mạng Z:\"
+                            >
+                              <FolderOpen size={12} />
+                              <span>Lưu NAS</span>
+                            </button>
+                          )}
+                        </>
+                      )}
                     </div>
 
                     {isLocalExportHost && showNasExporter && !showBatchSection && currentDisplay.jobId && (
@@ -3605,7 +3639,7 @@ export default function VoiceStudio() {
                             }}
                             placeholder="VD: \\192.168.1.100\TenShare\DuAn_Voice hoặc Z:\Voice"
                             className="control-input mono"
-                            style={{ flex: '1 1 220px', minWidth: 0, minHeight: '32px', padding: '0.32rem 0.6rem', fontSize: '0.75rem' }}
+                            style={{ flex: '1 1 165px', minWidth: 0, minHeight: '32px', padding: '0.32rem 0.6rem', fontSize: '0.75rem' }}
                           />
                           <button
                             type="button"

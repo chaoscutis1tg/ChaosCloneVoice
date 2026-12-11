@@ -216,7 +216,7 @@ export function LegalTermsScrollModal({ license, legal, onAccepted }) {
         }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.75rem', flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', minWidth: 0, flex: 1 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', minWidth: 0, flex: '1 1 260px' }}>
             <div className="license-emblem unlocked" style={{ flexShrink: 0 }}>
               <Scale size={22} />
             </div>
