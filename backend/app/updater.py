@@ -352,7 +352,12 @@ def _fetch_latest_github_release_metadata(expected_zip_name: str) -> Dict:
             raise ValueError("Chưa có phiên bản phát hành trên GitHub.")
         title = str(data.get("name") or f"{BRAND_NAME} {tag_name}").strip()
         body = str(data.get("body") or "")
-        html_url = str(data.get("html_url") or f"https://github.com/{repo}/releases/latest")
+        evergreen_url = (
+            str(data.get("html_url") or "")
+            if custom_api_url
+            else f"https://github.com/{repo}/releases/latest"
+        )
+        html_url = evergreen_url or f"https://github.com/{repo}/releases/latest"
         published_at = str(data.get("published_at") or "")
         published_ts = _parse_iso_utc_timestamp(published_at)
 
@@ -410,7 +415,7 @@ def _fetch_latest_github_release_metadata(expected_zip_name: str) -> Dict:
             "title": f"{BRAND_NAME} {tag_name}",
             "published_at": "",
             "published_ts": 0,
-            "html_url": final_url,
+            "html_url": web_latest,
             "asset_name": expected_zip_name,
             "asset_url": f"https://github.com/{repo}/releases/latest/download/{expected_zip_name}",
             "asset_size_bytes": 0,
@@ -602,7 +607,17 @@ def _download_verify_and_swap_worker(
         downloaded = 0
         total_bytes = int(remote.get("asset_size_bytes") or 0)
 
-        with _open_url_resilient(remote["asset_url"], timeout=60.0) as resp:
+        try:
+            dl_resp_ctx = _open_url_resilient(remote["asset_url"], timeout=60.0)
+        except urllib.error.HTTPError as dl_http_err:
+            if dl_http_err.code == 404:
+                # Trường hợp bản tag vừa bị xóa do GitHub Actions vừa xuất bản Release mới hơn tức thì
+                remote = _fetch_latest_github_release_metadata(running["expected_zip_name"])
+                dl_resp_ctx = _open_url_resilient(remote["asset_url"], timeout=60.0)
+            else:
+                raise
+
+        with dl_resp_ctx as resp:
             hdr_len = resp.headers.get("Content-Length")
             if hdr_len and hdr_len.isdigit():
                 total_bytes = int(hdr_len)

@@ -85,6 +85,10 @@ export default function AutoUpdateModal({
   const canSelfUpdate = Boolean(updateInfo?.can_trigger_update);
   const editionName =
     updateInfo?.edition === 'desktop' ? 'Bản Ứng Dụng (1 Máy)' : 'Bản Web (Mạng LAN)';
+  const safeReleaseUrl = (updateInfo?.release_url || 'https://github.com/chaoscutis1tg/ChaosCloneVoice/releases/latest').replace(
+    /^(https:\/\/github\.com\/[^/]+\/[^/]+\/releases)\/tag\/[^/?#]+/i,
+    '$1/latest'
+  );
 
   const handleApplyOneClickUpdate = useCallback(async () => {
     if (isBusyUpdating) return;
@@ -376,13 +380,13 @@ export default function AutoUpdateModal({
                   <span>{isChecking ? 'Đang kiểm tra...' : 'Kiểm tra lại ngay'}</span>
                 </button>
 
-                {updateInfo?.release_url && (
+                {safeReleaseUrl && (
                   <a
-                    href={updateInfo.release_url}
+                    href={safeReleaseUrl}
                     target="_blank"
                     rel="noreferrer"
                     className="btn-secondary"
-                    title="Xem trang tải bản Production mới nhất trên GitHub Releases"
+                    title="Mở thẳng bản Production mới nhất trên GitHub Releases (tự chuyển hướng tới bản mới nhất, không bao giờ lỗi 404 khi xóa bản cũ)"
                   >
                     <ExternalLink size={13} />
                     <span>Trang Release</span>
