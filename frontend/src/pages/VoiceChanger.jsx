@@ -785,8 +785,8 @@ export default function VoiceChanger() {
                   })}
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '0.5rem', alignItems: 'center' }}>
-                  <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', minWidth: 0 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+                  <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', flex: '1 1 250px', minWidth: 0 }}>
                     {profileKeys.length > 6 && (
                       <div style={{ position: 'relative', flex: '1 1 140px' }}>
                         <Search

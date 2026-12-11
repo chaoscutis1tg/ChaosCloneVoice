@@ -494,6 +494,50 @@ code,
   transform: translateY(-1px);
 }
 
+.cs-version-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  min-height: 38px;
+  padding: 0.35rem 0.84rem;
+  border-radius: 999px;
+  font-size: 0.77rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.14s ease, filter 0.15s ease, box-shadow 0.18s ease;
+}
+
+.cs-version-pill:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.02);
+}
+
+/* Đã là phiên bản mới nhất -> Xanh lá cây */
+.cs-version-pill.latest {
+  background: var(--cs-success-surface);
+  border: 1px solid color-mix(in srgb, var(--cs-success) 45%, var(--cs-border));
+  color: var(--cs-success);
+}
+
+/* Có phiên bản mới hơn -> Nút Update Xanh nước biển nổi bật */
+.cs-version-pill.update-ready {
+  background: linear-gradient(135deg, #0288d1 0%, #1565c0 100%);
+  border: 1px solid #29b6f6;
+  color: #ffffff;
+  box-shadow: 0 3px 11px rgba(2, 136, 209, 0.3);
+}
+
+.cs-version-pill.update-ready:hover {
+  box-shadow: 0 5px 14px rgba(2, 136, 209, 0.42);
+}
+
+.cs-version-pill.checking {
+  background: var(--cs-card-bg);
+  border: 1px solid var(--cs-border);
+  color: var(--cs-text-muted);
+}
+
 .nav-running-pill {
   display: inline-flex;
   align-items: center;
@@ -1458,6 +1502,69 @@ code,
   padding: 1rem;
 }
 
+.cs-modal-backdrop.centered > .license-card {
+  max-height: calc(100dvh - 1.5rem);
+  overflow-y: auto;
+}
+
+/* Quick Horizontal Navigation Bar for Portrait / Split-Screen / Tablet / Mobile */
+.cs-quick-nav-bar {
+  display: none;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.38rem 0.95rem;
+  background: var(--cs-sidebar-bg);
+  border-bottom: 1px solid var(--cs-border);
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.cs-quick-nav-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.cs-quick-nav-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.36rem;
+  min-height: 34px;
+  padding: 0.28rem 0.72rem;
+  border-radius: 999px;
+  border: 1px solid var(--cs-border);
+  background: var(--cs-card-bg);
+  color: var(--cs-text-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.cs-quick-nav-pill:hover {
+  background: var(--cs-well-hover);
+  color: var(--cs-text);
+  border-color: var(--cs-primary);
+}
+
+.cs-quick-nav-pill.active {
+  background: var(--cs-primary-soft);
+  border-color: color-mix(in srgb, var(--cs-primary) 50%, var(--cs-border));
+  color: var(--cs-primary-ink);
+  font-weight: 700;
+}
+
+.voice-actions-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
 .history-drawer {
   width: min(470px, 94vw);
   height: 100%;
@@ -1877,11 +1984,54 @@ svg {
 
 @media (min-width: 1600px) {
   .page-container {
-    max-width: 1580px;
+    max-width: 1620px;
+  }
+
+  .studio-grid {
+    gap: 1.2rem;
   }
 }
 
-@media (max-width: 1100px) {
+/* Màn hình ngang thấp (Laptop 1366x768, 1280x720, hoặc 1080p scale 125% -> cao <= 800px) */
+@media (max-height: 800px) and (min-width: 921px) {
+  .cs-sidebar {
+    padding: 0.7rem 0.78rem;
+    gap: 0.36rem;
+  }
+
+  .cs-nav-link {
+    min-height: 36px;
+    padding: 0.34rem 0.62rem;
+    font-size: 0.82rem;
+  }
+
+  .cs-edition-card {
+    padding: 0.45rem 0.6rem;
+  }
+
+  .cs-sidebar-mascot-card {
+    padding: 0.5rem 0.65rem;
+  }
+
+  .cs-sidebar-mascot-card p {
+    display: none;
+  }
+}
+
+/* Màn hình xoay dọc Full HD (1080x1920), WUXGA dọc (1200x1920), QHD dọc (1440x2560):
+   - Thu gọn nhẹ Sidebar để nhường tối đa chiều ngang cho khu vực làm việc
+   - Chuyển lưới phòng thu sang 1 cột dọc liền mạch từ trên xuống dưới, tắt sticky chồng lấn */
+@media (min-width: 921px) and (max-width: 1180px) {
+  .cs-app-layout {
+    grid-template-columns: 214px minmax(0, 1fr);
+  }
+
+  .cs-sidebar {
+    padding: 0.85rem 0.72rem;
+  }
+}
+
+@media (max-width: 1160px), (orientation: portrait) and (max-width: 1460px) {
   .studio-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1896,6 +2046,18 @@ svg {
   }
 }
 
+/* Tận dụng không gian chiều cao lớn của Màn hình dọc Full HD / QHD (cao >= 1150px) */
+@media (min-height: 1150px) {
+  .batch-scroll-list {
+    max-height: min(720px, 50dvh);
+  }
+
+  .control-textarea {
+    min-height: 185px;
+  }
+}
+
+/* Màn hình dọc scale 125% (864x1536), Cửa sổ chia đôi (Snap), Máy tính bảng (768x1024, 820x1180) */
 @media (max-width: 920px) {
   .cs-app-layout {
     grid-template-columns: 1fr;
@@ -1906,7 +2068,7 @@ svg {
     left: 0;
     top: 0;
     bottom: 0;
-    width: 268px;
+    width: min(272px, 84vw);
     transform: translateX(-104%);
     transition: transform 0.22s cubic-bezier(0.2, 0, 0, 1);
     box-shadow: var(--cs-shadow-float);
@@ -1928,6 +2090,10 @@ svg {
     display: inline-flex;
   }
 
+  .cs-quick-nav-bar {
+    display: flex;
+  }
+
   .cs-license-split {
     grid-template-columns: 1fr;
   }
@@ -1937,29 +2103,69 @@ svg {
   }
 }
 
+/* Máy tính bảng nhỏ (7 inch) & Điện thoại màn lớn / xoay ngang (<= 680px) */
 @media (max-width: 680px) {
   .cs-topbar {
-    padding: 0.5rem 0.95rem;
+    padding: 0.46rem 0.85rem;
+    gap: 0.45rem;
+  }
+
+  .cs-topbar-actions {
+    gap: 0.38rem;
+    max-width: 100%;
+  }
+
+  .cs-breadcrumb > span:nth-child(1),
+  .cs-breadcrumb > span:nth-child(2) {
+    display: none;
+  }
+
+  .cs-version-pill,
+  .cs-license-pill,
+  .cs-theme-btn,
+  .nav-running-pill {
+    min-height: 34px;
+    padding: 0.28rem 0.62rem;
+    font-size: 0.74rem;
+    max-width: 100%;
+  }
+
+  .cs-license-pill > span,
+  .cs-version-pill > span,
+  .nav-running-pill > span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 185px;
   }
 
   .page-container {
-    padding: 0.95rem 0.95rem 2rem;
+    padding: 0.88rem 0.85rem calc(1.85rem + env(safe-area-inset-bottom, 0px));
   }
 
   .studio-card {
-    padding: 0.95rem 1rem;
+    padding: 0.9rem 0.95rem;
     border-radius: 14px;
   }
 
   .metrics-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  .license-card {
+    padding: 1.15rem 1.15rem;
+    border-radius: 18px;
+  }
+
+  .license-steps-bar {
+    grid-template-columns: 1fr;
+  }
 }
 
+/* Điện thoại di động dọc (<= 540px) */
 @media (max-width: 540px) {
   .responsive-2col {
     grid-template-columns: 1fr;
-    gap: 0.7rem;
+    gap: 0.68rem;
   }
 
   .preset-grid {
@@ -1970,6 +2176,28 @@ svg {
     grid-template-columns: 1fr;
   }
 
+  .cs-theme-btn > span {
+    display: none;
+  }
+
+  .cs-theme-btn {
+    padding: 0.28rem 0.52rem;
+  }
+
+  .cs-license-pill > span,
+  .cs-version-pill > span {
+    max-width: 145px;
+  }
+
+  .hwid-terminal-box {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .batch-mini-wave {
+    width: 96px !important;
+  }
+
   .acting-toolbar {
     flex-wrap: nowrap;
     overflow-x: auto;
@@ -1977,7 +2205,21 @@ svg {
   }
 }
 
-@media (max-width: 390px) {
+/* Điện thoại nhỏ (320px - 440px) */
+@media (max-width: 440px) {
+  .voice-actions-bar {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .voice-actions-bar > * {
+    flex: 1 1 auto;
+  }
+
+  .batch-mini-wave {
+    display: none;
+  }
+
   .metrics-grid {
     grid-template-columns: 1fr;
   }

@@ -669,8 +669,13 @@ export default function Settings() {
                 type="button"
                 onClick={async () => {
                   setCheckingVer(true);
+                  const shouldAuto = Boolean(
+                    updateSummary?.update_available && updateSummary?.can_trigger_update
+                  );
                   window.dispatchEvent(
-                    new CustomEvent('chaostudio-open-updater', { detail: { forceCheck: true } })
+                    new CustomEvent('chaostudio-open-updater', {
+                      detail: { forceCheck: !shouldAuto, autoStart: shouldAuto },
+                    })
                   );
                   setTimeout(() => setCheckingVer(false), 600);
                 }}

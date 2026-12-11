@@ -763,7 +763,7 @@ export default function VoiceSelector({
           )}
 
           {selectedProfile && filteredProfileKeys.length > 0 && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr auto auto', gap: '0.45rem' }}>
+            <div className="voice-actions-bar">
               <button
                 type="button"
                 onClick={onInspectReference}

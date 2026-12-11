@@ -6,7 +6,7 @@
  * ============================================================================
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowUpCircle,
   CheckCircle2,
@@ -28,6 +28,7 @@ export default function AutoUpdateModal({
   isChecking,
   onRecheck,
   isPublisher = false,
+  autoStartSeq = 0,
 }) {
   const { theme } = useChaoTheme();
   const [phase, setPhase] = useState('idle'); // idle | downloading | verifying | restarting | reconnecting | error
@@ -36,6 +37,7 @@ export default function AutoUpdateModal({
   const [errorMsg, setErrorMsg] = useState('');
   const pollTimerRef = useRef(null);
   const reconnectTimerRef = useRef(null);
+  const lastAutoStartedSeqRef = useRef(0);
 
   useEffect(() => {
     return () => {
@@ -44,15 +46,13 @@ export default function AutoUpdateModal({
     };
   }, []);
 
-  if (!open) return null;
-
   const isBusyUpdating =
     phase === 'downloading' ||
     phase === 'verifying' ||
     phase === 'restarting' ||
     phase === 'reconnecting';
 
-  const startReconnectWatcher = (expectedTag) => {
+  const startReconnectWatcher = useCallback((expectedTag) => {
     if (reconnectTimerRef.current) clearInterval(reconnectTimerRef.current);
     let sawServerDown = false;
     let ticks = 0;
@@ -76,9 +76,17 @@ export default function AutoUpdateModal({
         sawServerDown = true;
       }
     }, 1000);
-  };
+  }, []);
 
-  const handleApplyOneClickUpdate = async () => {
+  const currentVer = updateInfo?.current_version || 'v3.1.0';
+  const latestVer = updateInfo?.latest_version || '';
+  const hasUpdate = Boolean(updateInfo?.update_available && latestVer);
+  const isOffline = Boolean(updateInfo?.offline);
+  const canSelfUpdate = Boolean(updateInfo?.can_trigger_update);
+  const editionName =
+    updateInfo?.edition === 'desktop' ? 'Bản Ứng Dụng (1 Máy)' : 'Bản Web (Mạng LAN)';
+
+  const handleApplyOneClickUpdate = useCallback(async () => {
     if (isBusyUpdating) return;
     setErrorMsg('');
     setPhase('downloading');
@@ -92,7 +100,7 @@ export default function AutoUpdateModal({
         throw new Error(data.detail || 'Không thể khởi chạy tiến trình cập nhật tự động.');
       }
 
-      const targetTag = data.target_version || updateInfo?.latest_version || '';
+      const targetTag = data.target_version || latestVer || '';
       if (pollTimerRef.current) clearInterval(pollTimerRef.current);
 
       pollTimerRef.current = setInterval(async () => {
@@ -144,15 +152,34 @@ export default function AutoUpdateModal({
       setPhase('error');
       setErrorMsg(err.message || 'Không thể bắt đầu cập nhật tự động.');
     }
-  };
+  }, [isBusyUpdating, startReconnectWatcher, latestVer]);
 
-  const currentVer = updateInfo?.current_version || 'v3.0';
-  const latestVer = updateInfo?.latest_version || '';
-  const hasUpdate = Boolean(updateInfo?.update_available && latestVer);
-  const isOffline = Boolean(updateInfo?.offline);
-  const canSelfUpdate = Boolean(updateInfo?.can_trigger_update);
-  const editionName =
-    updateInfo?.edition === 'desktop' ? 'Bản Ứng Dụng (1 Máy)' : 'Bản Web (Mạng LAN)';
+  useEffect(() => {
+    if (
+      !open ||
+      !autoStartSeq ||
+      lastAutoStartedSeqRef.current === autoStartSeq ||
+      isBusyUpdating ||
+      !hasUpdate ||
+      !canSelfUpdate
+    ) {
+      return undefined;
+    }
+    lastAutoStartedSeqRef.current = autoStartSeq;
+    const timer = setTimeout(() => {
+      handleApplyOneClickUpdate();
+    }, 30);
+    return () => clearTimeout(timer);
+  }, [
+    open,
+    autoStartSeq,
+    isBusyUpdating,
+    hasUpdate,
+    canSelfUpdate,
+    handleApplyOneClickUpdate,
+  ]);
+
+  if (!open) return null;
 
   return (
     <div

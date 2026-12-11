@@ -17,6 +17,8 @@ import {
   Globe,
   EyeOff,
   ArrowUpCircle,
+  CheckCircle2,
+  RefreshCw,
 } from 'lucide-react';
 import { ChaoLogo, ChaoMascot, ChaoIcon } from '../components/brand';
 import { apiFetch, buildBrowserLegalAckKey } from '../services/api';
@@ -50,6 +52,7 @@ export default function DashboardLayout({ children }) {
   });
   const [showLicenseModal, setShowLicenseModal] = useState(false);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [autoStartUpdateSeq, setAutoStartUpdateSeq] = useState(0);
   const [updateInfo, setUpdateInfo] = useState(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [buildVersion, setBuildVersion] = useState('');
@@ -161,7 +164,9 @@ export default function DashboardLayout({ children }) {
     const handleOpenLicense = () => setShowLicenseModal(true);
     const handleOpenUpdater = (ev) => {
       setShowUpdateModal(true);
-      if (ev?.detail?.forceCheck) {
+      if (ev?.detail?.autoStart) {
+        setAutoStartUpdateSeq((n) => n + 1);
+      } else if (ev?.detail?.forceCheck) {
         checkSoftwareUpdate(true);
       }
     };
@@ -170,7 +175,7 @@ export default function DashboardLayout({ children }) {
     };
     const initCheckTimer = setTimeout(() => {
       checkSoftwareUpdate(false);
-    }, 2400);
+    }, 250);
     const periodicUpdateTimer = setInterval(() => {
       checkSoftwareUpdate(false);
     }, 15 * 60 * 1000);
@@ -353,6 +358,7 @@ export default function DashboardLayout({ children }) {
         isChecking={checkingUpdate}
         onRecheck={checkSoftwareUpdate}
         isPublisher={effectiveIsPublisher}
+        autoStartSeq={autoStartUpdateSeq}
       />
 
       <LegalAndLicenseGate
@@ -602,22 +608,52 @@ export default function DashboardLayout({ children }) {
                 </Link>
               )}
 
-              {/* Nút báo hiệu Cập nhật tự động 1 chạm khi trên GitHub có bản Production mới hơn */}
-              {updateInfo?.update_available && (
+              {/* Nút Phiên Bản & Cập Nhật Tự Động 1 Chạm luôn hiển thị cố định trên Header:
+                  - Chưa phải bản mới nhất -> Nút Xanh nước biển (bấm 1 chạm tự tải & tự cập nhật ngay)
+                  - Đã là bản mới nhất     -> Nút Xanh lá cây "Bản mới nhất / Latest Version" */}
+              {statusLoaded && (
                 <button
                   type="button"
-                  onClick={() => setShowUpdateModal(true)}
-                  className="nav-running-pill"
-                  style={{
-                    cursor: 'pointer',
-                    background: 'var(--cs-success-surface)',
-                    borderColor: 'color-mix(in srgb, var(--cs-success) 48%, var(--cs-border))',
-                    color: 'var(--cs-success)',
+                  onClick={() => {
+                    if (updateInfo?.update_available) {
+                      setShowUpdateModal(true);
+                      if (updateInfo.can_trigger_update && !activeJob) {
+                        setAutoStartUpdateSeq((n) => n + 1);
+                      }
+                    } else {
+                      setShowUpdateModal(true);
+                      checkSoftwareUpdate(true);
+                    }
                   }}
-                  title={`Đã có bản cập nhật mới ${updateInfo.latest_version} — Nhấn để tự động cập nhật 1 chạm`}
+                  className={`cs-version-pill ${
+                    updateInfo?.update_available
+                      ? 'update-ready'
+                      : checkingUpdate && !updateInfo
+                        ? 'checking'
+                        : 'latest'
+                  }`}
+                  title={
+                    updateInfo?.update_available
+                      ? `Đã có phiên bản mới ${updateInfo.latest_version} — Bấm để phần mềm tự động cập nhật ngay (không cần tải lại gói)`
+                      : `Phần mềm đang ở phiên bản mới nhất (${buildVersion || updateInfo?.current_version || 'v3.1.0'}) — Nhấn để kiểm tra cập nhật`
+                  }
                 >
-                  <ArrowUpCircle size={15} />
-                  <span>Cập nhật mới {updateInfo.latest_version}</span>
+                  {updateInfo?.update_available ? (
+                    <>
+                      <ArrowUpCircle size={15} />
+                      <span>Update {updateInfo.latest_version}</span>
+                    </>
+                  ) : checkingUpdate && !updateInfo ? (
+                    <>
+                      <RefreshCw size={14} className="loader" />
+                      <span>Đang kiểm tra bản mới...</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 size={15} />
+                      <span>Latest Version ({buildVersion || updateInfo?.current_version || 'v3.1.0'})</span>
+                    </>
+                  )}
                 </button>
               )}
 
@@ -655,6 +691,47 @@ export default function DashboardLayout({ children }) {
               </button>
             </div>
           </header>
+
+          {/* Thanh chuyển trang nhanh 1 chạm tự động hiển thị trên Màn hình dọc hẹp / Chia đôi cửa sổ / Máy tính bảng / Điện thoại */}
+          {statusLoaded && (isUnlocked || effectiveIsPublisher) && (
+            <nav className="cs-quick-nav-bar" aria-label="Chuyển nhanh khu vực làm việc">
+              {isUnlocked &&
+                NAV_ITEMS.map((item) => {
+                  const isActive = location.pathname === item.path;
+                  return (
+                    <Link
+                      key={item.path}
+                      to={item.path}
+                      className={`cs-quick-nav-pill ${isActive ? 'active' : ''}`}
+                    >
+                      <ChaoIcon name={item.iconName} width={16} decorative />
+                      <span>{item.label}</span>
+                    </Link>
+                  );
+                })}
+
+              {effectiveIsPublisher && (
+                <Link
+                  to="/seller"
+                  className={`cs-quick-nav-pill ${location.pathname === '/seller' ? 'active' : ''}`}
+                >
+                  <ChaoIcon name="key" width={16} decorative />
+                  <span>Phát hành & Cấp Key</span>
+                </Link>
+              )}
+
+              {isUnlocked && (
+                <button
+                  type="button"
+                  onClick={handleOpenHistoryShortcut}
+                  className="cs-quick-nav-pill"
+                >
+                  <ChaoIcon name="history" width={16} decorative />
+                  <span>Lịch sử</span>
+                </button>
+              )}
+            </nav>
+          )}
 
           <div ref={workspaceScrollRef} className="cs-workspace-scroll">
             <main className="page-container">

@@ -59,7 +59,13 @@ jobs:
             if (-not $inputVer.StartsWith("v")) { $inputVer = "v$inputVer" }
             $tag = $inputVer
           } else {
-            $tag = "v3.0.${{ github.run_number }}"
+            $cfgRaw = Get-Content "backend/app/config.py" -Raw -Encoding UTF8
+            if ($cfgRaw -match 'APP_BUILD_TAG\s*=\s*"v?(\d+\.\d+)') {
+              $verPrefix = "v$($Matches[1])"
+            } else {
+              $verPrefix = "v3.1"
+            }
+            $tag = "$verPrefix.${{ github.run_number }}"
           }
 
           $outDir = Join-Path $env:RUNNER_TEMP "chaostudio_release_$tag"

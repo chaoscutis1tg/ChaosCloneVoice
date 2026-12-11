@@ -132,6 +132,8 @@ export default function StudioHeader({
               alignItems: 'center',
               gap: '0.48rem',
               minHeight: '36px',
+              maxWidth: '100%',
+              minWidth: 0,
               padding: '0.34rem 0.82rem',
               borderRadius: '999px',
               fontSize: '0.77rem',
@@ -152,7 +154,7 @@ export default function StudioHeader({
                 }}
               />
             )}
-            <span>{statusText}</span>
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{statusText}</span>
             {isEngineFailed && onRetryEngine && (
               <button
                 type="button"

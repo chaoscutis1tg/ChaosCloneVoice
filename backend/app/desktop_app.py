@@ -418,6 +418,7 @@ def _launch_edge_app_fallback(port: int, server_proc: Optional[subprocess.Popen]
             break
         time.sleep(0.3)
 
+    fb_w, fb_h, _fb_min, _fb_scr = _resolve_adaptive_desktop_window_geometry()
     for browser_bin in candidates:
         if os.path.isfile(browser_bin):
             user_profile_dir = os.path.join(LOGS_DIR, "app_window_profile")
@@ -426,7 +427,7 @@ def _launch_edge_app_fallback(port: int, server_proc: Optional[subprocess.Popen]
                     browser_bin,
                     f"--app={app_url}",
                     f"--user-data-dir={user_profile_dir}",
-                    "--window-size=1380,860",
+                    f"--window-size={fb_w},{fb_h}",
                     "--no-first-run",
                     "--no-default-browser-check",
                     "--proxy-bypass-list=<-loopback>;127.0.0.1;localhost",
@@ -435,6 +436,78 @@ def _launch_edge_app_fallback(port: int, server_proc: Optional[subprocess.Popen]
             )
             proc.wait()
             return
+
+
+def _resolve_adaptive_desktop_window_geometry(screens_list=None):
+    """
+    Tính toán kích thước & màn hình hiển thị tối ưu cho cả Màn hình Ngang (Full HD / 2K / Laptop 1366x768)
+    lẫn Màn hình Xoay Dọc (Vertical Full HD 1080x1920, 125% DPI 864x1536, Vertical QHD 1440x2560)
+    và chế độ chia đôi màn hình (Windows Snap Left/Right/Top/Bottom):
+    - Tự động nhận diện đúng màn hình nơi con trỏ chuột đang đứng (hỗ trợ thiết lập 2-3 màn hình ngang + dọc).
+    - Trên màn hình dọc (`height > width`), tự thu gọn bề ngang vừa khít màn hình và mở rộng chiều dọc
+      để không bao giờ tràn cửa sổ ra ngoài mép màn hình 1080px.
+    - Hạ `min_size` xuống `(420, 520)` để người dùng tự do chia đôi cửa sổ cạnh CapCut / Premiere Pro.
+    """
+    chosen_screen = None
+    sw, sh = 1920, 1080
+
+    if screens_list:
+        chosen_screen = screens_list[0]
+        if os.name == "nt" and len(screens_list) > 1:
+            try:
+                pt = wintypes.POINT()
+                if ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):
+                    cx, cy = int(pt.x), int(pt.y)
+                    matched = None
+                    for s in screens_list:
+                        if s.x <= cx < (s.x + s.width) and s.y <= cy < (s.y + s.height):
+                            matched = s
+                            break
+                    if matched is None:
+                        try:
+                            dpi = ctypes.windll.user32.GetDpiForSystem() or 96
+                        except Exception:
+                            dpi = 96
+                        scale = max(1.0, float(dpi) / 96.0)
+                        lx, ly = int(cx / scale), int(cy / scale)
+                        for s in screens_list:
+                            if s.x <= lx < (s.x + s.width) and s.y <= ly < (s.y + s.height):
+                                matched = s
+                                break
+                    if matched is not None:
+                        chosen_screen = matched
+            except Exception:
+                pass
+        sw = max(480, int(getattr(chosen_screen, "width", 1920) or 1920))
+        sh = max(540, int(getattr(chosen_screen, "height", 1080) or 1080))
+    elif os.name == "nt":
+        try:
+            rect = wintypes.RECT()
+            # SPI_GETWORKAREA = 0x0030 (trừ sẵn thanh Taskbar ngang hoặc dọc)
+            if ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0):
+                sw = max(480, int(rect.right - rect.left))
+                sh = max(540, int(rect.bottom - rect.top))
+            else:
+                sw = max(480, int(ctypes.windll.user32.GetSystemMetrics(0)))
+                sh = max(540, int(ctypes.windll.user32.GetSystemMetrics(1)))
+        except Exception:
+            sw, sh = 1920, 1080
+
+    usable_w = max(380, sw - 40)
+    usable_h = max(500, sh - 68)
+
+    if sh > sw:
+        # Màn hình xoay dọc (VD: Vertical Full HD 1080x1920, 864x1536 @125%, 1440x2560)
+        win_w = min(usable_w, min(1160, max(680, int(sw * 0.93))))
+        win_h = min(usable_h, min(1520, max(720, int(sh * 0.84))))
+    else:
+        # Màn hình ngang chuẩn / rộng / laptop (1920x1080, 1366x768, 2560x1440, Ultrawide)
+        win_w = min(usable_w, min(1420, max(920, int(sw * 0.84))))
+        win_h = min(usable_h, min(900, max(600, int(sh * 0.85))))
+
+    min_w = min(420, usable_w)
+    min_h = min(520, usable_h)
+    return int(win_w), int(win_h), (int(min_w), int(min_h)), chosen_screen
 
 
 def run_desktop_backend_server(port: int = DEFAULT_APP_PORT) -> None:
@@ -491,16 +564,23 @@ def launch_desktop_ui_window(
         webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
         webview.settings["SHOW_DEFAULT_MENUS"] = False
 
-        window = webview.create_window(
-            title=win_title,
-            url=app_url if already_alive else None,
-            html=None if already_alive else SPLASH_HTML,
-            width=1380,
-            height=860,
-            min_size=(980, 640),
-            background_color="#F7F8FA",
-            text_select=True,
+        win_w, win_h, win_min_size, target_screen = _resolve_adaptive_desktop_window_geometry(
+            getattr(webview, "screens", None)
         )
+        create_kwargs = {
+            "title": win_title,
+            "url": app_url if already_alive else None,
+            "html": None if already_alive else SPLASH_HTML,
+            "width": win_w,
+            "height": win_h,
+            "min_size": win_min_size,
+            "background_color": "#F7F8FA",
+            "text_select": True,
+        }
+        if target_screen is not None:
+            create_kwargs["screen"] = target_screen
+
+        window = webview.create_window(**create_kwargs)
 
         def _background_window_bootstrap() -> None:
             _apply_windows_dark_titlebar_and_icon_nonblocking(win_title)
