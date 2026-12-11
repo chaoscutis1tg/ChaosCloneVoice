@@ -284,6 +284,15 @@ class CommercialExportPayload(BaseModel):
     package_mode: str = "desktop"
 
 
+class DirectFolderExportPayload(BaseModel):
+    target_dir: str
+    audio_format: str = "wav"
+    include_master: bool = True
+    include_items: bool = True
+    include_srt: bool = True
+    subfolder_name: str = ""
+
+
 def _is_loopback_request(request: Request) -> bool:
     client_host = (request.client.host if request.client else "") or ""
     return client_host in ("127.0.0.1", "::1", "localhost")
@@ -2032,6 +2041,151 @@ def download_job_editor_timeline_package(
             "Content-Disposition": f'attachment; filename="{filename}"',
         },
     )
+
+
+@router.get("/system/export-folder")
+def get_direct_export_folder_info(request: Request):
+    """Lấy đường dẫn thư mục ổ cứng hoặc Server NAS đã lưu gần nhất trên máy chủ/ứng dụng cục bộ."""
+    is_local = _is_loopback_request(request)
+    if not is_local:
+        return {"is_local_host": False, "last_export_dir": ""}
+    from .desktop_app import get_windows_default_downloads_dir, load_last_export_dir
+
+    remembered = load_last_export_dir() or get_windows_default_downloads_dir()
+    return {"is_local_host": True, "last_export_dir": remembered}
+
+
+@router.post("/system/pick-export-folder")
+def pick_direct_export_folder_endpoint(request: Request):
+    """Mở hộp thoại Windows Explorer trên máy cục bộ để chọn thư mục ổ cứng hoặc Server NAS (`\\\\IP_NAS\\Share`)."""
+    if not _is_loopback_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Thao tác mở hộp thoại chọn thư mục trực tiếp chỉ áp dụng trên máy cài đặt chính.",
+        )
+    require_commercial_access()
+    from .desktop_app import pick_windows_export_folder_dialog
+
+    chosen = pick_windows_export_folder_dialog()
+    return {"selected_dir": chosen, "cancelled": not bool(chosen)}
+
+
+@router.post("/jobs/{job_id}/export-to-folder")
+def export_job_directly_to_folder_or_nas(
+    job_id: str,
+    payload: DirectFolderExportPayload,
+    request: Request,
+):
+    """
+    Xuất thẳng toàn bộ âm thanh đã tạo (Master + từng câu lẻ + phụ đề `.SRT`) sang ổ cứng hoặc Server NAS
+    (`\\\\192.168.1.x\\Share\\...` hoặc ổ mạng ánh xạ `Z:\\...`) bằng luồng hệ điều hành gốc ngoài Chromium Sandbox.
+    """
+    if not _is_loopback_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Chức năng ghi thẳng vào thư mục ổ cứng / Server NAS chỉ thực hiện trực tiếp từ máy chạy ứng dụng.",
+        )
+    require_commercial_access()
+
+    from .desktop_app import (
+        ensure_nas_directory_exists,
+        format_nas_write_error_vietnamese,
+        save_last_export_dir,
+        strip_extended_win32_prefix,
+        write_file_to_destination_nas_safe,
+    )
+
+    raw_target_dir = (payload.target_dir or "").strip()
+    if not raw_target_dir:
+        raise HTTPException(
+            status_code=400,
+            detail="Vui lòng nhập hoặc chọn đường dẫn thư mục ổ cứng / Server NAS (VD: \\\\192.168.1.100\\Share\\Voice hoặc D:\\Voice).",
+        )
+
+    clean_sub = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", (payload.subfolder_name or "").strip()).strip(" ._")
+    dest_dir_input = os.path.join(raw_target_dir, clean_sub) if clean_sub else raw_target_dir
+    fmt = "mp3" if (payload.audio_format or "wav").strip().lower() == "mp3" else "wav"
+
+    job = job_manager.get_job(job_id)
+    items = job.get("items") or []
+    completed_items = [it for it in items if it.get("status") == "completed"]
+    if not completed_items:
+        raise HTTPException(status_code=400, detail="Chưa có câu thoại nào hoàn tất trong phiên này để lưu.")
+
+    try:
+        norm_dir = ensure_nas_directory_exists(dest_dir_input)
+        friendly_dir = strip_extended_win32_prefix(norm_dir)
+        saved_files: List[str] = []
+
+        if payload.include_master and job.get("master_audio_url"):
+            try:
+                m_path, _m_metrics, m_stem = job_manager.get_master_audio_file(job_id)
+                safe_m_stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", m_stem or "Master").strip(" ._") or "Master"
+                m_fname = f"00_{safe_m_stem}.{fmt}"
+                m_dest = os.path.join(friendly_dir, m_fname)
+                if fmt == "mp3":
+                    mono = load_mono_waveform(m_path, target_sr=OUTPUT_SAMPLE_RATE)
+                    mp3_bytes, _, _ = encode_audio_bytes(
+                        mono, sr=OUTPUT_SAMPLE_RATE, fmt="mp3", trace_id=f"{job_id}-nas-master"
+                    )
+                    write_file_to_destination_nas_safe(m_dest, raw_bytes=mp3_bytes, remember_dir=False)
+                else:
+                    write_file_to_destination_nas_safe(m_dest, src_local_file=m_path, remember_dir=False)
+                saved_files.append(m_fname)
+            except HTTPException:
+                pass
+
+        if payload.include_items:
+            for it in completed_items:
+                idx = int(it.get("index", 0))
+                it_wav_path, _it_metrics, it_stem = job_manager.get_item_audio_file(job_id, idx)
+                safe_stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", it_stem or f"Cau_{idx + 1:02d}").strip(" ._")
+                it_fname = f"{safe_stem}.{fmt}"
+                it_dest = os.path.join(friendly_dir, it_fname)
+                if fmt == "mp3":
+                    mono_it = load_mono_waveform(it_wav_path, target_sr=OUTPUT_SAMPLE_RATE)
+                    it_mp3, _, _ = encode_audio_bytes(
+                        mono_it, sr=OUTPUT_SAMPLE_RATE, fmt="mp3", trace_id=f"{job_id}-nas-{idx + 1:02d}"
+                    )
+                    write_file_to_destination_nas_safe(it_dest, raw_bytes=it_mp3, remember_dir=False)
+                else:
+                    write_file_to_destination_nas_safe(it_dest, src_local_file=it_wav_path, remember_dir=False)
+                saved_files.append(it_fname)
+
+        if payload.include_srt:
+            try:
+                srt_std, srt_std_name = job_manager.get_srt_content(job_id, style="standard")
+                write_file_to_destination_nas_safe(
+                    os.path.join(friendly_dir, srt_std_name),
+                    raw_bytes=srt_std,
+                    remember_dir=False,
+                )
+                saved_files.append(srt_std_name)
+
+                srt_short, srt_short_name = job_manager.get_srt_content(job_id, style="short", max_words=4)
+                write_file_to_destination_nas_safe(
+                    os.path.join(friendly_dir, srt_short_name),
+                    raw_bytes=srt_short,
+                    remember_dir=False,
+                )
+                saved_files.append(srt_short_name)
+            except Exception:
+                pass
+
+        save_last_export_dir(raw_target_dir)
+        return {
+            "success": True,
+            "saved_dir": friendly_dir,
+            "saved_count": len(saved_files),
+            "files": saved_files,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=format_nas_write_error_vietnamese(dest_dir_input, exc),
+        )
 
 
 @router.post("/episodes/batch")

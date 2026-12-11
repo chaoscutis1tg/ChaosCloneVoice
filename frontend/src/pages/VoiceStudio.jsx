@@ -179,6 +179,16 @@ export default function VoiceStudio() {
   const [jobsHistory, setJobsHistory] = useState([]);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
 
+  // Xuất thẳng ra Ổ cứng / Server NAS (\\IP_NAS\Share hoặc Z:\) ngoài Sandbox trình duyệt
+  const [isLocalExportHost, setIsLocalExportHost] = useState(false);
+  const [showNasExporter, setShowNasExporter] = useState(false);
+  const [nasTargetDir, setNasTargetDir] = useState('');
+  const [nasAudioFormat, setNasAudioFormat] = useState('wav');
+  const [isPickingNasFolder, setIsPickingNasFolder] = useState(false);
+  const [isSavingToNas, setIsSavingToNas] = useState(false);
+  const [nasSaveResult, setNasSaveResult] = useState(null);
+  const [nasSaveError, setNasSaveError] = useState('');
+
   // Dữ liệu hiển thị trên Trạm Kết quả & Phân tích cột phải
   // Mặc định thu gọn đồ thị Phổ FFT (chartsCollapsed = true) để giao diện gọn thoáng; bấm 1 chạm mở ngay
   const [activeTab, setActiveTab] = useState('cloned');
@@ -576,6 +586,21 @@ export default function VoiceStudio() {
       ]);
 
       try {
+        const expRes = await apiFetch('/api/system/export-folder');
+        if (expRes.ok) {
+          const expData = await expRes.json();
+          if (!cancelled) {
+            setIsLocalExportHost(Boolean(expData.is_local_host));
+            if (expData.last_export_dir) {
+              setNasTargetDir((prev) => prev || expData.last_export_dir);
+            }
+          }
+        }
+      } catch {
+        // ignore
+      }
+
+      try {
         const jobRes = await apiFetch('/api/jobs/latest');
         if (jobRes.ok) {
           const { job } = await jobRes.json();
@@ -884,6 +909,58 @@ export default function VoiceStudio() {
       setTranscribeError(err.message || 'Lỗi khi nhận diện lời thoại từ tệp âm thanh.');
     } finally {
       setIsTranscribingAudio(false);
+    }
+  };
+
+  const handlePickNasExportFolder = async () => {
+    if (isPickingNasFolder) return;
+    setIsPickingNasFolder(true);
+    setNasSaveError('');
+    try {
+      const res = await apiFetch('/api/system/pick-export-folder', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Không thể mở hộp thoại chọn thư mục.');
+      if (data.selected_dir) {
+        setNasTargetDir(data.selected_dir);
+        setNasSaveResult(null);
+      }
+    } catch (err) {
+      setNasSaveError(err.message || 'Không thể mở cửa sổ chọn thư mục mạng / NAS.');
+    } finally {
+      setIsPickingNasFolder(false);
+    }
+  };
+
+  const handleSaveDirectlyToNasFolder = async (targetJobId) => {
+    const jid = targetJobId || currentJob?.job_id;
+    const cleanDir = (nasTargetDir || '').trim();
+    if (!jid) return;
+    if (!cleanDir) {
+      setNasSaveError('Vui lòng nhập hoặc bấm "Chọn..." tới thư mục ổ cứng / Server NAS (VD: \\\\192.168.1.100\\Share\\Voice).');
+      return;
+    }
+    setIsSavingToNas(true);
+    setNasSaveError('');
+    setNasSaveResult(null);
+    try {
+      const res = await apiFetch(`/api/jobs/${encodeURIComponent(jid)}/export-to-folder`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          target_dir: cleanDir,
+          audio_format: nasAudioFormat,
+          include_master: true,
+          include_items: true,
+          include_srt: true,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Không thể ghi tệp vào thư mục mạng / NAS đã chọn.');
+      setNasSaveResult(data);
+    } catch (err) {
+      setNasSaveError(err.message || 'Lỗi khi lưu tệp lên Server NAS.');
+    } finally {
+      setIsSavingToNas(false);
     }
   };
 
@@ -3025,10 +3102,120 @@ export default function VoiceStudio() {
                           </a>
                         </>
                       )}
+
+                      {isLocalExportHost && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowNasExporter((v) => !v);
+                            setNasSaveError('');
+                          }}
+                          className="btn-secondary"
+                          style={{
+                            padding: '0.2rem 0.52rem',
+                            minHeight: '29px',
+                            fontSize: '0.71rem',
+                            borderColor: showNasExporter ? 'var(--cs-primary)' : undefined,
+                            background: showNasExporter ? 'var(--cs-primary-soft)' : undefined,
+                            color: showNasExporter ? 'var(--cs-primary-ink)' : undefined,
+                          }}
+                          title="Ghi thẳng toàn bộ tệp âm thanh & phụ đề lên Server NAS (\\IP_NAS\Share) hoặc ổ đĩa mạng Z:\ không qua trình duyệt"
+                        >
+                          <FolderOpen size={11} />
+                          <span>Lưu NAS / Thư mục</span>
+                        </button>
+                      )}
                     </>
                   )}
                 </div>
               </div>
+
+              {/* KHAY LƯU THẲNG RA SERVER NAS / Ổ ĐĨA MẠNG (NGOÀI SANDBOX TRÌNH DUYỆT) */}
+              {isLocalExportHost && showNasExporter && currentJob?.job_id && completedBatchCount > 0 && (
+                <div
+                  className="sub-drawer fade-in-result"
+                  style={{
+                    marginBottom: '0.72rem',
+                    padding: '0.68rem 0.82rem',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.48rem',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                    <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--cs-text)' }}>
+                      Lưu thẳng ra Server NAS hoặc Thư mục máy tính (WAV / MP3 + Phụ đề .SRT)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowNasExporter(false)}
+                      style={{ background: 'transparent', border: 'none', color: 'var(--cs-text-muted)', cursor: 'pointer', display: 'flex' }}
+                      title="Đóng khay lưu NAS"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
+                    <input
+                      type="text"
+                      value={nasTargetDir}
+                      onChange={(e) => {
+                        setNasTargetDir(e.target.value);
+                        setNasSaveResult(null);
+                      }}
+                      placeholder="VD: \\192.168.1.100\TenShare\DuAn_Voice hoặc Z:\Voice hoặc D:\Voice"
+                      className="control-input mono"
+                      style={{ flex: '1 1 240px', minWidth: 0, minHeight: '32px', padding: '0.32rem 0.6rem', fontSize: '0.75rem' }}
+                    />
+
+                    <button
+                      type="button"
+                      onClick={handlePickNasExportFolder}
+                      disabled={isPickingNasFolder || isSavingToNas}
+                      className="btn-secondary"
+                      style={{ minHeight: '32px', padding: '0.28rem 0.62rem', fontSize: '0.74rem' }}
+                      title="Mở cửa sổ Windows Explorer để chọn ổ cứng, ổ mạng Z:\ hoặc gõ \\IP_NAS\Share"
+                    >
+                      {isPickingNasFolder ? <Loader2 size={12} className="loader" /> : <FolderOpen size={12} />}
+                      <span>Chọn...</span>
+                    </button>
+
+                    <select
+                      value={nasAudioFormat}
+                      onChange={(e) => setNasAudioFormat(e.target.value)}
+                      className="control-select"
+                      style={{ width: '82px', minHeight: '32px', padding: '0.26rem 0.45rem', fontSize: '0.74rem' }}
+                    >
+                      <option value="wav">WAV</option>
+                      <option value="mp3">MP3</option>
+                    </select>
+
+                    <button
+                      type="button"
+                      onClick={() => handleSaveDirectlyToNasFolder(currentJob.job_id)}
+                      disabled={isSavingToNas}
+                      className="btn-generate"
+                      style={{ width: 'auto', minHeight: '32px', padding: '0 0.85rem', fontSize: '0.75rem' }}
+                    >
+                      {isSavingToNas ? <Loader2 size={13} className="loader" /> : <Save size={13} />}
+                      <span>{isSavingToNas ? 'Đang ghi NAS...' : 'Lưu ngay'}</span>
+                    </button>
+                  </div>
+
+                  {nasSaveResult && (
+                    <div style={{ fontSize: '0.74rem', color: 'var(--cs-success)', fontWeight: 600 }}>
+                      ✓ Đã lưu thẳng {nasSaveResult.saved_count} tệp vào: <span className="mono">{nasSaveResult.saved_dir}</span>
+                    </div>
+                  )}
+
+                  {nasSaveError && (
+                    <div style={{ fontSize: '0.74rem', color: 'var(--cs-danger)', whiteSpace: 'pre-line', lineHeight: 1.45 }}>
+                      {nasSaveError}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* TRÌNH PHÁT FILE MASTER GHÉP TOÀN BỘ */}
               {currentJob?.job_id && currentJob?.master_audio_url && completedBatchCount > 0 && (
@@ -3311,7 +3498,11 @@ export default function VoiceStudio() {
                         <a
                           href={
                             activeTab === 'cloned' && currentDisplay.jobId
-                              ? buildApiUrl(`/api/jobs/${currentDisplay.jobId}/items/0/audio?format=wav&download=true`)
+                              ? buildApiUrl(
+                                  typeof currentDisplay.itemIndex === 'number'
+                                    ? `/api/jobs/${currentDisplay.jobId}/items/${currentDisplay.itemIndex}/audio?format=wav&download=true`
+                                    : `/api/jobs/${currentDisplay.jobId}/master-audio?format=wav&download=true`
+                                )
                               : currentDisplay.url
                           }
                           download={`${(currentDisplay.label || 'ChaoStudio').replace(/[^a-z0-9]/gi, '_')}.wav`}
@@ -3329,7 +3520,9 @@ export default function VoiceStudio() {
                           <>
                             <a
                               href={buildApiUrl(
-                                `/api/jobs/${currentDisplay.jobId}/items/0/audio?format=mp3&download=true`
+                                typeof currentDisplay.itemIndex === 'number'
+                                  ? `/api/jobs/${currentDisplay.jobId}/items/${currentDisplay.itemIndex}/audio?format=mp3&download=true`
+                                  : `/api/jobs/${currentDisplay.jobId}/master-audio?format=mp3&download=true`
                               )}
                               className="btn-secondary"
                               title="Tải định dạng .MP3 gọn nhẹ gửi Zalo/Web"
@@ -3367,16 +3560,105 @@ export default function VoiceStudio() {
                               {isGeneratingSingleTakes ? <Loader2 size={14} className="loader" /> : <Sparkles size={14} />}
                               <span>3 Biến thể</span>
                             </button>
+
+                            {isLocalExportHost && !showBatchSection && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowNasExporter((v) => !v);
+                                  setNasSaveError('');
+                                }}
+                                className="btn-secondary"
+                                style={{
+                                  borderColor: showNasExporter ? 'var(--cs-primary)' : undefined,
+                                  background: showNasExporter ? 'var(--cs-primary-soft)' : undefined,
+                                  color: showNasExporter ? 'var(--cs-primary-ink)' : undefined,
+                                }}
+                                title="Ghi thẳng âm thanh & phụ đề ra Server NAS (\\IP_NAS\Share) hoặc ổ mạng Z:\"
+                              >
+                                <FolderOpen size={14} />
+                                <span>Lưu NAS</span>
+                              </button>
+                            )}
                           </>
                         )}
                       </div>
                     </div>
 
+                    {isLocalExportHost && showNasExporter && !showBatchSection && currentDisplay.jobId && (
+                      <div
+                        className="sub-drawer fade-in-result"
+                        style={{
+                          padding: '0.68rem 0.82rem',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '0.45rem',
+                        }}
+                      >
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
+                          <input
+                            type="text"
+                            value={nasTargetDir}
+                            onChange={(e) => {
+                              setNasTargetDir(e.target.value);
+                              setNasSaveResult(null);
+                            }}
+                            placeholder="VD: \\192.168.1.100\TenShare\DuAn_Voice hoặc Z:\Voice"
+                            className="control-input mono"
+                            style={{ flex: '1 1 220px', minWidth: 0, minHeight: '32px', padding: '0.32rem 0.6rem', fontSize: '0.75rem' }}
+                          />
+                          <button
+                            type="button"
+                            onClick={handlePickNasExportFolder}
+                            disabled={isPickingNasFolder || isSavingToNas}
+                            className="btn-secondary"
+                            style={{ minHeight: '32px', padding: '0.28rem 0.62rem', fontSize: '0.74rem' }}
+                          >
+                            {isPickingNasFolder ? <Loader2 size={12} className="loader" /> : <FolderOpen size={12} />}
+                            <span>Chọn...</span>
+                          </button>
+                          <select
+                            value={nasAudioFormat}
+                            onChange={(e) => setNasAudioFormat(e.target.value)}
+                            className="control-select"
+                            style={{ width: '82px', minHeight: '32px', padding: '0.26rem 0.45rem', fontSize: '0.74rem' }}
+                          >
+                            <option value="wav">WAV</option>
+                            <option value="mp3">MP3</option>
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => handleSaveDirectlyToNasFolder(currentDisplay.jobId)}
+                            disabled={isSavingToNas}
+                            className="btn-generate"
+                            style={{ width: 'auto', minHeight: '32px', padding: '0 0.85rem', fontSize: '0.75rem' }}
+                          >
+                            {isSavingToNas ? <Loader2 size={13} className="loader" /> : <Save size={13} />}
+                            <span>{isSavingToNas ? 'Đang ghi NAS...' : 'Lưu ngay'}</span>
+                          </button>
+                        </div>
+                        {nasSaveResult && (
+                          <div style={{ fontSize: '0.74rem', color: 'var(--cs-success)', fontWeight: 600 }}>
+                            ✓ Đã lưu thẳng {nasSaveResult.saved_count} tệp vào: <span className="mono">{nasSaveResult.saved_dir}</span>
+                          </div>
+                        )}
+                        {nasSaveError && (
+                          <div style={{ fontSize: '0.74rem', color: 'var(--cs-danger)', whiteSpace: 'pre-line', lineHeight: 1.45 }}>
+                            {nasSaveError}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     <OceanAudioPlayer
                       src={currentDisplay.url}
                       fallbackSrc={
-                        activeTab === 'cloned' && currentDisplay.sourceKey
-                          ? buildApiUrl(currentDisplay.sourceKey)
+                        activeTab === 'cloned' && currentDisplay.jobId
+                          ? buildApiUrl(
+                              typeof currentDisplay.itemIndex === 'number'
+                                ? `/api/jobs/${currentDisplay.jobId}/items/${currentDisplay.itemIndex}/audio`
+                                : `/api/jobs/${currentDisplay.jobId}/master-audio`
+                            )
                           : ''
                       }
                       autoPlay={Boolean(currentDisplay.autoPlay)}

@@ -20,11 +20,16 @@ import ctypes
 from ctypes import wintypes
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
+import threading
 import time
+import urllib.parse
 import urllib.request
+import uuid
+import winreg
 from typing import Optional
 
 from .config import (
@@ -32,12 +37,531 @@ from .config import (
     BRAND_NAME,
     DEFAULT_APP_PORT,
     DESKTOP_EXE_FILE,
+    EXPORTS_DIR,
     LOGS_DIR,
     PROJECT_ROOT,
 )
 from .licensing import is_seller_machine
 
 _LOADED_WIN32_ICONS: list[int] = []
+LAST_EXPORT_DIR_FILE = os.path.join(LOGS_DIR, "last_export_dir.txt")
+DOWNLOAD_STAGING_DIR = os.path.join(EXPORTS_DIR, ".dl_staging")
+
+
+def normalize_win32_nas_path(raw_path: str) -> str:
+    """
+    Chuẩn hóa đường dẫn lưu tệp trên Windows hỗ trợ đồng thời:
+    - Ổ cứng cục bộ (`C:\\...`, `D:\\...`)
+    - Ổ đĩa mạng NAS đã ánh xạ ký tự (`Z:\\...`, `Y:\\...`)
+    - Đường dẫn mạng UNC trực tiếp tới Server NAS (`\\\\192.168.1.x\\Share\\...`, `\\\\SynologyNAS\\...`)
+    - Đường dẫn sâu vượt ngưỡng 260 ký tự (`\\\\?\\UNC\\...` / `\\\\?\\D:\\...`).
+    """
+    cleaned = (raw_path or "").strip().strip('"').strip("'")
+    if not cleaned:
+        return ""
+    if os.name != "nt":
+        return os.path.abspath(os.path.expanduser(cleaned))
+
+    if cleaned.startswith("//") and not cleaned.startswith("//?/"):
+        cleaned = "\\\\" + cleaned.lstrip("/")
+    norm = os.path.normpath(cleaned)
+
+    if len(norm) >= 248 and not norm.startswith("\\\\?\\"):
+        if norm.startswith("\\\\"):
+            return "\\\\?\\UNC\\" + norm[2:]
+        if len(norm) >= 3 and norm[1:3] == ":\\":
+            return "\\\\?\\" + norm
+    return norm
+
+
+def strip_extended_win32_prefix(path_val: str) -> str:
+    """Chuyển đường dẫn nội bộ `\\\\?\\UNC\\...` về dạng hiển thị thân thiện `\\\\Server\\Share\\...`."""
+    p = (path_val or "").strip()
+    if p.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + p[8:]
+    if p.startswith("\\\\?\\"):
+        return p[4:]
+    return p
+
+
+def load_last_export_dir() -> str:
+    """Đọc thư mục xuất âm thanh gần nhất (bao gồm thư mục trên Server NAS) để nhớ vị trí cho người dùng."""
+    try:
+        if os.path.isfile(LAST_EXPORT_DIR_FILE):
+            with open(LAST_EXPORT_DIR_FILE, "r", encoding="utf-8") as f:
+                saved = strip_extended_win32_prefix(f.read().strip())
+            if saved:
+                return saved
+    except Exception:
+        pass
+    return ""
+
+
+def save_last_export_dir(dir_path: str) -> None:
+    """Lưu lại thư mục đích vừa xuất thành công (ổ cứng hoặc Server NAS)."""
+    clean_dir = strip_extended_win32_prefix((dir_path or "").strip().strip('"'))
+    if not clean_dir:
+        return
+    try:
+        os.makedirs(LOGS_DIR, exist_ok=True)
+        with open(LAST_EXPORT_DIR_FILE, "w", encoding="utf-8") as f:
+            f.write(clean_dir)
+    except Exception:
+        pass
+
+
+def get_windows_default_downloads_dir() -> str:
+    """Lấy thư mục `Downloads` mặc định của người dùng Windows."""
+    if os.name == "nt":
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders",
+            ) as wk:
+                dl_dir = str(winreg.QueryValueEx(wk, "{374DE290-123F-4565-9164-39C4925E467B}")[0] or "").strip()
+                if dl_dir and os.path.isdir(dl_dir):
+                    return dl_dir
+        except Exception:
+            pass
+    fallback = os.path.join(os.path.expanduser("~"), "Downloads")
+    return fallback if os.path.isdir(fallback) else PROJECT_ROOT
+
+
+def is_export_dir_quickly_reachable(dir_path: str) -> bool:
+    """
+    Kiểm tra nhanh thư mục đích (đặc biệt là đường dẫn UNC `\\\\IP_NAS\\Share`) có đang trực tuyến không
+    với timeout ngắn 0.35s để không bao giờ gây đơ hộp thoại SaveFileDialog khi máy rời khỏi mạng LAN.
+    """
+    clean = strip_extended_win32_prefix((dir_path or "").strip().strip('"'))
+    if not clean:
+        return False
+    if os.name == "nt" and (clean.startswith("\\\\") or clean.startswith("//")):
+        trimmed = clean.lstrip("\\/")
+        host = re.split(r"[\\/]", trimmed, maxsplit=1)[0].strip()
+        if not host:
+            return False
+        reachable = False
+        for smb_port, t_out in ((445, 0.35), (139, 0.2)):
+            try:
+                with socket.create_connection((host, smb_port), timeout=t_out):
+                    reachable = True
+                    break
+            except OSError:
+                continue
+        if not reachable:
+            return False
+    try:
+        return os.path.isdir(normalize_win32_nas_path(clean))
+    except OSError:
+        return False
+
+
+def _is_unc_share_root(norm_path: str) -> bool:
+    """Kiểm tra đường dẫn có phải gốc Share SMB (`\\\\Server\\Share`) hay không (gốc Share không gọi `mkdir`)."""
+    clean = strip_extended_win32_prefix(norm_path).rstrip("\\/")
+    if not clean.startswith("\\\\"):
+        return False
+    parts = [p for p in clean[2:].split("\\") if p]
+    return len(parts) <= 2
+
+
+def ensure_nas_directory_exists(dir_path: str) -> str:
+    """Đảm bảo thư mục trên ổ cục bộ hoặc thư mục con trên Server NAS tồn tại trước khi ghi tệp."""
+    norm_dir = normalize_win32_nas_path(dir_path)
+    if not norm_dir:
+        raise ValueError("Đường dẫn thư mục lưu tệp đang trống.")
+    if not os.path.isdir(norm_dir):
+        if _is_unc_share_root(norm_dir):
+            raise FileNotFoundError(
+                f"Không kết nối được thư mục Share gốc trên NAS: {strip_extended_win32_prefix(norm_dir)}"
+            )
+        os.makedirs(norm_dir, exist_ok=True)
+    return norm_dir
+
+
+def write_file_to_destination_nas_safe(
+    dest_file_path: str,
+    *,
+    src_local_file: str = "",
+    raw_bytes: Optional[bytes] = None,
+    remember_dir: bool = True,
+) -> str:
+    """
+    Ghi tệp thuần nhị phân trực tiếp bằng quyền phiên người dùng Windows (ngoài Chromium Sandbox):
+    - KHÔNG tạo tệp ẩn `.crdownload` và KHÔNG đính luồng NTFS `:Zone.Identifier` (Mark-of-the-Web),
+      tương thích 100% với mọi Server NAS chạy Linux/Samba (`ext4`, `btrfs`, `zfs` trên Synology, QNAP, TrueNAS...).
+    """
+    norm_dest = normalize_win32_nas_path(dest_file_path)
+    if not norm_dest:
+        raise ValueError("Đường dẫn tệp đích không hợp lệ.")
+
+    parent_dir = os.path.dirname(norm_dest)
+    if parent_dir:
+        ensure_nas_directory_exists(parent_dir)
+
+    chunk_size = 524288  # 512 KB tối ưu thông lượng SMB2/SMB3 qua mạng LAN
+    try:
+        with open(norm_dest, "wb") as wf:
+            if src_local_file:
+                with open(src_local_file, "rb") as rf:
+                    while True:
+                        buf = rf.read(chunk_size)
+                        if not buf:
+                            break
+                        wf.write(buf)
+            elif raw_bytes is not None:
+                wf.write(raw_bytes)
+            else:
+                raise ValueError("Không có dữ liệu nguồn để ghi tệp.")
+            wf.flush()
+            try:
+                os.fsync(wf.fileno())
+            except OSError:
+                # Một số thiết bị NAS SMB cũ không hỗ trợ FlushFileBuffers trực tiếp
+                pass
+    except Exception:
+        # Dọn tệp dở dang nếu mất kết nối mạng giữa chừng
+        try:
+            if os.path.isfile(norm_dest) and os.path.getsize(norm_dest) == 0:
+                os.remove(norm_dest)
+        except OSError:
+            pass
+        raise
+
+    friendly_dest = strip_extended_win32_prefix(norm_dest)
+    if remember_dir and parent_dir:
+        save_last_export_dir(strip_extended_win32_prefix(parent_dir))
+    return friendly_dest
+
+
+def format_nas_write_error_vietnamese(dest_path: str, exc: Exception) -> str:
+    """Chuyển mã lỗi hệ điều hành SMB/NAS sang hướng dẫn dễ hiểu bằng Tiếng Việt cho người dùng."""
+    friendly = strip_extended_win32_prefix(dest_path)
+    is_unc_or_net = friendly.startswith("\\\\")
+    win_err = getattr(exc, "winerror", None)
+    base_detail = str(exc)
+
+    if isinstance(exc, PermissionError) or win_err in (5, 19, 65, 1326):
+        return (
+            f"Server NAS / thư mục mạng từ chối quyền ghi (Read-Only hoặc chưa đăng nhập tài khoản ghi):\n"
+            f"• Đường dẫn: {friendly}\n\n"
+            f"Cách xử lý nhanh:\n"
+            f"1. Mở File Explorer của Windows, gõ địa chỉ NAS (VD: \\\\IP_NAS) và đăng nhập tài khoản có quyền Read/Write (Đọc/Ghi).\n"
+            f"2. Không mở ChaoStudio bằng 'Run as Administrator' nếu bạn đang dùng ổ đĩa mạng đã Map ký tự (như Z:\\)."
+        )
+    if win_err in (53, 64, 67, 1231) or (is_unc_or_net and isinstance(exc, FileNotFoundError)):
+        return (
+            f"Không tìm thấy đường dẫn mạng hoặc mất kết nối tới Server NAS:\n"
+            f"• Đường dẫn: {friendly}\n"
+            f"• Chi tiết: {base_detail}\n\n"
+            f"Vui lòng kiểm tra máy tính đang cùng mạng LAN với NAS và tên thư mục Share chính xác."
+        )
+    return f"Không thể lưu tệp tới '{friendly}':\n{base_detail}"
+
+
+def pick_windows_export_folder_dialog(initial_dir: str = "") -> str:
+    """
+    Mở hộp thoại Windows Explorer hiện đại (hỗ trợ thanh địa chỉ gõ trực tiếp `\\\\IP_NAS\\Share`,
+    mục `Network`, `Quick Access` và ổ đĩa mạng ánh xạ `Z:\\`) để chọn thư mục xuất hàng loạt.
+    """
+    if os.name != "nt":
+        return ""
+
+    start_dir = (initial_dir or "").strip() or load_last_export_dir()
+    if start_dir and not is_export_dir_quickly_reachable(start_dir):
+        start_dir = get_windows_default_downloads_dir()
+
+    ps_script = r"""
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Windows.Forms
+$owner = New-Object System.Windows.Forms.Form
+$owner.TopMost = $true
+$owner.ShowInTaskbar = $false
+$owner.FormBorderStyle = 'None'
+$owner.Opacity = 0
+$owner.Width = 1
+$owner.Height = 1
+$owner.StartPosition = 'CenterScreen'
+$owner.Show()
+$dlg = New-Object System.Windows.Forms.OpenFileDialog
+$dlg.Title = 'Chọn thư mục Ổ cứng hoặc Server NAS (gõ \\IP_NAS\Share lên thanh địa chỉ nếu cần)'
+$dlg.ValidateNames = $false
+$dlg.CheckFileExists = $false
+$dlg.CheckPathExists = $true
+$dlg.RestoreDirectory = $false
+$dlg.Filter = 'Thư mục lưu âm thanh|*.folder'
+$dlg.FileName = '[Chọn thư mục này]'
+if ($env:CHAOS_PICK_INIT_DIR) {
+    $dlg.InitialDirectory = $env:CHAOS_PICK_INIT_DIR
+}
+$res = $dlg.ShowDialog($owner)
+$owner.Close()
+$owner.Dispose()
+if ($res -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.FileName) {
+    $picked = [System.IO.Path]::GetDirectoryName($dlg.FileName)
+    if (-not $picked) { $picked = $dlg.FileName }
+    Write-Output $picked
+}
+"""
+    ps_env = os.environ.copy()
+    ps_env["CHAOS_PICK_INIT_DIR"] = strip_extended_win32_prefix(start_dir) if start_dir else ""
+    res = subprocess.run(
+        ["powershell", "-NoProfile", "-Sta", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
+        stdin=subprocess.DEVNULL,
+        env=ps_env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=300,
+    )
+    chosen = strip_extended_win32_prefix((res.stdout or "").strip())
+    if chosen:
+        save_last_export_dir(chosen)
+    return chosen
+
+
+def _build_save_dialog_filter_for_filename(filename: str) -> tuple[str, str]:
+    ext = os.path.splitext(filename or "")[1].lower().lstrip(".")
+    mapping = {
+        "wav": ("Tệp Âm thanh Phòng thu WAV (*.wav)|*.wav|Tất cả tệp (*.*)|*.*", "wav"),
+        "mp3": ("Tệp Âm thanh MP3 (*.mp3)|*.mp3|Tất cả tệp (*.*)|*.*", "mp3"),
+        "zip": ("Gói nén Dự án ZIP (*.zip)|*.zip|Tất cả tệp (*.*)|*.*", "zip"),
+        "srt": ("Tệp Phụ đề SRT (*.srt)|*.srt|Tất cả tệp (*.*)|*.*", "srt"),
+        "xml": ("Timeline Dựng phim XML (*.xml)|*.xml|Tất cả tệp (*.*)|*.*", "xml"),
+        "png": ("Hình ảnh PNG (*.png)|*.png|Tất cả tệp (*.*)|*.*", "png"),
+        "csv": ("Bảng dữ liệu CSV (*.csv)|*.csv|Tất cả tệp (*.*)|*.*", "csv"),
+    }
+    return mapping.get(ext, ("Tất cả tệp (*.*)|*.*", ext))
+
+
+def _install_nas_safe_webview_download_bridge() -> None:
+    """
+    Nâng cấp toàn diện trình tải tệp của `pywebview` (`EdgeChrome.on_download_starting`) cho `ChaoStudio.exe`:
+    - KHẮC PHỤC TRIỆT ĐỂ lỗi WebView2 (Chromium Sandbox) không lưu được tệp trực tiếp lên Server NAS
+      (`\\\\IP_NAS\\Share\\...` hoặc ổ đĩa mạng SMB chạy Linux/Samba như Synology, QNAP, TrueNAS).
+    - Cơ chế chuẩn: Tải tệp vào vùng đệm cục bộ an toàn trên máy trước (`DOWNLOAD_STAGING_DIR`), sau đó
+      dùng luồng gốc của Windows (`write_file_to_destination_nas_safe`) chép thẳng luồng byte sạch lên NAS
+      (không dính `.crdownload`, không lỗi `:Zone.Identifier` ADS, không bị ngắt timeout khi duyệt thư mục NAS).
+    - Tự động nhớ thư mục NAS vừa lưu cho các lần bấm tải câu tiếp theo.
+    """
+    try:
+        from webview import settings as webview_settings
+        import webview.platforms.edgechromium as edge_mod
+        import System.Windows.Forms as WinForms
+        from System import Action
+        from Microsoft.Web.WebView2.Core import CoreWebView2DownloadState
+    except Exception:
+        return
+
+    if getattr(edge_mod.EdgeChrome, "_chaos_nas_download_patched", False):
+        return
+
+    def _nas_safe_on_download_starting(self_edge, sender, args):
+        if not webview_settings.get("ALLOW_DOWNLOADS", True):
+            args.Cancel = True
+            return
+
+        try:
+            dl_op = args.DownloadOperation
+            uri_str = str(dl_op.Uri or "")
+        except Exception:
+            dl_op = None
+            uri_str = ""
+
+        raw_result_path = str(getattr(args, "ResultFilePath", "") or "")
+        suggested_name = os.path.basename(raw_result_path).strip()
+        if not suggested_name:
+            parsed_path = urllib.parse.unquote(urllib.parse.urlparse(uri_str).path or "")
+            suggested_name = os.path.basename(parsed_path).strip() or "ChaoStudio_Audio.wav"
+
+        is_local_http = uri_str.startswith("http://127.0.0.1:") or uri_str.startswith("http://localhost:")
+
+        def _notify_error_on_ui(err_text: str) -> None:
+            def _show_msg():
+                try:
+                    WinForms.MessageBox.Show(
+                        self_edge.form,
+                        err_text,
+                        f"{BRAND_NAME} — Thông báo lưu tệp mạng / NAS",
+                        WinForms.MessageBoxButtons.OK,
+                        WinForms.MessageBoxIcon.Warning,
+                    )
+                except Exception:
+                    pass
+
+            try:
+                if self_edge.form is not None and not self_edge.form.IsDisposed:
+                    self_edge.form.BeginInvoke(Action(_show_msg))
+            except Exception:
+                pass
+
+        def _prompt_save_destination() -> str:
+            dialog = WinForms.SaveFileDialog()
+            dialog.AutoUpgradeEnabled = True
+            dialog.SupportMultiDottedExtensions = True
+            dialog.OverwritePrompt = True
+            # Không ép RestoreDirectory=True để Windows nhớ thư mục mạng / NAS người dùng đang làm việc
+            dialog.RestoreDirectory = False
+            flt, def_ext = _build_save_dialog_filter_for_filename(suggested_name)
+            dialog.Filter = flt
+            if def_ext:
+                dialog.DefaultExt = def_ext
+
+            remembered_dir = load_last_export_dir()
+            if remembered_dir and is_export_dir_quickly_reachable(remembered_dir):
+                dialog.InitialDirectory = remembered_dir
+            else:
+                dialog.InitialDirectory = get_windows_default_downloads_dir()
+
+            dialog.FileName = suggested_name
+            res = dialog.ShowDialog(self_edge.form)
+            if res == WinForms.DialogResult.OK and dialog.FileName:
+                return str(dialog.FileName)
+            return ""
+
+        if is_local_http:
+            # Hủy ngay luồng tải Sandbox của Chromium để không bao giờ ghi trực tiếp `.crdownload` lên NAS
+            # và không bị timeout khi người dùng mở duyệt cây thư mục mạng NAS lâu.
+            args.Cancel = True
+            args.Handled = True
+
+            def _ui_pick_and_fetch_loopback():
+                chosen_dest = _prompt_save_destination()
+                if not chosen_dest:
+                    return
+
+                def _bg_fetch_and_copy_to_nas():
+                    os.makedirs(DOWNLOAD_STAGING_DIR, exist_ok=True)
+                    stage_file = os.path.join(
+                        DOWNLOAD_STAGING_DIR,
+                        f"stage_{uuid.uuid4().hex[:12]}_{re.sub(r'[^A-Za-z0-9._-]', '_', suggested_name)}",
+                    )
+                    try:
+                        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                        req = urllib.request.Request(uri_str, method="GET")
+                        with opener.open(req, timeout=180) as resp, open(stage_file, "wb") as sf:
+                            while True:
+                                chunk = resp.read(524288)
+                                if not chunk:
+                                    break
+                                sf.write(chunk)
+                        write_file_to_destination_nas_safe(
+                            chosen_dest,
+                            src_local_file=stage_file,
+                            remember_dir=True,
+                        )
+                    except Exception as exc:
+                        _notify_error_on_ui(format_nas_write_error_vietnamese(chosen_dest, exc))
+                    finally:
+                        if os.path.isfile(stage_file):
+                            try:
+                                os.remove(stage_file)
+                            except OSError:
+                                pass
+
+                threading.Thread(target=_bg_fetch_and_copy_to_nas, daemon=True).start()
+
+            try:
+                self_edge.form.BeginInvoke(Action(_ui_pick_and_fetch_loopback))
+            except Exception:
+                pass
+            return
+
+        # Trường hợp `blob:` / `data:` URL trong RAM của trình duyệt:
+        # Cho WebView2 ghi nhanh vào ổ cục bộ `DOWNLOAD_STAGING_DIR` (100% tương thích Sandbox),
+        # sau đó luồng Windows gốc chép tệp sạch sang đích (ổ cứng hoặc Server NAS) người dùng đã chọn.
+        os.makedirs(DOWNLOAD_STAGING_DIR, exist_ok=True)
+        blob_stage_file = os.path.join(
+            DOWNLOAD_STAGING_DIR,
+            f"blob_{uuid.uuid4().hex[:12]}_{re.sub(r'[^A-Za-z0-9._-]', '_', suggested_name)}",
+        )
+        args.ResultFilePath = blob_stage_file
+        args.Handled = True
+
+        coord_lock = threading.Lock()
+        state = {
+            "stage_done": False,
+            "stage_interrupted": False,
+            "dialog_done": False,
+            "chosen_dest": "",
+            "dispatched": False,
+        }
+
+        def _try_finalize_blob_transfer():
+            with coord_lock:
+                if state["dispatched"] or not state["dialog_done"]:
+                    return
+                if not state["stage_done"] and not state["stage_interrupted"]:
+                    return
+                state["dispatched"] = True
+                dest = state["chosen_dest"]
+                interrupted = state["stage_interrupted"]
+
+            def _bg_move_blob():
+                try:
+                    if not dest:
+                        return
+                    if interrupted or not os.path.isfile(blob_stage_file):
+                        raise RuntimeError("Luồng dữ liệu tạm thời từ giao diện bị gián đoạn.")
+                    write_file_to_destination_nas_safe(
+                        dest,
+                        src_local_file=blob_stage_file,
+                        remember_dir=True,
+                    )
+                except Exception as exc:
+                    if dest:
+                        _notify_error_on_ui(format_nas_write_error_vietnamese(dest, exc))
+                finally:
+                    if os.path.isfile(blob_stage_file):
+                        try:
+                            os.remove(blob_stage_file)
+                        except OSError:
+                            pass
+
+            threading.Thread(target=_bg_move_blob, daemon=True).start()
+
+        if dl_op is not None:
+            def _on_blob_state_changed(s_op, _e_obj):
+                try:
+                    cur_st = dl_op.State
+                    if cur_st == CoreWebView2DownloadState.Completed:
+                        with coord_lock:
+                            state["stage_done"] = True
+                        _try_finalize_blob_transfer()
+                    elif cur_st == CoreWebView2DownloadState.Interrupted:
+                        with coord_lock:
+                            state["stage_interrupted"] = True
+                        _try_finalize_blob_transfer()
+                except Exception:
+                    with coord_lock:
+                        state["stage_interrupted"] = True
+                    _try_finalize_blob_transfer()
+
+            dl_op.StateChanged += _on_blob_state_changed
+        else:
+            with coord_lock:
+                state["stage_interrupted"] = True
+
+        def _ui_pick_for_blob():
+            chosen = _prompt_save_destination()
+            with coord_lock:
+                state["chosen_dest"] = chosen
+                state["dialog_done"] = True
+            if not chosen and dl_op is not None:
+                try:
+                    dl_op.Cancel()
+                except Exception:
+                    pass
+            _try_finalize_blob_transfer()
+
+        try:
+            self_edge.form.BeginInvoke(Action(_ui_pick_for_blob))
+        except Exception:
+            pass
+
+    edge_mod.EdgeChrome.on_download_starting = _nas_safe_on_download_starting
+    edge_mod.EdgeChrome._chaos_nas_download_patched = True
 
 
 def _set_windows_app_user_model_id() -> None:
@@ -563,6 +1087,7 @@ def launch_desktop_ui_window(
         webview.settings["ALLOW_DOWNLOADS"] = True
         webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
         webview.settings["SHOW_DEFAULT_MENUS"] = False
+        _install_nas_safe_webview_download_bridge()
 
         win_w, win_h, win_min_size, target_screen = _resolve_adaptive_desktop_window_geometry(
             getattr(webview, "screens", None)

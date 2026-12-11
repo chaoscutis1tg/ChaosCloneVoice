@@ -1260,16 +1260,42 @@ export default function VoiceChanger() {
                           gap: '0.42rem',
                         }}
                       >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', fontSize: '0.76rem' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem 0.5rem', fontSize: '0.76rem' }}>
                           <strong style={{ color: 'var(--cs-primary-ink)' }}>
                             Câu #{it.index + 1}
                             {typeof it.start_sec === 'number' && typeof it.end_sec === 'number'
                               ? ` (${it.start_sec.toFixed(1)}s → ${it.end_sec.toFixed(1)}s)`
                               : ''}
                           </strong>
-                          <span style={{ color: 'var(--cs-text-muted)', fontSize: '0.72rem' }}>
-                            {it.status === 'completed' ? 'Đã xong ✓' : it.status === 'running' ? 'Đang xử lý...' : 'Chờ'}
-                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem' }}>
+                            <span style={{ color: 'var(--cs-text-muted)', fontSize: '0.72rem' }}>
+                              {it.status === 'completed' ? 'Đã xong ✓' : it.status === 'running' ? 'Đang xử lý...' : 'Chờ'}
+                            </span>
+                            {it.status === 'completed' && activeJob?.job_id && (
+                              <>
+                                <a
+                                  href={buildApiUrl(`/api/jobs/${activeJob.job_id}/items/${it.index}/audio?format=wav&download=true`)}
+                                  download={`Cau_${String(it.index + 1).padStart(2, '0')}.wav`}
+                                  className="btn-secondary"
+                                  style={{ padding: '0.16rem 0.42rem', minHeight: '26px', fontSize: '0.69rem', borderRadius: '7px' }}
+                                  title="Tải WAV riêng câu này"
+                                >
+                                  <Download size={10} />
+                                  <span>WAV</span>
+                                </a>
+                                <a
+                                  href={buildApiUrl(`/api/jobs/${activeJob.job_id}/items/${it.index}/audio?format=mp3&download=true`)}
+                                  download={`Cau_${String(it.index + 1).padStart(2, '0')}.mp3`}
+                                  className="btn-secondary"
+                                  style={{ padding: '0.16rem 0.42rem', minHeight: '26px', fontSize: '0.69rem', borderRadius: '7px' }}
+                                  title="Tải MP3 riêng câu này"
+                                >
+                                  <Download size={10} />
+                                  <span>MP3</span>
+                                </a>
+                              </>
+                            )}
+                          </div>
                         </div>
                         <span style={{ fontSize: '0.8rem', color: 'var(--cs-text)', lineHeight: 1.45 }}>
                           {it.line}
