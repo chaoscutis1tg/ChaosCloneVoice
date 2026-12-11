@@ -173,9 +173,16 @@ export default function BatchResultCard({
   const hasTimeline =
     typeof item.start_sec === 'number' && typeof item.end_sec === 'number';
 
+  const directServerAudioUrl = item?.audio_url
+    ? buildApiUrl(item.audio_url)
+    : jobId && item?.status === 'completed'
+      ? buildApiUrl(`/api/jobs/${jobId}/items/${index}/audio?v=${item.retry_count || 1}`)
+      : '';
+  const playableAudioSrc = item?.url || directServerAudioUrl;
+
   const wavDownloadUrl = jobId
     ? buildApiUrl(`/api/jobs/${jobId}/items/${index}/audio?format=wav&download=true`)
-    : item.url;
+    : playableAudioSrc;
   const mp3DownloadUrl = jobId
     ? buildApiUrl(`/api/jobs/${jobId}/items/${index}/audio?format=mp3&download=true`)
     : null;
@@ -186,14 +193,14 @@ export default function BatchResultCard({
         item.status === 'running' ? 'running' : ''
       }`}
     >
-      {/* Hàng 1: Số thứ tự, Nhân vật, Thời lượng & Thanh nút thao tác gọn không tràn */}
+      {/* Hàng 1: Số thứ tự, Nhân vật, Mốc giây & Nhóm nút Đạo diễn / Chỉnh sửa câu */}
       <div
         style={{
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
           flexWrap: 'wrap',
-          gap: '0.35rem 0.45rem',
+          gap: '0.38rem 0.5rem',
           minWidth: 0,
         }}
       >
@@ -202,16 +209,23 @@ export default function BatchResultCard({
             display: 'flex',
             alignItems: 'center',
             flexWrap: 'wrap',
-            gap: '0.36rem',
+            gap: '0.38rem',
             minWidth: 0,
           }}
         >
           <span
             className="mono"
             style={{
-              fontSize: '0.78rem',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '0.1rem 0.44rem',
+              borderRadius: '7px',
+              background: isSelected ? 'var(--cs-success-surface)' : 'var(--cs-card-bg)',
+              border: `1px solid ${isSelected ? 'var(--cs-success)' : 'var(--cs-border)'}`,
+              fontSize: '0.76rem',
               color: isSelected ? 'var(--cs-success)' : 'var(--cs-primary-ink)',
-              fontWeight: 700,
+              fontWeight: 750,
             }}
           >
             #{index + 1}
@@ -222,8 +236,8 @@ export default function BatchResultCard({
               className="readonly-badge"
               style={{
                 textTransform: 'none',
-                fontSize: '0.69rem',
-                maxWidth: '210px',
+                fontSize: '0.71rem',
+                maxWidth: '230px',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
               }}
@@ -237,19 +251,19 @@ export default function BatchResultCard({
           )}
 
           {item.item_speed && Number(item.item_speed) > 0 && (
-            <span className="readonly-badge mono" style={{ fontSize: '0.66rem', padding: '0.06rem 0.36rem' }}>
+            <span className="readonly-badge mono" style={{ fontSize: '0.67rem', padding: '0.08rem 0.38rem' }}>
               {Number(item.item_speed).toFixed(2).replace(/\.?0+$/, '')}x
             </span>
           )}
 
           {typeof item.item_gain_db === 'number' && Math.abs(item.item_gain_db) >= 0.05 && (
-            <span className="readonly-badge mono" style={{ fontSize: '0.66rem', padding: '0.06rem 0.36rem' }}>
+            <span className="readonly-badge mono" style={{ fontSize: '0.67rem', padding: '0.08rem 0.38rem' }}>
               {item.item_gain_db > 0 ? `+${item.item_gain_db}` : item.item_gain_db}dB
             </span>
           )}
 
           {item.status === 'completed' && (
-            <span className="mono" style={{ fontSize: '0.69rem', color: 'var(--cs-text-muted)' }}>
+            <span className="mono" style={{ fontSize: '0.71rem', color: 'var(--cs-text-muted)' }}>
               {hasTimeline
                 ? `${formatTimelineMark(item.start_sec)}–${formatTimelineMark(item.end_sec)}`
                 : m
@@ -264,7 +278,7 @@ export default function BatchResultCard({
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: '0.26rem',
+            gap: '0.3rem',
             flexWrap: 'wrap',
             minWidth: 0,
             maxWidth: '100%',
@@ -278,17 +292,17 @@ export default function BatchResultCard({
                 disabled={isJobBusy}
                 className="btn-secondary"
                 style={{
-                  padding: '0.14rem 0.42rem',
-                  minHeight: '26px',
-                  fontSize: '0.7rem',
+                  padding: '0.18rem 0.48rem',
+                  minHeight: '28px',
+                  fontSize: '0.72rem',
                   borderRadius: '8px',
                   borderColor: isEditing ? 'var(--cs-primary)' : undefined,
                   color: isEditing ? 'var(--cs-primary-ink)' : undefined,
                 }}
-                title="Sửa lời thoại, đổi nhân vật hoặc cảm xúc riêng câu này (tự ghép lại Master & .SRT)"
+                title="Sửa lời thoại, đổi nhân vật, cảm xúc, tốc độ hoặc âm lượng riêng câu này"
               >
-                <Edit3 size={10} />
-                <span>{isEditing ? 'Đóng' : 'Sửa'}</span>
+                <Edit3 size={11} />
+                <span>{isEditing ? 'Đóng' : 'Sửa câu'}</span>
               </button>
 
               {jobId && item.status === 'completed' && (
@@ -298,16 +312,16 @@ export default function BatchResultCard({
                   disabled={isJobBusy || isGeneratingTakes}
                   className="btn-secondary"
                   style={{
-                    padding: '0.14rem 0.42rem',
-                    minHeight: '26px',
-                    fontSize: '0.7rem',
+                    padding: '0.18rem 0.48rem',
+                    minHeight: '28px',
+                    fontSize: '0.72rem',
                     borderRadius: '8px',
                     borderColor: showTakesPanel ? 'var(--cs-primary)' : undefined,
                     color: showTakesPanel ? 'var(--cs-primary-ink)' : undefined,
                   }}
                   title="Tạo 3 phương án nhấn nhá tự nhiên khác nhau để nghe và chốt bản hay nhất"
                 >
-                  {isGeneratingTakes ? <Loader2 size={10} className="loader" /> : <Sparkles size={10} />}
+                  {isGeneratingTakes ? <Loader2 size={11} className="loader" /> : <Sparkles size={11} />}
                   <span>3 Take</span>
                 </button>
               )}
@@ -317,70 +331,25 @@ export default function BatchResultCard({
                 onClick={() => onRetrySingle(index)}
                 disabled={isJobBusy}
                 className="btn-secondary"
-                style={{ padding: '0.14rem 0.42rem', minHeight: '26px', fontSize: '0.7rem', borderRadius: '8px' }}
+                style={{ padding: '0.18rem 0.48rem', minHeight: '28px', fontSize: '0.72rem', borderRadius: '8px' }}
                 title="Tạo lại riêng câu này (tự động ghép lại file Master & cập nhật phụ đề .SRT)"
               >
-                <RotateCcw size={10} />
-                <span>{item.status === 'cancelled' ? 'Tiếp' : 'Tạo lại'}</span>
+                <RotateCcw size={11} />
+                <span>{item.status === 'cancelled' ? 'Tạo tiếp' : 'Tạo lại'}</span>
               </button>
-            </>
-          )}
-
-          {item.status === 'completed' && item.url && (
-            <>
-              <button
-                type="button"
-                onClick={() => onSelectInspect(item)}
-                className="btn-secondary"
-                style={{
-                  padding: '0.14rem 0.42rem',
-                  minHeight: '26px',
-                  fontSize: '0.7rem',
-                  borderRadius: '8px',
-                  borderColor: isSelected ? 'var(--cs-primary)' : undefined,
-                  color: isSelected ? 'var(--cs-primary-ink)' : undefined,
-                }}
-                title="Xem biểu đồ Sóng âm & Phổ FFT của câu này bên dưới"
-              >
-                <BarChart2 size={10} />
-                <span>{isSelected ? 'Đang xem' : 'Phổ'}</span>
-              </button>
-
-              <a
-                href={wavDownloadUrl}
-                download={`Cau_${String(index + 1).padStart(2, '0')}.wav`}
-                className="btn-secondary"
-                style={{ padding: '0.14rem 0.38rem', minHeight: '26px', fontSize: '0.69rem', borderRadius: '8px' }}
-                title="Tải file WAV câu này"
-              >
-                <Download size={10} />
-                <span>WAV</span>
-              </a>
-
-              {mp3DownloadUrl && (
-                <a
-                  href={mp3DownloadUrl}
-                  download={`Cau_${String(index + 1).padStart(2, '0')}.mp3`}
-                  className="btn-secondary"
-                  style={{ padding: '0.14rem 0.38rem', minHeight: '26px', fontSize: '0.69rem', borderRadius: '8px' }}
-                  title="Tải file MP3 câu này"
-                >
-                  <Download size={10} />
-                  <span>MP3</span>
-                </a>
-              )}
             </>
           )}
         </div>
       </div>
 
-      {/* Hàng 2: Nội dung câu thoại rõ ràng, tự xuống dòng không bao giờ bị ép tràn chữ */}
+      {/* Hàng 2: Toàn bộ nội dung câu thoại hiển thị đầy đủ, rõ ràng, không bao giờ bị co cắt */}
       <div
-        onClick={() => item.status === 'completed' && item.url && onSelectInspect?.(item)}
+        onClick={() => item.status === 'completed' && playableAudioSrc && onSelectInspect?.(item)}
         style={{
-          fontSize: '0.83rem',
+          fontSize: '0.88rem',
           color: 'var(--cs-text)',
-          lineHeight: 1.5,
+          lineHeight: 1.56,
+          padding: '0.15rem 0.1rem',
           minWidth: 0,
           overflowWrap: 'anywhere',
           wordBreak: 'break-word',
@@ -388,7 +357,7 @@ export default function BatchResultCard({
         }}
         title={item.status === 'completed' ? 'Nhấn để xem chi tiết Sóng âm & Phổ tần số của câu này' : undefined}
       >
-        {item.line}
+        {item.line || '(Câu thoại trống)'}
       </div>
 
       {isEditing && (
@@ -575,30 +544,83 @@ export default function BatchResultCard({
         </div>
       )}
 
-      {item.status === 'completed' && item.url ? (
-        <div className="batch-player-row">
-          <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+      {item.status === 'completed' && playableAudioSrc ? (
+        <div
+          className="batch-player-row"
+          style={{
+            gap: '0.48rem',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
+          <div style={{ flex: '1 1 175px', minWidth: 0 }}>
             <OceanAudioPlayer
-              src={item.url}
+              src={playableAudioSrc}
+              fallbackSrc={directServerAudioUrl}
               compact
               playTrigger={playTrigger}
-              onPlayStart={() => onSelectInspect?.(item)}
+              onPlayStart={() => onSelectInspect?.({ ...item, url: playableAudioSrc })}
               onProgress={(ratio) => {
                 if (isSelected) onProgressUpdate?.(ratio);
               }}
               onEnded={onAudioEnded}
             />
           </div>
-          {item.analysis?.waveform && (
-            <div
-              onClick={() => onSelectInspect?.(item)}
-              style={{ width: '135px', flexShrink: 0, cursor: 'pointer' }}
-              className="batch-mini-wave"
-              title="Dạng sóng thu nhỏ (Nhấn để mở biểu đồ chi tiết)"
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.28rem', flexWrap: 'wrap', flexShrink: 0 }}>
+            {item.analysis?.waveform && (
+              <div
+                onClick={() => onSelectInspect?.({ ...item, url: playableAudioSrc })}
+                style={{ width: '68px', flexShrink: 0, cursor: 'pointer' }}
+                className="batch-mini-wave"
+                title="Dạng sóng thu nhỏ — Nhấn để mở biểu đồ Phổ FFT bên dưới"
+              >
+                <canvas ref={miniCanvasRef} className="view-only-canvas" style={{ height: '26px' }} />
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onSelectInspect?.({ ...item, url: playableAudioSrc })}
+              className="btn-secondary"
+              style={{
+                padding: '0.2rem 0.46rem',
+                minHeight: '30px',
+                fontSize: '0.71rem',
+                borderRadius: '8px',
+                borderColor: isSelected ? 'var(--cs-primary)' : undefined,
+                color: isSelected ? 'var(--cs-primary-ink)' : undefined,
+              }}
+              title="Xem biểu đồ Sóng âm & Phổ FFT của câu này ở bảng bên dưới"
             >
-              <canvas ref={miniCanvasRef} className="view-only-canvas" style={{ height: '26px' }} />
-            </div>
-          )}
+              <BarChart2 size={11} />
+              <span>{isSelected ? 'Đang xem' : 'Phổ'}</span>
+            </button>
+
+            <a
+              href={wavDownloadUrl}
+              download={`Cau_${String(index + 1).padStart(2, '0')}.wav`}
+              className="btn-secondary"
+              style={{ padding: '0.2rem 0.46rem', minHeight: '30px', fontSize: '0.71rem', borderRadius: '8px' }}
+              title="Tải file WAV riêng câu này"
+            >
+              <Download size={11} />
+              <span>WAV</span>
+            </a>
+
+            {mp3DownloadUrl && (
+              <a
+                href={mp3DownloadUrl}
+                download={`Cau_${String(index + 1).padStart(2, '0')}.mp3`}
+                className="btn-secondary"
+                style={{ padding: '0.2rem 0.46rem', minHeight: '30px', fontSize: '0.71rem', borderRadius: '8px' }}
+                title="Tải file MP3 riêng câu này"
+              >
+                <Download size={11} />
+                <span>MP3</span>
+              </a>
+            )}
+          </div>
         </div>
       ) : item.status === 'running' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.38rem' }}>

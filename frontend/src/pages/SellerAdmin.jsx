@@ -992,7 +992,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                       setBuyerTier('vip');
                     }}
                   >
-                    ★ Gói VIP (Mở full)
+                    ★ Gói VIP (Full)
                   </button>
                   <button
                     type="button"
@@ -1002,7 +1002,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                       setBuyerTier('basic');
                     }}
                   >
-                    Gói Cơ Bản (Giới hạn)
+                    Gói Cơ Bản
                   </button>
                 </div>
               </div>
@@ -1316,10 +1316,10 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                   style={{
                     display: 'flex',
                     flexWrap: 'wrap',
-                    gap: '0.32rem',
-                    maxHeight: '132px',
+                    gap: '0.36rem',
+                    maxHeight: '220px',
                     overflowY: 'auto',
-                    padding: '0.52rem',
+                    padding: '0.6rem',
                     borderRadius: '10px',
                     background: 'var(--cs-card-bg)',
                     border: '1px solid var(--cs-border)',
@@ -1444,10 +1444,10 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
 
                 <div
                   style={{
-                    fontSize: '0.74rem',
+                    fontSize: '0.75rem',
                     color: 'var(--cs-text-muted)',
-                    lineHeight: 1.46,
-                    maxHeight: '50px',
+                    lineHeight: 1.5,
+                    maxHeight: '110px',
                     overflowY: 'auto',
                     paddingRight: '0.25rem',
                   }}
@@ -1873,7 +1873,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
               />
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.48rem', maxHeight: '310px', overflowY: 'auto' }}>
+            <div className="cs-scroll-stack" style={{ gap: '0.55rem', maxHeight: '520px' }}>
               {filteredCustomers.length === 0 ? (
                 <div style={{ fontSize: '0.79rem', color: 'var(--cs-text-muted)', padding: '0.45rem 0' }}>
                   Không có khách hàng nào khớp bộ lọc hiện tại.
@@ -1890,6 +1890,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                     <div
                       key={cust.id}
                       style={{
+                        flexShrink: 0,
                         display: 'flex',
                         justifyContent: 'space-between',
                         alignItems: 'center',

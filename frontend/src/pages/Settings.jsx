@@ -885,11 +885,12 @@ export default function Settings() {
                 Chưa có từ điển riêng nào. Bạn có thể thêm từ mới ở khung phía trên.
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', maxHeight: '260px', overflowY: 'auto' }}>
+              <div className="cs-scroll-stack" style={{ gap: '0.48rem', maxHeight: '340px' }}>
                 {dictEntries.map((entry, idx) => (
                   <div
                     key={`${entry.term}-${idx}`}
                     style={{
+                      flexShrink: 0,
                       display: 'flex',
                       justifyContent: 'space-between',
                       alignItems: 'center',
@@ -1131,13 +1132,14 @@ export default function Settings() {
                 </div>
 
                 {/* Danh sách luật lọc hiện có */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.38rem', maxHeight: '215px', overflowY: 'auto' }}>
+                <div className="cs-scroll-stack" style={{ gap: '0.42rem', maxHeight: '320px' }}>
                   {(filterCfg.rules || []).map((rule, rIdx) => {
                     const isScamRule = rule.group === 'anti_scam';
                     return (
                       <div
                         key={`${rule.group}-${rule.term}-${rIdx}`}
                         style={{
+                          flexShrink: 0,
                           display: 'flex',
                           justifyContent: 'space-between',
                           alignItems: 'center',

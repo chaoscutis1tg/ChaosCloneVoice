@@ -64,7 +64,7 @@ import OceanAudioPlayer from '../components/OceanAudioPlayer';
 import JobHistoryDrawer from '../components/JobHistoryDrawer';
 
 const LAST_JOB_STORAGE_KEY = 'chaos_active_job_id';
-const MAX_ANALYZED_BLOB_CACHE = 48;
+const MAX_ANALYZED_BLOB_CACHE = 160;
 
 const ACTING_TAGS = [
   { tag: '[sụt sịt]', label: '+ Sụt sịt', tip: 'Chèn tiếng sụt sịt mũi nhẹ khớp màu âm mẫu', isPause: false },
@@ -259,13 +259,7 @@ export default function VoiceStudio() {
 
     if (cache.size >= MAX_ANALYZED_BLOB_CACHE) {
       const oldestKey = cache.keys().next().value;
-      const evictedPromise = cache.get(oldestKey);
       cache.delete(oldestKey);
-      Promise.resolve(evictedPromise)
-        .then((val) => {
-          if (val?.blobUrl) URL.revokeObjectURL(val.blobUrl);
-        })
-        .catch(() => { });
     }
 
     cache.set(audioUrl, promise);
@@ -387,6 +381,21 @@ export default function VoiceStudio() {
           }
         }
       } else {
+        // Hiển thị tức thì trình phát âm thanh của từng câu đã xong ngay cả trước khi giải mã biểu đồ sóng FFT
+        const immediateItems = (job.items || []).map((it) => {
+          const itemTitle = it.speaker_label
+            ? `Câu #${it.index + 1} • ${it.speaker_label}`
+            : `Câu #${it.index + 1} • ${voiceLabel}`;
+          const directUrl = it.status === 'completed' && it.audio_url ? buildApiUrl(it.audio_url) : null;
+          return {
+            ...it,
+            url: directUrl,
+            sourceKey: it.audio_url || `${job.job_id}_${it.index}`,
+            label: itemTitle,
+          };
+        });
+        setBatchItemsView((prev) => (prev.length === 0 ? immediateItems : prev));
+
         const enriched = await Promise.all(
           (job.items || []).map(async (it) => {
             const itemTitle = it.speaker_label
@@ -403,10 +412,15 @@ export default function VoiceStudio() {
                   label: itemTitle,
                 };
               } catch {
-                return { ...it, url: it.audio_url, label: itemTitle };
+                return {
+                  ...it,
+                  url: buildApiUrl(it.audio_url),
+                  sourceKey: it.audio_url,
+                  label: itemTitle,
+                };
               }
             }
-            return { ...it, url: null, label: itemTitle };
+            return { ...it, url: null, sourceKey: `${job.job_id}_${it.index}`, label: itemTitle };
           })
         );
 
@@ -2017,15 +2031,16 @@ export default function VoiceStudio() {
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.42rem', maxHeight: '220px', overflowY: 'auto' }}>
+                <div className="cs-scroll-stack" style={{ gap: '0.48rem', maxHeight: '380px' }}>
                   {episodeInputs.map((ep, idx) => (
                     <div
                       key={idx}
                       style={{
+                        flexShrink: 0,
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: '0.28rem',
-                        padding: '0.45rem 0.58rem',
+                        gap: '0.32rem',
+                        padding: '0.52rem 0.65rem',
                         borderRadius: '9px',
                         background: 'var(--cs-card-bg)',
                         border: '1px solid var(--cs-border)',
@@ -2195,11 +2210,12 @@ export default function VoiceStudio() {
                     Chưa có bản nháp nào được lưu. Nhập kịch bản rồi bấm &ldquo;Lưu nháp hiện tại&rdquo; để hôm sau mở làm tiếp ngay.
                   </span>
                 ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.38rem', maxHeight: '175px', overflowY: 'auto' }}>
+                  <div className="cs-scroll-stack" style={{ gap: '0.42rem', maxHeight: '280px' }}>
                     {draftsList.map((dr) => (
                       <div
                         key={dr.id}
                         style={{
+                          flexShrink: 0,
                           display: 'flex',
                           justifyContent: 'space-between',
                           alignItems: 'center',
@@ -3081,6 +3097,7 @@ export default function VoiceStudio() {
 
                   <OceanAudioPlayer
                     src={masterInspect?.url || buildApiUrl(currentJob.master_audio_url)}
+                    fallbackSrc={buildApiUrl(currentJob.master_audio_url)}
                     compact
                     onPlayStart={() => {
                       setAutoPlayBatchIdx(-1);
@@ -3098,7 +3115,14 @@ export default function VoiceStudio() {
                 </div>
               )}
 
-              <div className="batch-scroll-list">
+              <div
+                className="batch-scroll-list"
+                style={
+                  batchItemsView.length <= 8
+                    ? { maxHeight: 'none', overflowY: 'visible', paddingRight: 0 }
+                    : undefined
+                }
+              >
                 {batchItemsView.map((item, idx) => (
                   <BatchResultCard
                     key={idx}
@@ -3154,7 +3178,7 @@ export default function VoiceStudio() {
                 {!showBatchSection && <span className="step-badge">03</span>}
                 <ChaoIcon name="headphones" width={18} style={{ color: 'var(--cs-primary-ink)' }} decorative />
                 <span>
-                  {showBatchSection ? 'Giám sát Bản thu & Giọng mẫu' : 'Bản nghe & Tải âm thanh'}
+                  {showBatchSection ? 'Phân Tích Sóng Âm & Đối Chiếu Giọng Mẫu' : 'Bản nghe & Tải âm thanh'}
                 </span>
               </div>
 
@@ -3350,6 +3374,11 @@ export default function VoiceStudio() {
 
                     <OceanAudioPlayer
                       src={currentDisplay.url}
+                      fallbackSrc={
+                        activeTab === 'cloned' && currentDisplay.sourceKey
+                          ? buildApiUrl(currentDisplay.sourceKey)
+                          : ''
+                      }
                       autoPlay={Boolean(currentDisplay.autoPlay)}
                       onProgress={(ratio) => setPlayProgress(ratio)}
                       onEnded={() => setPlayProgress(0)}

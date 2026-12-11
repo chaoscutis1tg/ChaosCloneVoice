@@ -1043,8 +1043,26 @@ code,
 .batch-scroll-list {
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
-  max-height: 430px;
+  gap: 0.68rem;
+  max-height: 760px;
+  width: 100%;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 0.28rem;
+  padding-bottom: 0.2rem;
+  scrollbar-width: thin;
+  scrollbar-color: var(--cs-border-control) transparent;
+}
+
+.batch-scroll-list > *,
+.cs-scroll-stack > * {
+  flex-shrink: 0;
+}
+
+.cs-scroll-stack {
+  display: flex;
+  flex-direction: column;
   width: 100%;
   min-width: 0;
   overflow-y: auto;
@@ -1057,15 +1075,16 @@ code,
 .batch-item-card {
   background: var(--cs-well-bg);
   border: 1px solid var(--cs-border);
-  border-radius: 12px;
-  padding: 0.62rem 0.78rem;
+  border-radius: 13px;
+  padding: 0.78rem 0.92rem;
   min-width: 0;
   max-width: 100%;
-  overflow: hidden;
+  flex-shrink: 0;
+  overflow: visible;
   display: flex;
   flex-direction: column;
-  gap: 0.42rem;
-  transition: border-color 0.16s ease, background-color 0.16s ease;
+  gap: 0.52rem;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .batch-item-card:hover {
@@ -1898,16 +1917,14 @@ input[type='range']::-webkit-slider-thumb {
   flex-direction: column;
   gap: 0.22rem;
   min-width: 0;
-  overflow: hidden;
 }
 
 .metric-label {
   font-size: 0.73rem;
-  font-weight: 550;
+  font-weight: 600;
   color: var(--cs-text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .metric-value {
@@ -1915,17 +1932,15 @@ input[type='range']::-webkit-slider-thumb {
   font-size: 0.95rem;
   font-weight: 700;
   color: var(--cs-text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .metric-sub {
   font-size: 0.72rem;
   color: var(--cs-text-subtle);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 audio {
@@ -2075,7 +2090,7 @@ svg {
 /* Tận dụng không gian chiều cao lớn của Màn hình dọc Full HD / QHD (cao >= 1150px) */
 @media (min-height: 1150px) {
   .batch-scroll-list {
-    max-height: min(720px, 50dvh);
+    max-height: min(960px, 64dvh);
   }
 
   .control-textarea {

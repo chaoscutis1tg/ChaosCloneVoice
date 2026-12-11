@@ -19,6 +19,7 @@ function formatTimeSec(sec) {
 
 export default function OceanAudioPlayer({
   src,
+  fallbackSrc = '',
   autoPlay = false,
   compact = false,
   playTrigger = 0,
@@ -28,10 +29,15 @@ export default function OceanAudioPlayer({
 }) {
   const playerId = useId();
   const audioRef = useRef(null);
+  const [failedPrimarySrc, setFailedPrimarySrc] = useState('');
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [rateIdx, setRateIdx] = useState(0);
+  const activeSrc =
+    src && src === failedPrimarySrc && fallbackSrc && fallbackSrc !== src
+      ? fallbackSrc
+      : src || fallbackSrc || '';
 
   useEffect(() => {
     const handleOtherPlay = (ev) => {
@@ -45,17 +51,17 @@ export default function OceanAudioPlayer({
 
   useEffect(() => {
     const el = audioRef.current;
-    if (!el || !src) return;
+    if (!el || !activeSrc) return;
     if (autoPlay || playTrigger > 0) {
       window.dispatchEvent(new CustomEvent('chaos-exclusive-play', { detail: playerId }));
       el.currentTime = 0;
       el.play().catch(() => {});
     }
-  }, [src, autoPlay, playTrigger, playerId]);
+  }, [activeSrc, autoPlay, playTrigger, playerId]);
 
   const togglePlay = () => {
     const el = audioRef.current;
-    if (!el || !src) return;
+    if (!el || !activeSrc) return;
     if (el.paused) {
       window.dispatchEvent(new CustomEvent('chaos-exclusive-play', { detail: playerId }));
       onPlayStart?.();
@@ -89,9 +95,14 @@ export default function OceanAudioPlayer({
     <div className={`ocean-player ${compact ? 'compact' : ''} ${isPlaying ? 'playing' : ''}`}>
       <audio
         ref={audioRef}
-        src={src}
+        src={activeSrc}
         playsInline
         preload="metadata"
+        onError={() => {
+          if (src && fallbackSrc && fallbackSrc !== src && failedPrimarySrc !== src) {
+            setFailedPrimarySrc(src);
+          }
+        }}
         onLoadedMetadata={(e) => {
           const d = e.currentTarget.duration;
           if (Number.isFinite(d) && d > 0) setDuration(d);

@@ -1239,26 +1239,25 @@ export default function VoiceChanger() {
                 {/* Danh sách từng câu đã chuyển đổi (khi có nhiều câu) */}
                 {Array.isArray(activeJob.items) && activeJob.items.length > 1 && (
                   <div
+                    className="cs-scroll-stack"
                     style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '0.45rem',
-                      maxHeight: '260px',
-                      overflowY: 'auto',
-                      paddingRight: '0.2rem',
+                      gap: '0.52rem',
+                      maxHeight: activeJob.items.length <= 6 ? 'none' : '520px',
+                      overflowY: activeJob.items.length <= 6 ? 'visible' : 'auto',
                     }}
                   >
                     {activeJob.items.map((it) => (
                       <div
                         key={it.index}
                         style={{
-                          padding: '0.55rem 0.78rem',
-                          borderRadius: '10px',
+                          flexShrink: 0,
+                          padding: '0.65rem 0.85rem',
+                          borderRadius: '11px',
                           background: 'var(--cs-well-bg)',
                           border: '1px solid var(--cs-border)',
                           display: 'flex',
                           flexDirection: 'column',
-                          gap: '0.35rem',
+                          gap: '0.42rem',
                         }}
                       >
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', fontSize: '0.76rem' }}>
