@@ -28,8 +28,8 @@ PROJECT_ROOT = os.path.abspath(os.environ.get("CHAOS_APP_ROOT") or _DEFAULT_ROOT
 
 # Thương hiệu sản phẩm thương mại thống nhất
 BRAND_NAME = "ChaoStudio"
-APP_VERSION = "3.2 Commercial"
-APP_BUILD_TAG = "v3.2.0"
+APP_VERSION = "3.3 Commercial"
+APP_BUILD_TAG = "v3.3.0"
 GITHUB_RELEASE_REPO = os.environ.get("CHAOS_UPDATE_REPO", "chaoscutis1tg/ChaosCloneVoice").strip()
 
 # Đường dẫn kho mẫu giọng (.wav), file cấu hình nhân vật, bản quyền, pháp lý & cập nhật tự động

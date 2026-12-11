@@ -575,7 +575,12 @@ export default function DashboardLayout({ children }) {
                   background: isUnlocked ? 'var(--cs-success)' : 'var(--cs-warning)',
                 }}
               />
-              <span>ChaoStudio {buildVersion || 'v3.0'}</span>
+              <span>
+                ChaoStudio{' '}
+                {(!updateInfo?.is_standalone_exe && !updateInfo?.update_available && updateInfo?.latest_version) ||
+                  buildVersion ||
+                  'v3.3.0'}
+              </span>
             </span>
             <span>Pastel Fox</span>
           </div>
@@ -650,7 +655,12 @@ export default function DashboardLayout({ children }) {
                   title={
                     updateInfo?.update_available
                       ? `Đã có phiên bản mới ${updateInfo.latest_version} — Bấm để phần mềm tự động cập nhật ngay (không cần tải lại gói)`
-                      : `Phần mềm đang ở phiên bản mới nhất (${buildVersion || updateInfo?.current_version || 'v3.2.0'}) — Nhấn để kiểm tra cập nhật`
+                      : `Phần mềm đang ở phiên bản mới nhất (${
+                          (!updateInfo?.is_standalone_exe && updateInfo?.latest_version) ||
+                          buildVersion ||
+                          updateInfo?.current_version ||
+                          'v3.3.0'
+                        }) — Nhấn để kiểm tra cập nhật`
                   }
                 >
                   {updateInfo?.update_available ? (
@@ -666,7 +676,13 @@ export default function DashboardLayout({ children }) {
                   ) : (
                     <>
                       <CheckCircle2 size={12} />
-                      <span>Latest {buildVersion || updateInfo?.current_version || 'v3.2.0'}</span>
+                      <span>
+                        Latest{' '}
+                        {(!updateInfo?.is_standalone_exe && updateInfo?.latest_version) ||
+                          buildVersion ||
+                          updateInfo?.current_version ||
+                          'v3.3.0'}
+                      </span>
                     </>
                   )}
                 </button>

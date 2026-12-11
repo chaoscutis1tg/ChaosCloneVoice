@@ -654,7 +654,12 @@ export default function Settings() {
             >
               <div style={{ minWidth: 0 }}>
                 <strong style={{ display: 'block', fontSize: '0.84rem', color: 'var(--cs-text)' }}>
-                  Phiên bản & Cập nhật Tự động ({status?.build_version || updateSummary?.current_version || 'v3.0'})
+                  Phiên bản & Cập nhật Tự động (
+                  {(!updateSummary?.is_standalone_exe && !updateSummary?.update_available && updateSummary?.latest_version) ||
+                    status?.build_version ||
+                    updateSummary?.current_version ||
+                    'v3.3.0'}
+                  )
                 </strong>
                 <span style={{ fontSize: '0.75rem', color: updateSummary?.update_available ? 'var(--cs-success)' : 'var(--cs-text-muted)' }}>
                   {updateSummary?.update_available
