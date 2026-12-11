@@ -13,6 +13,7 @@ MODULE: routes.py (REST API Thương mại ChaoStudio, Bản quyền HWID & Phá
 ================================================================================
 """
 
+import base64
 import io
 import json
 import os
@@ -34,6 +35,7 @@ from .audio_analyzer import (
     analyze_audio_signal,
     encode_metrics_header,
     evaluate_voice_sample_quality,
+    extract_golden_reference_segment,
 )
 from .audio_dsp import clean_and_trim_reference, encode_audio_bytes, load_mono_waveform
 from .config import (
@@ -47,9 +49,11 @@ from .config import (
     MAX_TRANSCRIBE_UPLOAD_BYTES,
     MAX_UPLOAD_BYTES,
     OUTPUT_SAMPLE_RATE,
+    PREMIUM_FEATURE_KEYS,
     PRODUCTION_DESKTOP_DIR,
     PRODUCTION_WEB_LAN_DIR,
     SAMPLES_DIR,
+    SUPPORTED_LANGUAGES,
     VOICE_STYLE_PRESETS,
     get_deployment_mode,
 )
@@ -77,9 +81,11 @@ from .licensing import (
     is_voice_permitted_by_license,
     issue_license_key,
     require_commercial_access,
+    require_feature_access,
     save_vendor_contact,
 )
 from .network import get_cached_network_and_firewall, get_lan_ipv4_list
+from .smart_dialogue import auto_cast_raw_story_to_dialogue
 from .script_importer import (
     delete_studio_draft,
     list_studio_drafts,
@@ -142,6 +148,18 @@ class LicenseIssuePayload(BaseModel):
     max_chars_per_job: Optional[int] = None
     max_renders: Optional[int] = None
     force_anti_scam: bool = False
+    tier: str = "vip"
+    allowed_features: Optional[List[str]] = None
+    price_vnd: Optional[int] = None
+
+
+class CustomerPriceUpdatePayload(BaseModel):
+    price_vnd: int
+
+
+class SellerPricingUpdatePayload(BaseModel):
+    single_pc: Optional[Dict[str, int]] = None
+    lan_server: Optional[Dict[str, int]] = None
 
 
 class CustomerHwidTransferPayload(BaseModel):
@@ -201,6 +219,7 @@ class GenerateTakesPayload(BaseModel):
     emotion: str = "normal"
     speed: float = 1.0
     voice_fx: str = "clean"
+    language: str = "vi"
 
 
 class ApplyTakePayload(BaseModel):
@@ -217,6 +236,30 @@ class RetrySingleItemPayload(BaseModel):
     text: Optional[str] = None
     speaker: Optional[str] = None
     emotion: Optional[str] = None
+    speed: Optional[float] = None
+    gain_db: Optional[float] = None
+
+
+class AutoCastScriptPayload(BaseModel):
+    text: str
+    default_narrator: str = ""
+
+
+class EpisodeInputModel(BaseModel):
+    title: str = ""
+    text: str
+    script_mode: str = "batch"
+
+
+class EpisodeBatchCreatePayload(BaseModel):
+    episodes: List[EpisodeInputModel]
+    sample_name: Optional[str] = None
+    emotion: str = "normal"
+    speed: float = 1.0
+    language: str = "vi"
+    voice_fx: str = "clean"
+    dialogue_gap_sec: float = 0.38
+    preset_id: str = "natural"
 
 
 class VendorContactPayload(BaseModel):
@@ -383,6 +426,8 @@ async def get_system_status(request: Request):
         "legal": legal_status,
         "vendor_contact": get_vendor_contact(),
         "has_desktop_app": os.path.isfile(DESKTOP_EXE_FILE),
+        "supported_languages": SUPPORTED_LANGUAGES,
+        "premium_feature_keys": PREMIUM_FEATURE_KEYS,
     }
 
 
@@ -465,7 +510,7 @@ def deactivate_commercial_license(request: Request):
 def seller_management_info(request: Request):
     _require_local_seller(request)
     from .packager import get_production_packages_status
-    from .seller_crm import get_all_voice_combos, list_seller_customers
+    from .seller_crm import get_all_voice_combos, get_seller_pricing, list_seller_customers
 
     profs = voice_engine.load_profiles()
     return {
@@ -477,6 +522,8 @@ def seller_management_info(request: Request):
         ],
         "voice_combos": get_all_voice_combos(profs),
         "customers_data": list_seller_customers(),
+        "pricing_defaults": get_seller_pricing(),
+        "premium_feature_keys": PREMIUM_FEATURE_KEYS,
         "vendor_contact": get_vendor_contact(),
         "production_packages": get_production_packages_status(),
     }
@@ -511,11 +558,14 @@ def seller_issue_commercial_license(payload: LicenseIssuePayload, request: Reque
         max_chars_per_job=payload.max_chars_per_job,
         max_renders=payload.max_renders,
         force_anti_scam=bool(payload.force_anti_scam),
+        tier=payload.tier,
+        allowed_features=payload.allowed_features,
     )
     customer_rec = record_issued_customer_license(
         issued,
         customer_contact=payload.customer_contact,
         customer_note=payload.customer_note,
+        price_vnd=payload.price_vnd,
     )
     auto_synced, prod_status = ensure_production_packages_include_voices(
         required_voices=issued.get("allowed_voices"),
@@ -560,6 +610,38 @@ def seller_delete_customer_endpoint(customer_id: str, request: Request):
     from .seller_crm import delete_seller_customer
 
     return {"success": True, "customers_data": delete_seller_customer(customer_id)}
+
+
+@router.patch("/seller/customers/{customer_id}/price")
+def seller_update_customer_price_endpoint(
+    customer_id: str,
+    payload: CustomerPriceUpdatePayload,
+    request: Request,
+):
+    _require_local_seller(request)
+    from .seller_crm import update_customer_order_price
+
+    return {
+        "success": True,
+        "customers_data": update_customer_order_price(customer_id, payload.price_vnd),
+    }
+
+
+@router.put("/seller/pricing")
+def seller_update_pricing_defaults_endpoint(
+    payload: SellerPricingUpdatePayload,
+    request: Request,
+):
+    _require_local_seller(request)
+    from .seller_crm import save_seller_pricing
+
+    raw_map = {}
+    if payload.single_pc is not None:
+        raw_map["single_pc"] = payload.single_pc
+    if payload.lan_server is not None:
+        raw_map["lan_server"] = payload.lan_server
+    saved = save_seller_pricing(raw_map)
+    return {"success": True, "pricing_defaults": saved}
 
 
 @router.post("/seller/customers/{customer_id}/transfer-hwid")
@@ -695,6 +777,21 @@ def split_long_story_endpoint(payload: StorySplitPayload):
     clamped_max = max(120, min(500, int(payload.max_chars or 240)))
     chunks = split_long_story_into_chunks(payload.text, max_chars=clamped_max)
     return {"chunks": chunks, "count": len(chunks)}
+
+
+@router.post("/script/auto-cast")
+def auto_cast_raw_story_endpoint(payload: AutoCastScriptPayload):
+    """Phân vai & đoán cảm xúc tự động 1 chạm từ truyện/kịch bản thô sang cú pháp Đa Vai."""
+    require_commercial_access()
+    lic_now = get_license_status()
+    require_feature_access("multi_speaker", lic_now)
+    voice_engine.sync_licensed_voices_from_vault(lic_now)
+    accessible = filter_profiles_by_license(voice_engine.load_profiles(), lic_now)
+    return auto_cast_raw_story_to_dialogue(
+        raw_text=payload.text,
+        available_profiles=accessible,
+        default_narrator=payload.default_narrator,
+    )
 
 
 @router.post("/text/import-document")
@@ -1169,6 +1266,62 @@ def evaluate_uploaded_voice_sample(file: UploadFile = File(...)):
                 pass
 
 
+@router.post("/profiles/optimize-sample")
+def optimize_uploaded_voice_sample(
+    file: UploadFile = File(...),
+    trim_start_sec: Optional[float] = Form(-1.0),
+    trim_end_sec: Optional[float] = Form(-1.0),
+):
+    """Tự động cắt lấy 'Đoạn Mẫu Vàng 6–10 giây' sạch rõ nhất (hoặc cắt thủ công) và chấm điểm Trước -> Sau."""
+    require_commercial_access()
+    raw_bytes = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="File âm thanh tải lên đang trống.")
+    if len(raw_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="File âm thanh vượt quá giới hạn 30 MB.")
+
+    suffix = os.path.splitext(file.filename or ".wav")[1] or ".wav"
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        tmp.write(raw_bytes)
+        tmp_path = tmp.name
+
+    try:
+        mono_24k = load_mono_waveform(tmp_path, target_sr=DEFAULT_SAMPLE_RATE)
+        if len(mono_24k) < int(0.4 * DEFAULT_SAMPLE_RATE):
+            raise HTTPException(status_code=400, detail="File mẫu quá ngắn (dưới 0.4 giây) để tối ưu.")
+        t_start = float(trim_start_sec if trim_start_sec is not None else -1.0)
+        t_end = float(trim_end_sec if trim_end_sec is not None else -1.0)
+        opt = extract_golden_reference_segment(
+            mono_24k,
+            sr=DEFAULT_SAMPLE_RATE,
+            trim_start_sec=t_start,
+            trim_end_sec=t_end,
+        )
+        trimmed_arr = opt["trimmed_wav"]
+        wav_buf = io.BytesIO()
+        sf.write(wav_buf, trimmed_arr, DEFAULT_SAMPLE_RATE, format="WAV", subtype="PCM_16")
+        b64_wav = base64.b64encode(wav_buf.getvalue()).decode("ascii")
+        is_manual = t_start >= 0.0 and t_end > t_start + 0.5
+        return {
+            "success": True,
+            "mode": "manual" if is_manual else "auto_golden",
+            "start_sec": opt["start_sec"],
+            "end_sec": opt["end_sec"],
+            "original_duration_sec": opt["original_duration_sec"],
+            "trimmed_duration_sec": round(len(trimmed_arr) / float(DEFAULT_SAMPLE_RATE), 2),
+            "original_report": opt["original_report"],
+            "optimized_report": opt["optimized_report"],
+            "audio_base64": b64_wav,
+            "mime_type": "audio/wav",
+        }
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
 @router.patch("/profiles/meta")
 def update_profile_meta(payload: ProfileMetaUpdatePayload):
     require_commercial_access()
@@ -1191,6 +1344,7 @@ def preview_blended_character_voice(payload: VoiceBlendPreviewPayload):
     """Nghe thử màu giọng nhân vật mới được pha trộn từ 2 nhân vật nguồn (`Voice Blender`)."""
     require_commercial_access()
     lic_now = get_license_status()
+    require_feature_access("voice_changer_blend", lic_now)
     voice_engine.sync_licensed_voices_from_vault(lic_now)
     all_profs = voice_engine.load_profiles()
     for vname in (payload.voice_a, payload.voice_b):
@@ -1253,6 +1407,7 @@ def save_blended_character_voice(payload: VoiceBlendSavePayload):
     """Lưu thẳng Giọng Nhân Vật Pha Trộn mới vào Kho Giọng cá nhân."""
     require_commercial_access()
     lic_now = get_license_status()
+    require_feature_access("voice_changer_blend", lic_now)
     voice_engine.sync_licensed_voices_from_vault(lic_now)
     all_profs = voice_engine.load_profiles()
     for vname in (payload.voice_a, payload.voice_b):
@@ -1387,6 +1542,7 @@ def transcribe_uploaded_audio_to_script(
 ):
     """Bóc băng file âm thanh/video có sẵn thành từng dòng thoại & phụ đề .SRT khớp mốc giây CapCut."""
     require_commercial_access()
+    require_feature_access("voice_changer_blend")
     raw_bytes = file.file.read(MAX_TRANSCRIBE_UPLOAD_BYTES + 1)
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Tệp âm thanh tải lên đang trống.")
@@ -1455,6 +1611,7 @@ def convert_voice_and_style(
        - `'natural_style'` : Thả nhịp đọc & khoảng nghỉ tự nhiên theo đúng phong cách mới.
     """
     require_commercial_access()
+    require_feature_access("voice_changer_blend")
 
     target_name = (target_sample_name or "").strip() or None
     uploaded_target_bytes = None
@@ -1615,9 +1772,17 @@ def create_background_job(
     seed: Optional[int] = Form(42),
     preset_id: Optional[str] = Form("natural"),
     custom_ref_text: Optional[str] = Form(None),
+    language: Optional[str] = Form("vi"),
 ):
     require_commercial_access()
     lic_active = get_license_status()
+    clean_lang = (language or "vi").strip().lower()
+    if clean_lang not in SUPPORTED_LANGUAGES:
+        clean_lang = "vi"
+    if clean_lang != "vi":
+        require_feature_access("multilingual", lic_active)
+    if (script_mode or "").strip().lower() == "dialogue":
+        require_feature_access("multi_speaker", lic_active)
     filtered_text = enforce_and_filter_script_before_synthesis(text, lic_status=lic_active)
     check_and_consume_license_quota(filtered_text, consume_renders=1)
 
@@ -1663,6 +1828,7 @@ def create_background_job(
         custom_ref_text=custom_ref_text,
         uploaded_bytes=uploaded_bytes,
         uploaded_ext=uploaded_ext,
+        language=clean_lang,
     )
     return {"job": job}
 
@@ -1767,6 +1933,8 @@ def retry_job_single_item(
             new_text=edited_txt,
             new_speaker=payload.speaker if payload else None,
             new_emotion=payload.emotion if payload else None,
+            new_speed=payload.speed if payload else None,
+            new_gain_db=payload.gain_db if payload else None,
         )
     }
 
@@ -1775,6 +1943,11 @@ def retry_job_single_item(
 def generate_three_acting_takes_endpoint(payload: GenerateTakesPayload):
     require_commercial_access()
     lic_active = get_license_status()
+    clean_lang = (payload.language or "vi").strip().lower()
+    if clean_lang not in SUPPORTED_LANGUAGES:
+        clean_lang = "vi"
+    if clean_lang != "vi":
+        require_feature_access("multilingual", lic_active)
     filtered_txt = enforce_and_filter_script_before_synthesis(payload.text, lic_status=lic_active)
     check_and_consume_license_quota(filtered_txt, consume_renders=1)
     return job_manager.generate_three_acting_takes(
@@ -1783,6 +1956,7 @@ def generate_three_acting_takes_endpoint(payload: GenerateTakesPayload):
         emotion=payload.emotion,
         speed=payload.speed,
         voice_fx=payload.voice_fx,
+        language=clean_lang,
     )
 
 
@@ -1841,6 +2015,97 @@ def download_job_batch_zip(
     )
 
 
+@router.get("/jobs/{job_id}/timeline")
+def download_job_editor_timeline_package(
+    job_id: str,
+    target: str = Query("premiere", description="'premiere' (Premiere Pro / DaVinci Resolve .XML) hoặc 'capcut' (Dự án CapCut PC .ZIP)"),
+):
+    """Xuất Timeline Đa Track chuyên nghiệp cho Premiere Pro / DaVinci Resolve (.XML) hoặc CapCut PC (draft_content.json)."""
+    require_commercial_access()
+    require_feature_access("pro_export_queue")
+    zip_bytes, filename = job_manager.export_timeline_package(job_id, editor_target=target)
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={
+            "Cache-Control": "no-cache",
+            "Content-Disposition": f'attachment; filename="{filename}"',
+        },
+    )
+
+
+@router.post("/episodes/batch")
+def create_multi_episode_render_queue_endpoint(payload: EpisodeBatchCreatePayload):
+    """Xếp hàng từ 2 đến 15 tập kịch bản chạy nối tiếp tự động & gom tải 1 gói .ZIP phân thư mục từng Tập."""
+    require_commercial_access()
+    lic_active = get_license_status()
+    require_feature_access("pro_export_queue", lic_active)
+
+    clean_lang = (payload.language or "vi").strip().lower()
+    if clean_lang not in SUPPORTED_LANGUAGES:
+        clean_lang = "vi"
+    if clean_lang != "vi":
+        require_feature_access("multilingual", lic_active)
+
+    prepared_eps: List[Dict] = []
+    for idx, ep in enumerate(payload.episodes or []):
+        raw_t = (ep.text or "").strip()
+        if not raw_t:
+            continue
+        mode_k = (ep.script_mode or "batch").strip().lower()
+        if mode_k == "dialogue":
+            require_feature_access("multi_speaker", lic_active)
+        filtered_ep = enforce_and_filter_script_before_synthesis(raw_t, lic_status=lic_active)
+        check_and_consume_license_quota(filtered_ep, consume_renders=1)
+        prepared_eps.append(
+            {
+                "title": (ep.title or f"Tập {idx + 1}").strip(),
+                "raw_text": filtered_ep,
+                "script_mode": mode_k,
+            }
+        )
+
+    if not prepared_eps:
+        raise HTTPException(status_code=400, detail="Vui lòng nhập nội dung cho ít nhất 1 tập kịch bản.")
+
+    return job_manager.create_multi_episode_batch(
+        episodes=prepared_eps,
+        shared_params={
+            "sample_name": payload.sample_name,
+            "emotion": payload.emotion or "normal",
+            "speed": max(0.5, min(2.0, float(payload.speed or 1.0))),
+            "language": clean_lang,
+            "voice_fx": payload.voice_fx or "clean",
+            "dialogue_gap_sec": max(0.0, min(5.0, float(payload.dialogue_gap_sec or 0.38))),
+            "preset_id": payload.preset_id or "natural",
+        },
+    )
+
+
+@router.get("/episodes/{batch_group_id}")
+def read_multi_episode_queue_status_endpoint(batch_group_id: str):
+    require_commercial_access()
+    return job_manager.get_episode_batch_status(batch_group_id)
+
+
+@router.get("/episodes/{batch_group_id}/zip")
+def download_multi_episode_queue_zip_endpoint(
+    batch_group_id: str,
+    format: str = Query("wav"),
+):
+    require_commercial_access()
+    require_feature_access("pro_export_queue")
+    zip_bytes, filename = job_manager.build_episode_batch_zip_bytes(batch_group_id, audio_format=format)
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={
+            "Cache-Control": "no-cache",
+            "Content-Disposition": f'attachment; filename="{filename}"',
+        },
+    )
+
+
 @router.post("/clone")
 def clone_voice_endpoint(
     text: str = Form(...),
@@ -1861,9 +2126,15 @@ def clone_voice_endpoint(
     output_format: Optional[str] = Form("wav"),
     seed: Optional[int] = Form(42),
     custom_ref_text: Optional[str] = Form(None),
+    language: Optional[str] = Form("vi"),
 ):
     require_commercial_access()
     lic_active = get_license_status()
+    clean_lang = (language or "vi").strip().lower()
+    if clean_lang not in SUPPORTED_LANGUAGES:
+        clean_lang = "vi"
+    if clean_lang != "vi":
+        require_feature_access("multilingual", lic_active)
     filtered_text = enforce_and_filter_script_before_synthesis(text, lic_status=lic_active)
     check_and_consume_license_quota(filtered_text, consume_renders=1)
     is_temp_input = False
@@ -1913,6 +2184,7 @@ def clone_voice_endpoint(
             normalize_numbers=True if normalize_numbers is None else bool(normalize_numbers),
             normalize_lufs=True if normalize_lufs is None else bool(normalize_lufs),
             voice_fx=voice_fx or "clean",
+            language=clean_lang,
             seed=seed if (seed is not None and seed > 0) else None,
             custom_ref_text=saved_ref_text,
         )

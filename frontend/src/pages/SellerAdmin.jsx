@@ -30,9 +30,227 @@ import {
   X,
   ArrowLeftRight,
   ShieldAlert,
+  Award,
+  MessageSquare,
+  BellRing,
+  DollarSign,
 } from 'lucide-react';
 import { ChaoIcon } from '../components/brand';
-import { apiFetch, buildApiUrl, copyTextSafe } from '../services/api';
+import { apiFetch, buildApiUrl, copyTextSafe, PREMIUM_FEATURES_LIST } from '../services/api';
+
+const EVERGREEN_RELEASE_URL = 'https://github.com/chaoscutis1tg/ChaosCloneVoice/releases/latest';
+
+function formatVnd(amount) {
+  const n = Math.max(0, Math.round(Number(amount) || 0));
+  return `${n.toLocaleString('vi-VN')} đ`;
+}
+
+function buildZaloHandoverText(rec, vendorInfo) {
+  const isWeb = rec.scope === 'lan_server';
+  const zipName = isWeb ? 'ChaoStudioWebsite.zip' : 'ChaoStudioApplication.zip';
+  const exeName = isWeb ? 'ChaoStudio_WebLAN.exe' : 'ChaoStudio.exe';
+  const tierName = rec.tier === 'basic' ? 'Gói Cơ Bản' : 'Gói VIP (Mở full tính năng)';
+  const voicesCount = rec.voice_count ?? rec.allowed_voices?.length ?? 0;
+  const expText =
+    rec.expires_date_vn ||
+    (rec.expires_at && rec.expires_at > 0
+      ? new Date(rec.expires_at * 1000).toLocaleString('vi-VN')
+      : 'Vĩnh viễn');
+  const supportLine = [vendorInfo?.admin_name, vendorInfo?.phone_zalo].filter(Boolean).join(' • ');
+
+  return [
+    `🎉 BÀN GIAO BẢN QUYỀN CHAOSTUDIO CHÍNH THỨC`,
+    `• Khách hàng: ${rec.customer_name || 'Quý khách'}`,
+    `• Phiên bản: ${isWeb ? 'Bản Web Phòng Thu (Mạng LAN)' : 'Bản Ứng Dụng Cá Nhân (1 Máy)'}`,
+    `• Hạng gói: ${rec.plan_label || 'Thương mại'} • ${tierName}`,
+    `• Thời hạn: ${expText}`,
+    `• Mã thiết bị (HWID): ${rec.hwid}`,
+    `• Kho giọng mở khóa kèm Key: ${voicesCount} giọng mẫu bản quyền`,
+    ``,
+    `📥 1. Link tải bộ cài chính thức mới nhất:`,
+    `${EVERGREEN_RELEASE_URL}`,
+    `(Tải file ${zipName} -> Giải nén -> Bấm mở ${exeName})`,
+    ``,
+    `🔑 2. Mã Bản Quyền (License Key) kích hoạt của bạn:`,
+    `${rec.license_key}`,
+    ``,
+    `✅ 3. Hướng dẫn kích hoạt (chỉ 30 giây):`,
+    `Mở phần mềm -> Dán Mã Bản Quyền ở trên -> Kéo đọc hết Điều khoản xuống cuối trang & bấm Đồng ý là sử dụng ngay 100% Offline!`,
+    supportLine ? `📞 Hỗ trợ kỹ thuật & gia hạn: ${supportLine}` : '',
+  ]
+    .filter((ln, idx, arr) => ln !== '' || arr[idx - 1] !== '')
+    .join('\n');
+}
+
+function buildZaloRenewalReminderText(cust, vendorInfo) {
+  const supportLine = [vendorInfo?.admin_name, vendorInfo?.phone_zalo].filter(Boolean).join(' - ');
+  const statusPhrase =
+    cust.status === 'expired'
+      ? `đã hết hạn vào ngày ${cust.expires_date_vn}`
+      : `sắp hết hạn vào ngày ${cust.expires_date_vn} (${cust.status_label})`;
+  return [
+    `🔔 THÔNG BÁO GIA HẠN BẢN QUYỀN CHAOSTUDIO`,
+    `Chào ${cust.customer_name || 'anh/chị'}, gói bản quyền ChaoStudio (${cust.plan_label}) trên thiết bị ${cust.hwid} của mình ${statusPhrase}.`,
+    `Khi gia hạn Key mới, toàn bộ giọng riêng anh/chị đã tạo trên máy cùng ${cust.voice_count || 0} giọng mẫu đang dùng sẽ được giữ nguyên 100%, chỉ cần dán Key mới là dùng tiếp ngay không cần cài lại.`,
+    supportLine
+      ? `Anh/chị nhắn lại giúp ${supportLine} để bên mình cấp Key gia hạn ưu đãi ngay nhé!`
+      : `Anh/chị nhắn lại để bên mình cấp Key gia hạn ưu đãi ngay nhé!`,
+  ].join('\n');
+}
+
+function downloadLicenseCertificatePng(rec, vendorInfo) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1200;
+  canvas.height = 680;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  // Nền Gradient Ocean Navy sang trọng
+  const bgGrad = ctx.createLinearGradient(0, 0, 1200, 680);
+  bgGrad.addColorStop(0, '#0B1D2E');
+  bgGrad.addColorStop(0.55, '#12314C');
+  bgGrad.addColorStop(1, '#0D253B');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, 1200, 680);
+
+  // Họa tiết ánh sáng mềm góc phải
+  const glow = ctx.createRadialGradient(980, 130, 30, 980, 130, 360);
+  glow.addColorStop(0, 'rgba(142, 202, 230, 0.22)');
+  glow.addColorStop(1, 'rgba(142, 202, 230, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, 1200, 680);
+
+  // Khung viền đôi chứng nhận
+  ctx.strokeStyle = 'rgba(142, 202, 230, 0.45)';
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(28, 28, 1144, 624);
+  ctx.strokeStyle = 'rgba(168, 230, 207, 0.22)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(40, 40, 1120, 600);
+
+  // Tiêu đề thương hiệu
+  ctx.fillStyle = '#A8E6CF';
+  ctx.font = '700 18px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('CHAOSTUDIO AI VOICE PRODUCTION • OFFICIAL COMMERCIAL LICENSE', 76, 92);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 40px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('THẺ CHỨNG NHẬN BẢN QUYỀN PHẦN MỀM', 76, 146);
+
+  // Huy hiệu trạng thái góc phải
+  const isVip = (rec.tier || 'vip') !== 'basic';
+  ctx.fillStyle = isVip ? 'rgba(168, 230, 207, 0.16)' : 'rgba(142, 202, 230, 0.16)';
+  ctx.strokeStyle = isVip ? '#A8E6CF' : '#8ECAE6';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.roundRect(855, 76, 268, 64, 14);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = isVip ? '#A8E6CF' : '#8ECAE6';
+  ctx.font = '800 20px "Segoe UI", Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(isVip ? '★ HẠNG VIP FULL' : '● GÓI CƠ BẢN', 989, 106);
+  ctx.font = '600 13px "Segoe UI", Arial, sans-serif';
+  ctx.fillStyle = '#D7ECF7';
+  ctx.fillText(rec.key_prefix || (rec.scope === 'lan_server' ? 'CHAO1-WEB (LAN)' : 'CHAO1-APP (1 PC)'), 989, 128);
+  ctx.textAlign = 'left';
+
+  // Đường kẻ phân cách
+  ctx.strokeStyle = 'rgba(142, 202, 230, 0.25)';
+  ctx.beginPath();
+  ctx.moveTo(76, 176);
+  ctx.lineTo(1124, 176);
+  ctx.stroke();
+
+  // Thông tin khách hàng sở hữu
+  ctx.fillStyle = '#8ECAE6';
+  ctx.font = '600 16px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('ĐƠN VỊ / KHÁCH HÀNG SỞ HỮU BẢN QUYỀN:', 76, 222);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 34px "Segoe UI", Arial, sans-serif';
+  ctx.fillText((rec.customer_name || 'Khách hàng ChaoStudio').slice(0, 46), 76, 268);
+
+  // Lưới 2x3 thông số chứng nhận
+  const expDisplay =
+    rec.expires_date_vn ||
+    (rec.expires_at && rec.expires_at > 0
+      ? new Date(rec.expires_at * 1000).toLocaleString('vi-VN')
+      : 'Vĩnh viễn (Trọn đời)');
+  const issDisplay =
+    rec.issued_date_vn ||
+    (rec.issued_at
+      ? new Date(rec.issued_at * 1000).toLocaleString('vi-VN')
+      : new Date().toLocaleString('vi-VN'));
+  const voiceCnt = rec.voice_count ?? rec.allowed_voices?.length ?? 0;
+
+  const fields = [
+    ['MÃ THIẾT BỊ ĐĂNG KÝ (HWID)', rec.hwid || 'ANY'],
+    ['PHIÊN BẢN CẤP PHÉP', rec.scope === 'lan_server' ? 'Bản Web Phòng Thu (Mạng LAN)' : 'Bản Ứng Dụng Cá Nhân (1 Máy)'],
+    ['GÓI THỜI HẠN', rec.plan_label || 'Thương mại'],
+    ['THỜI HẠN HIỆU LỰC', expDisplay],
+    ['KHO GIỌNG MỞ KHÓA', `${voiceCnt} giọng mẫu bản quyền + 100% giọng riêng`],
+    ['NGÀY CẤP CHỨNG NHẬN', issDisplay],
+  ];
+
+  fields.forEach(([label, val], idx) => {
+    const col = idx % 2;
+    const row = Math.floor(idx / 2);
+    const x = col === 0 ? 76 : 620;
+    const y = 326 + row * 82;
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
+    ctx.beginPath();
+    ctx.roundRect(x, y - 26, 504, 66, 10);
+    ctx.fill();
+
+    ctx.fillStyle = '#8ECAE6';
+    ctx.font = '700 12px "Segoe UI", Arial, sans-serif';
+    ctx.fillText(label, x + 18, y - 4);
+
+    ctx.fillStyle = '#F4FAFF';
+    ctx.font = '700 19px "Segoe UI", Consolas, monospace';
+    ctx.fillText(String(val || '').slice(0, 40), x + 18, y + 24);
+  });
+
+  // Chân trang xác thực chữ ký RSA-2048 & Nhà phát hành
+  ctx.strokeStyle = 'rgba(142, 202, 230, 0.22)';
+  ctx.beginPath();
+  ctx.moveTo(76, 568);
+  ctx.lineTo(1124, 568);
+  ctx.stroke();
+
+  const keyTail = (rec.license_key || '').slice(-22);
+  ctx.fillStyle = '#9BBCD1';
+  ctx.font = '600 14px "Segoe UI", Arial, sans-serif';
+  ctx.fillText(
+    `Nhà phát hành: ${vendorInfo?.admin_name || 'Admin ChaoStudio'}${vendorInfo?.phone_zalo ? ` • Zalo/SĐT: ${vendorInfo.phone_zalo}` : ''}`,
+    76,
+    602
+  );
+  ctx.fillStyle = '#6F95AE';
+  ctx.font = '500 13px Consolas, monospace';
+  ctx.fillText(`Chữ ký số RSA-2048 SHA-256 đã xác thực • Mã định danh Key: ...${keyTail}`, 76, 626);
+
+  ctx.fillStyle = '#A8E6CF';
+  ctx.font = '800 16px "Segoe UI", Arial, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText('✓ VERIFIED RSA-2048', 1124, 612);
+
+  canvas.toBlob((blob) => {
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const safeHwid = String(rec.hwid || 'Client').replace(/[^A-Z0-9-]/gi, '_');
+    a.download = `ChungNhan_ChaoStudio_${safeHwid}.png`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }, 'image/png');
+}
 
 export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
   const navigate = useNavigate();
@@ -47,6 +265,14 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
   const [buyerNote, setBuyerNote] = useState('');
   const [buyerScope, setBuyerScope] = useState('single_pc');
   const [buyerPlan, setBuyerPlan] = useState('lifetime');
+  const [buyerTier, setBuyerTier] = useState('vip'); // 'vip' | 'basic'
+  const [buyerFeatures, setBuyerFeatures] = useState([]);
+  const [pricingDefaults, setPricingDefaults] = useState({
+    single_pc: { demo: 0, days_3: 79000, trial: 149000, monthly: 299000, yearly: 1990000, lifetime: 3990000, custom: 299000 },
+    lan_server: { demo: 0, days_3: 159000, trial: 299000, monthly: 599000, yearly: 3990000, lifetime: 7990000, custom: 599000 },
+  });
+  const [buyerPriceVnd, setBuyerPriceVnd] = useState(3990000);
+  const [priceManuallyEdited, setPriceManuallyEdited] = useState(false);
   const [customDays, setCustomDays] = useState(90);
   const [demoMaxChars, setDemoMaxChars] = useState(250);
   const [demoMaxRenders, setDemoMaxRenders] = useState(15);
@@ -64,6 +290,11 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
   const [crmSearch, setCrmSearch] = useState('');
   const [crmFilter, setCrmFilter] = useState('all'); // 'all' | 'expiring_soon' | 'expired'
   const [copiedRowId, setCopiedRowId] = useState('');
+  const [copiedZaloId, setCopiedZaloId] = useState('');
+  const [copiedRemindId, setCopiedRemindId] = useState('');
+  const [copiedIssuedZalo, setCopiedIssuedZalo] = useState(false);
+  const [editingPriceCustId, setEditingPriceCustId] = useState('');
+  const [editingPriceInput, setEditingPriceInput] = useState('0');
   const [prefilledNotice, setPrefilledNotice] = useState('');
   const [transferringCustomerId, setTransferringCustomerId] = useState('');
   const [transferNewHwid, setTransferNewHwid] = useState('');
@@ -117,6 +348,9 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
           if (data.customers_data) {
             setCustomersData(data.customers_data);
           }
+          if (data.pricing_defaults) {
+            setPricingDefaults(data.pricing_defaults);
+          }
         }
       } catch {
         // ignore
@@ -127,6 +361,17 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
       active = false;
     };
   }, []);
+
+  const suggestedPriceVnd = (() => {
+    if (buyerPlan === 'demo') return 0;
+    const scTable = pricingDefaults?.[buyerScope] || pricingDefaults?.single_pc || {};
+    const base = Number(scTable[buyerPlan] ?? scTable.monthly ?? 0);
+    return buyerTier === 'basic' && base > 0
+      ? Math.round((base * 0.7) / 1000) * 1000
+      : base;
+  })();
+  const effectiveBuyerPriceVnd =
+    buyerPlan === 'demo' ? 0 : priceManuallyEdited ? buyerPriceVnd : suggestedPriceVnd;
 
   if (licenseInfo && !licenseInfo.is_seller_machine) {
     return <Navigate to="/" replace />;
@@ -151,6 +396,9 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         customer_note: buyerNote.trim(),
         plan: buyerPlan,
         scope: buyerScope,
+        tier: buyerTier,
+        allowed_features: buyerTier === 'vip' ? null : buyerFeatures,
+        price_vnd: Math.max(0, Math.round(Number(effectiveBuyerPriceVnd) || 0)),
         allowed_voices: keyAllowedVoices,
         force_anti_scam: Boolean(forceAntiScam),
       };
@@ -392,6 +640,9 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
     setBuyerScope(cust.scope === 'lan_server' ? 'lan_server' : 'single_pc');
     const knownPlans = ['lifetime', 'yearly', 'monthly', 'trial', 'days_3', 'demo', 'custom'];
     setBuyerPlan(knownPlans.includes(cust.plan) ? cust.plan : 'monthly');
+    setBuyerTier(cust.tier === 'basic' ? 'basic' : 'vip');
+    setBuyerFeatures(Array.isArray(cust.allowed_features) ? cust.allowed_features : []);
+    setPriceManuallyEdited(false);
     if (cust.plan === 'custom' && cust.duration_days > 0) {
       setCustomDays(cust.duration_days);
     }
@@ -432,6 +683,46 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
     if (ok) {
       setCopiedRowId(cust.id);
       setTimeout(() => setCopiedRowId(''), 2000);
+    }
+  };
+
+  const handleCopyZaloHandover = async (rec, isIssuedBox = false) => {
+    const msg = buildZaloHandoverText(rec, { admin_name: adminName, phone_zalo: phoneZalo });
+    const ok = await copyTextSafe(msg);
+    if (ok) {
+      if (isIssuedBox) {
+        setCopiedIssuedZalo(true);
+        setTimeout(() => setCopiedIssuedZalo(false), 2200);
+      } else {
+        setCopiedZaloId(rec.id);
+        setTimeout(() => setCopiedZaloId(''), 2200);
+      }
+    }
+  };
+
+  const handleCopyZaloReminder = async (cust) => {
+    const msg = buildZaloRenewalReminderText(cust, { admin_name: adminName, phone_zalo: phoneZalo });
+    const ok = await copyTextSafe(msg);
+    if (ok) {
+      setCopiedRemindId(cust.id);
+      setTimeout(() => setCopiedRemindId(''), 2200);
+    }
+  };
+
+  const handleSaveCustomerOrderPrice = async (custId) => {
+    try {
+      const res = await apiFetch(`/api/seller/customers/${encodeURIComponent(custId)}/price`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ price_vnd: Math.max(0, Math.round(Number(editingPriceInput) || 0)) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.customers_data) {
+        setCustomersData(data.customers_data);
+      }
+      setEditingPriceCustId('');
+    } catch {
+      setEditingPriceCustId('');
     }
   };
 
@@ -639,7 +930,10 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                 <label className="field-label">Loại phiên bản cấp cho khách</label>
                 <select
                   value={buyerScope}
-                  onChange={(e) => setBuyerScope(e.target.value)}
+                  onChange={(e) => {
+                    setPriceManuallyEdited(false);
+                    setBuyerScope(e.target.value);
+                  }}
                   className="control-select"
                 >
                   <option value="single_pc">Bản App 1 Máy (CHAO1-APP)</option>
@@ -652,7 +946,10 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                   <label className="field-label">Thời hạn bản quyền</label>
                   <select
                     value={buyerPlan}
-                    onChange={(e) => setBuyerPlan(e.target.value)}
+                    onChange={(e) => {
+                      setPriceManuallyEdited(false);
+                      setBuyerPlan(e.target.value);
+                    }}
                     className="control-select"
                   >
                     <option value="lifetime">Vĩnh viễn (Trọn đời)</option>
@@ -681,6 +978,107 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                 )}
               </div>
             </div>
+
+            {/* PHÂN TẦNG HẠNG GÓI (VIP FULL TÍNH NĂNG VS CƠ BẢN) & GIÁ ĐƠN HÀNG GỢI Ý */}
+            <div className="responsive-2col" style={{ gap: '0.7rem', marginBottom: '0.72rem' }}>
+              <div style={{ minWidth: 0 }}>
+                <label className="field-label">Phân hạng tính năng Key</label>
+                <div className="segmented-tabs" style={{ width: '100%', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+                  <button
+                    type="button"
+                    className={`segmented-btn ${buyerTier === 'vip' ? 'active' : ''}`}
+                    onClick={() => {
+                      setPriceManuallyEdited(false);
+                      setBuyerTier('vip');
+                    }}
+                  >
+                    ★ Gói VIP (Mở full)
+                  </button>
+                  <button
+                    type="button"
+                    className={`segmented-btn ${buyerTier === 'basic' ? 'active' : ''}`}
+                    onClick={() => {
+                      setPriceManuallyEdited(false);
+                      setBuyerTier('basic');
+                    }}
+                  >
+                    Gói Cơ Bản (Giới hạn)
+                  </button>
+                </div>
+              </div>
+
+              <div style={{ minWidth: 0 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.32rem' }}>
+                  <label className="field-label" style={{ marginBottom: 0 }}>
+                    Giá thu đơn này (VNĐ)
+                  </label>
+                  <span className="mono" style={{ fontSize: '0.71rem', color: 'var(--cs-success)', fontWeight: 700 }}>
+                    {formatVnd(effectiveBuyerPriceVnd)}
+                  </span>
+                </div>
+                <input
+                  type="number"
+                  min={0}
+                  step={10000}
+                  disabled={buyerPlan === 'demo'}
+                  value={effectiveBuyerPriceVnd}
+                  onChange={(e) => {
+                    setPriceManuallyEdited(true);
+                    setBuyerPriceVnd(Math.max(0, parseInt(e.target.value || '0', 10)));
+                  }}
+                  className="control-input mono"
+                />
+              </div>
+            </div>
+
+            {buyerTier === 'basic' && (
+              <div
+                className="sub-drawer"
+                style={{
+                  marginBottom: '0.72rem',
+                  padding: '0.55rem 0.72rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.4rem',
+                }}
+              >
+                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--cs-primary-ink)' }}>
+                  Gói Cơ Bản mặc định mở Clone Tiếng Việt 1 giọng + Xuất WAV/MP3/SRT. Tích ô bên dưới nếu muốn tặng thêm tính năng VIP:
+                </span>
+                <div className="responsive-2col" style={{ gap: '0.38rem' }}>
+                  {PREMIUM_FEATURES_LIST.map((ft) => {
+                    const checked = buyerFeatures.includes(ft.id);
+                    return (
+                      <label
+                        key={ft.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.42rem',
+                          fontSize: '0.73rem',
+                          color: checked ? 'var(--cs-success)' : 'var(--cs-text-muted)',
+                          fontWeight: checked ? 700 : 500,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const next = e.target.checked
+                              ? [...buyerFeatures, ft.id]
+                              : buyerFeatures.filter((x) => x !== ft.id);
+                            setBuyerFeatures(next);
+                          }}
+                          style={{ width: '14px', height: '14px', accentColor: 'var(--cs-success)', flexShrink: 0 }}
+                        />
+                        <span>{ft.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {buyerPlan === 'demo' && (
               <div
@@ -1000,7 +1398,33 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                       style={{ borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
                     >
                       {copiedKey ? <Check size={14} style={{ color: 'var(--cs-success)' }} /> : <Copy size={14} />}
-                      <span>{copiedKey ? 'Đã sao chép Key!' : 'Sao chép Key gửi khách'}</span>
+                      <span>{copiedKey ? 'Đã chép Key!' : 'Chép Key'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleCopyZaloHandover(issuedResult, true)}
+                      className="btn-secondary"
+                      style={{ borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
+                      title="Sao chép trọn bộ tin nhắn bàn giao Zalo gồm Link tải + Mã Key + 3 bước kích hoạt"
+                    >
+                      {copiedIssuedZalo ? <Check size={14} style={{ color: 'var(--cs-success)' }} /> : <MessageSquare size={14} />}
+                      <span>{copiedIssuedZalo ? 'Đã chép tin Zalo!' : 'Tin Bàn Giao Zalo'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadLicenseCertificatePng(issuedResult, {
+                          admin_name: adminName,
+                          phone_zalo: phoneZalo,
+                        })
+                      }
+                      className="btn-secondary"
+                      title="Tải ảnh Thẻ Chứng Nhận Bản Quyền Chính Thức (.PNG) gửi kèm cho khách"
+                    >
+                      <Award size={14} />
+                      <span>Thẻ Bản Quyền (.PNG)</span>
                     </button>
 
                     {canActivateDirectlyHere && (
@@ -1397,6 +1821,36 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+            {/* BẢNG THỐNG KÊ DOANH THU & TÌNH TRẠNG BẢN QUYỀN KHÁCH HÀNG */}
+            <div className="cs-auto-fit-cards" style={{ gap: '0.55rem' }}>
+              <div className="sub-drawer" style={{ padding: '0.55rem 0.75rem', background: 'var(--cs-success-surface)', borderColor: 'color-mix(in srgb, var(--cs-success) 40%, var(--cs-border))' }}>
+                <span style={{ fontSize: '0.71rem', color: 'var(--cs-text-muted)', fontWeight: 600, display: 'block' }}>
+                  Doanh thu tháng {customersData?.summary?.current_month_label || ''}
+                </span>
+                <strong className="mono" style={{ fontSize: '1.02rem', color: 'var(--cs-success)' }}>
+                  {formatVnd(customersData?.summary?.month_revenue_vnd || 0)}
+                </strong>
+              </div>
+
+              <div className="sub-drawer" style={{ padding: '0.55rem 0.75rem', background: 'var(--cs-primary-soft)', borderColor: 'color-mix(in srgb, var(--cs-primary) 40%, var(--cs-border))' }}>
+                <span style={{ fontSize: '0.71rem', color: 'var(--cs-text-muted)', fontWeight: 600, display: 'block' }}>
+                  Tổng doanh thu tích lũy ({customersData?.summary?.paid_orders_count || 0} đơn)
+                </span>
+                <strong className="mono" style={{ fontSize: '1.02rem', color: 'var(--cs-primary-ink)' }}>
+                  {formatVnd(customersData?.summary?.total_revenue_vnd || 0)}
+                </strong>
+              </div>
+
+              <div className="sub-drawer" style={{ padding: '0.55rem 0.75rem' }}>
+                <span style={{ fontSize: '0.71rem', color: 'var(--cs-text-muted)', fontWeight: 600, display: 'block' }}>
+                  Khách đang hoạt động
+                </span>
+                <strong className="mono" style={{ fontSize: '1.02rem', color: 'var(--cs-text)' }}>
+                  {customersData?.summary?.active || 0} / {customersData?.summary?.total || 0} máy
+                </strong>
+              </div>
+            </div>
+
             <div style={{ position: 'relative', maxWidth: '420px' }}>
               <Search
                 size={14}
@@ -1466,6 +1920,16 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                           <span className="readonly-badge" style={{ fontSize: '0.68rem' }}>
                             {cust.key_prefix || (cust.scope === 'lan_server' ? 'CHAO1-WEB' : 'CHAO1-APP')}
                           </span>
+                          <span
+                            className="readonly-badge"
+                            style={{
+                              fontSize: '0.67rem',
+                              textTransform: 'none',
+                              color: cust.tier === 'basic' ? 'var(--cs-text-muted)' : 'var(--cs-primary-ink)',
+                            }}
+                          >
+                            {cust.tier === 'basic' ? 'Cơ Bản' : '★ VIP'}
+                          </span>
                         </div>
 
                         <div
@@ -1480,6 +1944,12 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                           <span className="mono">HWID: {cust.hwid}</span>
                           <span>Gói: {cust.plan_label}</span>
                           <span>Hết hạn: {cust.expires_date_vn}</span>
+                          <span className="mono" style={{ color: 'var(--cs-success)', fontWeight: 700 }}>
+                            Thu: {formatVnd(cust.price_vnd || 0)}
+                            {cust.cumulative_revenue_vnd > (cust.price_vnd || 0)
+                              ? ` (Tổng ${formatVnd(cust.cumulative_revenue_vnd)})`
+                              : ''}
+                          </span>
                           <span title={(cust.allowed_voices || []).join(', ')}>
                             Mở khóa: <strong>{cust.voice_count} giọng</strong>
                           </span>
@@ -1552,21 +2022,90 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                         </button>
 
                         {cust.license_key && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyCustomerRowKey(cust)}
+                              className="btn-secondary"
+                              style={{ minHeight: '30px', padding: '0 0.52rem', fontSize: '0.72rem' }}
+                              title="Sao chép lại Mã Key gần nhất của khách này"
+                            >
+                              {copiedRowId === cust.id ? (
+                                <Check size={11} style={{ color: 'var(--cs-success)' }} />
+                              ) : (
+                                <Copy size={11} />
+                              )}
+                              <span>{copiedRowId === cust.id ? 'Đã chép' : 'Key'}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleCopyZaloHandover(cust, false)}
+                              className="btn-secondary"
+                              style={{ minHeight: '30px', padding: '0 0.52rem', fontSize: '0.72rem' }}
+                              title="Sao chép tin nhắn bàn giao Zalo đầy đủ (Link tải + Key + Hướng dẫn)"
+                            >
+                              {copiedZaloId === cust.id ? (
+                                <Check size={11} style={{ color: 'var(--cs-success)' }} />
+                              ) : (
+                                <MessageSquare size={11} />
+                              )}
+                              <span>{copiedZaloId === cust.id ? 'Đã chép' : 'Tin Zalo'}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                downloadLicenseCertificatePng(cust, {
+                                  admin_name: adminName,
+                                  phone_zalo: phoneZalo,
+                                })
+                              }
+                              className="btn-secondary"
+                              style={{ minHeight: '30px', padding: '0 0.48rem', fontSize: '0.72rem' }}
+                              title="Tải Thẻ Chứng Nhận Bản Quyền (.PNG) cho khách này"
+                            >
+                              <Award size={11} />
+                              <span>Thẻ .PNG</span>
+                            </button>
+                          </>
+                        )}
+
+                        {(cust.status === 'expiring_soon' || cust.status === 'expired') && (
                           <button
                             type="button"
-                            onClick={() => handleCopyCustomerRowKey(cust)}
+                            onClick={() => handleCopyZaloReminder(cust)}
                             className="btn-secondary"
-                            style={{ minHeight: '32px', padding: '0 0.58rem', fontSize: '0.73rem' }}
-                            title="Sao chép lại Mã Key gần nhất của khách này"
+                            style={{
+                              minHeight: '30px',
+                              padding: '0 0.52rem',
+                              fontSize: '0.72rem',
+                              borderColor: 'var(--cs-warning)',
+                              color: 'var(--cs-warning)',
+                            }}
+                            title="Sao chép lời nhắc gia hạn lịch sự để gửi Zalo cho khách"
                           >
-                            {copiedRowId === cust.id ? (
-                              <Check size={12} style={{ color: 'var(--cs-success)' }} />
-                            ) : (
-                              <Copy size={12} />
-                            )}
-                            <span>{copiedRowId === cust.id ? 'Đã chép' : 'Copy Key'}</span>
+                            {copiedRemindId === cust.id ? <Check size={11} /> : <BellRing size={11} />}
+                            <span>{copiedRemindId === cust.id ? 'Đã chép nhắc' : 'Nhắc gia hạn'}</span>
                           </button>
                         )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (editingPriceCustId === cust.id) {
+                              setEditingPriceCustId('');
+                            } else {
+                              setEditingPriceCustId(cust.id);
+                              setEditingPriceInput(String(cust.price_vnd || 0));
+                            }
+                          }}
+                          className="btn-secondary"
+                          style={{ minHeight: '30px', padding: '0 0.46rem', fontSize: '0.72rem' }}
+                          title="Chỉnh lại giá thực thu của đơn hàng này"
+                        >
+                          <DollarSign size={11} />
+                        </button>
 
                         <button
                           type="button"
@@ -1584,6 +2123,45 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                           <Trash2 size={12} />
                         </button>
                       </div>
+
+                      {editingPriceCustId === cust.id && (
+                        <div
+                          style={{
+                            width: '100%',
+                            marginTop: '0.28rem',
+                            padding: '0.45rem 0.65rem',
+                            borderRadius: '9px',
+                            background: 'var(--cs-card-bg)',
+                            border: '1px solid var(--cs-border-control)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.45rem',
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <span style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--cs-text-muted)' }}>
+                            Cập nhật giá thu thực tế (VNĐ):
+                          </span>
+                          <input
+                            type="number"
+                            min={0}
+                            step={10000}
+                            value={editingPriceInput}
+                            onChange={(e) => setEditingPriceInput(e.target.value)}
+                            className="control-input mono"
+                            style={{ width: '150px', minHeight: '32px', fontSize: '0.77rem' }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleSaveCustomerOrderPrice(cust.id)}
+                            className="btn-generate"
+                            style={{ width: 'auto', minHeight: '32px', padding: '0 0.75rem', fontSize: '0.75rem' }}
+                          >
+                            <Check size={12} />
+                            <span>Lưu giá</span>
+                          </button>
+                        </div>
+                      )}
 
                       {transferringCustomerId === cust.id && (
                         <div

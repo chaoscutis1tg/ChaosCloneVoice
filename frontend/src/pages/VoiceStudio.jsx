@@ -36,6 +36,9 @@ import {
   Save,
   FolderOpen,
   ShieldAlert,
+  Globe,
+  Layers,
+  Plus,
 } from 'lucide-react';
 
 import { ChaoMascot, ChaoIcon } from '../components/brand';
@@ -45,6 +48,7 @@ import {
   buildApiUrl,
   decodeMetricsHeader,
   EMOTION_OPTIONS,
+  LANGUAGE_OPTIONS,
   loadStudioPreferences,
 } from '../services/api';
 import { analyzeAudioBlobForCharts } from '../utils/audioMetrics';
@@ -86,8 +90,10 @@ export default function VoiceStudio() {
 
   const [renderDevice, setRenderDevice] = useState(initialPrefs.defaultDevice || 'auto');
   const [scriptMode, setScriptMode] = useState('single');
+  const [language, setLanguage] = useState('vi');
   const [vnImeMode, setVnImeMode] = useState(() => loadSavedVnImeMode());
   const [studioNotice, setStudioNotice] = useState('');
+  const [studioSuccessNotice, setStudioSuccessNotice] = useState('');
 
   useEffect(() => {
     const onImeChanged = (ev) => {
@@ -157,6 +163,16 @@ export default function VoiceStudio() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
   const [isSplittingStory, setIsSplittingStory] = useState(false);
+  const [isAutoCasting, setIsAutoCasting] = useState(false);
+
+  // Hàng đợi Đa Tập (Multi-Episode Render Queue)
+  const [showEpisodeDrawer, setShowEpisodeDrawer] = useState(false);
+  const [episodeInputs, setEpisodeInputs] = useState([
+    { title: 'Tập 1', text: '' },
+    { title: 'Tập 2', text: '' },
+  ]);
+  const [episodeBatch, setEpisodeBatch] = useState(null);
+  const [isStartingEpisodes, setIsStartingEpisodes] = useState(false);
 
   // Ngăn Lịch sử 20 phiên tạo giọng
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
@@ -297,6 +313,9 @@ export default function VoiceStudio() {
     }
     if (params.preset_id) setPresetId(params.preset_id);
     if (params.render_device) setRenderDevice(params.render_device);
+    if (params.language && ['vi', 'en', 'zh', 'ja'].includes(params.language)) {
+      setLanguage(params.language);
+    }
   }, []);
 
   const fetchHistory = useCallback(async () => {
@@ -1004,6 +1023,7 @@ export default function VoiceStudio() {
           emotion: selectedEmotion || 'normal',
           speed,
           voice_fx: voiceFx,
+          language,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -1080,6 +1100,119 @@ export default function VoiceStudio() {
     }
   };
 
+  const licFeatures = serverStatus.license?.features || null;
+  const isMultilingualLocked = Boolean(licFeatures && licFeatures.multilingual === false);
+  const isMultiSpeakerLocked = Boolean(licFeatures && licFeatures.multi_speaker === false);
+  const isProExportLocked = Boolean(licFeatures && licFeatures.pro_export_queue === false);
+
+  const handleAutoCastRawStory = async () => {
+    if (!text.trim() || isAutoCasting || isJobRunning) return;
+    if (isMultiSpeakerLocked) {
+      setStudioNotice('Tính năng Chia Vai Tự Động & Hội Thoại Đa Vai thuộc Gói VIP. Liên hệ Admin để mở khóa Gói VIP.');
+      return;
+    }
+    setIsAutoCasting(true);
+    setStudioNotice('');
+    setStudioSuccessNotice('');
+    try {
+      const res = await apiFetch('/api/script/auto-cast', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text,
+          default_narrator: selectedProfile || profileKeys[0] || '',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Không thể phân vai tự động từ kịch bản này.');
+      if (data.dialogue_text) {
+        setText(data.dialogue_text);
+        setScriptMode('dialogue');
+        const castPairs = Object.entries(data.cast_map || {})
+          .slice(0, 4)
+          .map(([ch, vo]) => (ch === vo ? vo : `${ch} → ${vo}`))
+          .join(', ');
+        setStudioSuccessNotice(
+          `Đã tự động phân ${data.speaker_count || 1} vai (${castPairs || 'Dẫn chuyện'}) cho ${data.line_count || 1} câu thoại!`
+        );
+      }
+    } catch (err) {
+      setStudioNotice(err.message || 'Lỗi khi chia vai tự động.');
+    } finally {
+      setIsAutoCasting(false);
+    }
+  };
+
+  const handleStartEpisodeQueue = async () => {
+    const validEps = episodeInputs.filter((ep) => ep.text && ep.text.trim().length > 0);
+    if (validEps.length === 0 || isStartingEpisodes) {
+      setStudioNotice('Vui lòng nhập kịch bản cho ít nhất 1 tập trong Hàng đợi Đa Tập.');
+      return;
+    }
+    if (isProExportLocked) {
+      setStudioNotice('Tính năng Hàng Đợi Đa Tập thuộc Gói VIP. Vui lòng liên hệ Admin để nâng cấp.');
+      return;
+    }
+    setIsStartingEpisodes(true);
+    setStudioNotice('');
+    try {
+      const res = await apiFetch('/api/episodes/batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          episodes: validEps.map((ep, idx) => ({
+            title: ep.title?.trim() || `Tập ${idx + 1}`,
+            text: ep.text,
+            script_mode: /^\s*\[[^[\]]+\]\s*[:：]/m.test(ep.text)
+              ? 'dialogue'
+              : /\d{1,2}:\d{2}:\d{2}/.test(ep.text) && ep.text.includes('-->')
+                ? 'srt'
+                : 'batch',
+          })),
+          sample_name: selectedProfile || profileKeys[0] || null,
+          emotion: selectedEmotion || 'normal',
+          speed,
+          language,
+          voice_fx: voiceFx,
+          dialogue_gap_sec: dialogueGapSec,
+          preset_id: presetId,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Không thể khởi chạy Hàng đợi Đa Tập.');
+      setEpisodeBatch(data);
+    } catch (err) {
+      setStudioNotice(err.message || 'Lỗi xếp hàng đa tập.');
+    } finally {
+      setIsStartingEpisodes(false);
+    }
+  };
+
+  useEffect(() => {
+    const gid = episodeBatch?.batch_group_id;
+    if (!gid || episodeBatch?.status !== 'running') return;
+    let stopped = false;
+    const timer = setInterval(async () => {
+      try {
+        const res = await apiFetch(`/api/episodes/${encodeURIComponent(gid)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!stopped && data?.batch_group_id) {
+          setEpisodeBatch(data);
+          if (data.status !== 'running') {
+            fetchHistory();
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }, 1500);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [episodeBatch?.batch_group_id, episodeBatch?.status, fetchHistory]);
+
   const handleCancelRunningJob = async () => {
     if (!currentJob?.job_id || isCancelling) return;
     setIsCancelling(true);
@@ -1131,6 +1264,7 @@ export default function VoiceStudio() {
     formData.append('seed', String(seedLocked ? seedValue : 0));
     formData.append('preset_id', presetId);
     formData.append('render_device', renderDevice);
+    formData.append('language', language);
 
     if (isCreatingProfile && file) {
       formData.append('file', file);
@@ -1282,6 +1416,77 @@ export default function VoiceStudio() {
 
   const isJobRunning = Boolean(activeJobId) || isSubmitting;
   const currentDisplay = activeTab === 'reference' ? referenceInspect : clonedInspect;
+
+  // Phím tắt Phòng thu chuyên nghiệp: Space (Nghe/Tạm dừng), Alt + ↑/↓ (Chuyển câu trước/sau), Ctrl + S (Lưu nháp nhanh)
+  useEffect(() => {
+    const onStudioHotkeys = (ev) => {
+      const tg = ev.target;
+      const tag = (tg?.tagName || '').toUpperCase();
+      const isTypingField =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        Boolean(tg?.isContentEditable);
+
+      if ((ev.ctrlKey || ev.metaKey) && (ev.key === 's' || ev.key === 'S')) {
+        if (text.trim()) {
+          ev.preventDefault();
+          handleSaveCurrentDraft();
+          setStudioSuccessNotice('Đã lưu nhanh kịch bản vào Kho Bản Nháp (Ctrl + S).');
+        }
+        return;
+      }
+
+      if (ev.altKey && (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') && batchItemsView.length > 1) {
+        const readyItems = batchItemsView
+          .map((it, idx) => ({ it, idx }))
+          .filter((x) => x.it.status === 'completed' && x.it.url);
+        if (readyItems.length > 0) {
+          ev.preventDefault();
+          const curPos = readyItems.findIndex((x) => x.it.sourceKey === clonedInspect?.sourceKey);
+          const delta = ev.key === 'ArrowDown' ? 1 : -1;
+          const nextPos =
+            curPos < 0
+              ? 0
+              : (curPos + delta + readyItems.length) % readyItems.length;
+          const picked = readyItems[nextPos];
+          setClonedInspect({
+            jobId: currentJob?.job_id,
+            itemIndex: picked.it.index,
+            url: picked.it.url,
+            sourceKey: picked.it.sourceKey,
+            label: picked.it.label,
+            textLine: picked.it.line,
+            analysis: picked.it.analysis,
+            autoPlay: false,
+          });
+          setActiveTab('cloned');
+          setAutoPlayBatchIdx(picked.idx);
+          setPlaySeqTick((n) => n + 1);
+        }
+        return;
+      }
+
+      if (ev.code === 'Space' && !isTypingField && tag !== 'BUTTON' && tag !== 'A') {
+        const allAudios = Array.from(document.querySelectorAll('.ocean-player audio'));
+        const playingAudio = allAudios.find((a) => !a.paused);
+        if (playingAudio) {
+          ev.preventDefault();
+          playingAudio.pause();
+          return;
+        }
+        const preferredBtn =
+          document.querySelector('.batch-item-card.selected .ocean-player button') ||
+          document.querySelector('.ocean-player button');
+        if (preferredBtn) {
+          ev.preventDefault();
+          preferredBtn.click();
+        }
+      }
+    };
+    window.addEventListener('keydown', onStudioHotkeys);
+    return () => window.removeEventListener('keydown', onStudioHotkeys);
+  });
   const scriptLinesCount = text.split('\n').filter((l) => l.trim().length > 0).length;
   const srtCueCount = (text.match(/\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}\s*-->\s*\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}/g) || []).length;
   const hasDialogueSyntaxInText = /^\s*\[[^[\]]+\]\s*[:：]/m.test(text);
@@ -1341,6 +1546,35 @@ export default function VoiceStudio() {
             aria-label="Đóng thông báo"
           >
             <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {studioSuccessNotice && (
+        <div
+          className="sub-drawer"
+          style={{
+            marginBottom: '0.85rem',
+            padding: '0.52rem 0.8rem',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.6rem',
+            background: 'var(--cs-success-surface)',
+            borderColor: 'color-mix(in srgb, var(--cs-success) 45%, var(--cs-border))',
+            fontSize: '0.78rem',
+            color: 'var(--cs-success)',
+            fontWeight: 650,
+          }}
+        >
+          <span>✓ {studioSuccessNotice}</span>
+          <button
+            type="button"
+            onClick={() => setStudioSuccessNotice('')}
+            className="tag-pill"
+            style={{ padding: '0.12rem 0.38rem', background: 'var(--cs-card-bg)' }}
+          >
+            <X size={12} />
           </button>
         </div>
       )}
@@ -1437,10 +1671,16 @@ export default function VoiceStudio() {
                 <button
                   type="button"
                   className={`segmented-btn ${scriptMode === 'dialogue' ? 'active' : ''}`}
-                  onClick={() => setScriptMode('dialogue')}
+                  onClick={() => {
+                    if (isMultiSpeakerLocked) {
+                      setStudioNotice('Chế độ Hội thoại Đa Vai thuộc Gói VIP. Vui lòng liên hệ Admin để mở khóa.');
+                      return;
+                    }
+                    setScriptMode('dialogue');
+                  }}
                   title="Nhiều nhân vật đối thoại với nhau + tự ghép 1 file Master + phụ đề .SRT"
                 >
-                  Đa Vai
+                  {isMultiSpeakerLocked ? 'Đa Vai (VIP)' : 'Đa Vai'}
                 </button>
                 <button
                   type="button"
@@ -1528,6 +1768,51 @@ export default function VoiceStudio() {
                   <span>{isTranscribingAudio ? 'Đang tách...' : 'Tách lời Audio'}</span>
                 </button>
 
+                {text.trim().length > 0 && scriptMode !== 'srt' && (
+                  <button
+                    type="button"
+                    onClick={handleAutoCastRawStory}
+                    disabled={isAutoCasting || isJobRunning}
+                    className="btn-secondary"
+                    style={{
+                      padding: '0.22rem 0.54rem',
+                      minHeight: '30px',
+                      fontSize: '0.73rem',
+                      borderColor: 'var(--cs-primary)',
+                      color: 'var(--cs-primary-ink)',
+                    }}
+                    title="Tự động tách lời dẫn & lời thoại trong ngoặc kép, đoán cảm xúc và gán nhân vật trong Kho Giọng (1 chạm)"
+                  >
+                    {isAutoCasting ? <Loader2 size={12} className="loader" /> : <Sparkles size={12} />}
+                    <span>Chia vai</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isProExportLocked) {
+                      setStudioNotice('Tính năng Hàng Đợi Đa Tập thuộc Gói VIP. Liên hệ Admin để nâng cấp.');
+                      return;
+                    }
+                    setShowEpisodeDrawer((v) => !v);
+                  }}
+                  disabled={isJobRunning}
+                  className="btn-secondary"
+                  style={{
+                    padding: '0.22rem 0.54rem',
+                    minHeight: '30px',
+                    fontSize: '0.73rem',
+                    borderColor: showEpisodeDrawer ? 'var(--cs-primary)' : undefined,
+                    background: showEpisodeDrawer ? 'var(--cs-primary-soft)' : undefined,
+                    color: showEpisodeDrawer ? 'var(--cs-primary-ink)' : undefined,
+                  }}
+                  title="Xếp hàng từ 2 đến 15 tập kịch bản chạy nối tiếp tự động & tải 1 file ZIP phân thư mục từng tập"
+                >
+                  <Layers size={13} />
+                  <span>{isProExportLocked ? 'Đa tập (VIP)' : 'Đa tập'}</span>
+                </button>
+
                 {text.trim().length > 0 && (
                   <button
                     type="button"
@@ -1583,6 +1868,52 @@ export default function VoiceStudio() {
                     gap: '0.26rem',
                     padding: '0.16rem 0.48rem',
                     borderRadius: '999px',
+                    background: language !== 'vi' ? 'var(--cs-primary-soft)' : 'var(--cs-well-bg)',
+                    border: `1px solid ${language !== 'vi' ? 'var(--cs-primary)' : 'var(--cs-border)'}`,
+                  }}
+                  title="Chọn ngôn ngữ đầu ra (vẫn giữ nguyên 100% màu âm sắc giọng nhân vật đang chọn)"
+                >
+                  <Globe
+                    size={12}
+                    style={{ color: language !== 'vi' ? 'var(--cs-primary-ink)' : 'var(--cs-text-subtle)' }}
+                  />
+                  <select
+                    value={language}
+                    onChange={(e) => {
+                      const nextLang = e.target.value;
+                      if (nextLang !== 'vi' && isMultilingualLocked) {
+                        setStudioNotice('Tính năng Clone Đa Ngôn Ngữ (Anh / Trung / Nhật) thuộc Gói VIP. Liên hệ Admin để nâng cấp.');
+                        return;
+                      }
+                      setLanguage(nextLang);
+                    }}
+                    aria-label="Ngôn ngữ đọc đầu ra"
+                    style={{
+                      background: 'transparent',
+                      border: 'none',
+                      outline: 'none',
+                      color: language !== 'vi' ? 'var(--cs-primary-ink)' : 'var(--cs-text-muted)',
+                      fontSize: '0.71rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      padding: 0,
+                    }}
+                  >
+                    {LANGUAGE_OPTIONS.map((lg) => (
+                      <option key={lg.id} value={lg.id}>
+                        {lg.shortLabel}{lg.id !== 'vi' && isMultilingualLocked ? ' (VIP)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.26rem',
+                    padding: '0.16rem 0.48rem',
+                    borderRadius: '999px',
                     background: vnImeMode !== 'off' ? 'var(--cs-success-surface)' : 'var(--cs-well-bg)',
                     border: `1px solid ${vnImeMode !== 'off'
                         ? 'color-mix(in srgb, var(--cs-success) 40%, var(--cs-border))'
@@ -1628,6 +1959,190 @@ export default function VoiceStudio() {
                 )}
               </div>
             </div>
+
+            {/* Ngăn Hàng Đợi Đa Tập (Multi-Episode Render Queue) */}
+            {showEpisodeDrawer && (
+              <div
+                className="sub-drawer"
+                style={{
+                  marginBottom: '0.65rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.52rem',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
+                  <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--cs-primary-ink)' }}>
+                    Hàng Đợi Kết Xuất Đa Tập ({episodeInputs.length} tập • Tự chạy nối tiếp)
+                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem', flexWrap: 'wrap' }}>
+                    {text.trim() && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEpisodeInputs((prev) =>
+                            prev.map((ep, idx) => (idx === 0 ? { ...ep, text } : ep))
+                          )
+                        }
+                        className="tag-pill"
+                        style={{ fontSize: '0.7rem', background: 'var(--cs-card-bg)' }}
+                      >
+                        Chép ô chính → Tập 1
+                      </button>
+                    )}
+                    {episodeInputs.length < 15 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEpisodeInputs((prev) => [
+                            ...prev,
+                            { title: `Tập ${prev.length + 1}`, text: '' },
+                          ])
+                        }
+                        className="tag-pill"
+                        style={{ fontSize: '0.7rem', background: 'var(--cs-card-bg)', color: 'var(--cs-primary-ink)', fontWeight: 700 }}
+                      >
+                        <Plus size={11} />
+                        <span>Thêm tập</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowEpisodeDrawer(false)}
+                      className="tag-pill"
+                      style={{ padding: '0.16rem 0.4rem' }}
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.42rem', maxHeight: '220px', overflowY: 'auto' }}>
+                  {episodeInputs.map((ep, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.28rem',
+                        padding: '0.45rem 0.58rem',
+                        borderRadius: '9px',
+                        background: 'var(--cs-card-bg)',
+                        border: '1px solid var(--cs-border)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
+                        <input
+                          type="text"
+                          value={ep.title}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setEpisodeInputs((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, title: val } : item))
+                            );
+                          }}
+                          placeholder={`Tên Tập ${idx + 1}...`}
+                          className="control-input"
+                          style={{ minHeight: '28px', padding: '0.15rem 0.5rem', fontSize: '0.76rem', fontWeight: 700, maxWidth: '220px' }}
+                        />
+                        {episodeInputs.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEpisodeInputs((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="tag-pill"
+                            style={{ padding: '0.12rem 0.36rem', color: 'var(--cs-error)' }}
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        )}
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={ep.text}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setEpisodeInputs((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, text: val } : item))
+                          );
+                        }}
+                        placeholder={`Dán nội dung ${ep.title || `Tập ${idx + 1}`} (hỗ trợ cả văn bản thường, [Vai]: thoại hoặc .SRT)...`}
+                        className="control-textarea"
+                        style={{ minHeight: '52px', fontSize: '0.78rem' }}
+                      />
+                    </div>
+                  ))}
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
+                  <button
+                    type="button"
+                    onClick={handleStartEpisodeQueue}
+                    disabled={isStartingEpisodes || episodeBatch?.status === 'running'}
+                    className="btn-generate"
+                    style={{ width: 'auto', minHeight: '36px', padding: '0 0.95rem', fontSize: '0.78rem' }}
+                  >
+                    {isStartingEpisodes || episodeBatch?.status === 'running' ? (
+                      <Loader2 size={13} className="loader" />
+                    ) : (
+                      <PlayCircle size={14} />
+                    )}
+                    <span>
+                      {episodeBatch?.status === 'running'
+                        ? `Đang chạy ${episodeBatch.completed_episodes}/${episodeBatch.total_episodes} tập...`
+                        : 'Bắt đầu Chạy Hàng Đợi Đa Tập'}
+                    </span>
+                  </button>
+
+                  {episodeBatch?.batch_group_id && episodeBatch?.completed_episodes > 0 && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem', flexWrap: 'wrap' }}>
+                      <a
+                        href={buildApiUrl(`/api/episodes/${episodeBatch.batch_group_id}/zip?format=wav`)}
+                        className="btn-secondary"
+                        style={{ minHeight: '32px', padding: '0 0.62rem', fontSize: '0.73rem', borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
+                      >
+                        <DownloadCloud size={12} />
+                        <span>Tải Trọn Bộ WAV (.ZIP)</span>
+                      </a>
+                      <a
+                        href={buildApiUrl(`/api/episodes/${episodeBatch.batch_group_id}/zip?format=mp3`)}
+                        className="btn-secondary"
+                        style={{ minHeight: '32px', padding: '0 0.58rem', fontSize: '0.73rem' }}
+                      >
+                        <DownloadCloud size={12} />
+                        <span>Trọn Bộ MP3</span>
+                      </a>
+                    </div>
+                  )}
+                </div>
+
+                {episodeBatch?.episodes?.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.32rem' }}>
+                    {episodeBatch.episodes.map((ep) => (
+                      <button
+                        key={ep.job_id}
+                        type="button"
+                        onClick={() => handleSelectHistoryJob(ep.job_id)}
+                        className="tag-pill"
+                        style={{
+                          fontSize: '0.71rem',
+                          background: ep.status === 'completed' ? 'var(--cs-success-surface)' : 'var(--cs-card-bg)',
+                          borderColor: ep.status === 'completed' ? 'var(--cs-success)' : 'var(--cs-border)',
+                          color: ep.status === 'completed' ? 'var(--cs-success)' : 'var(--cs-text)',
+                        }}
+                        title="Nhấn để mở tập này trên Bàn dựng kết quả bên phải"
+                      >
+                        <span>
+                          {ep.status === 'completed' ? '✓ ' : ep.status === 'running' ? '⏳ ' : '• '}
+                          {ep.episode_title} ({ep.completed_items}/{ep.total_items})
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Ngăn Quản lý Nháp Dự Án Kịch Bản */}
             {showDraftsDrawer && (
@@ -2448,6 +2963,52 @@ export default function VoiceStudio() {
                         <DownloadCloud size={12} />
                         <span>ZIP MP3</span>
                       </a>
+
+                      {isProExportLocked ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setStudioNotice('Tính năng Xuất Timeline Premiere/DaVinci (.XML) & Dự án CapCut PC thuộc Gói VIP.')
+                          }
+                          className="btn-secondary"
+                          style={{ padding: '0.2rem 0.5rem', minHeight: '29px', fontSize: '0.71rem', opacity: 0.78 }}
+                        >
+                          <Film size={11} />
+                          <span>Timeline (VIP)</span>
+                        </button>
+                      ) : (
+                        <>
+                          <a
+                            href={buildApiUrl(`/api/jobs/${currentJob.job_id}/timeline?target=premiere`)}
+                            className="btn-secondary"
+                            style={{
+                              padding: '0.2rem 0.5rem',
+                              minHeight: '29px',
+                              fontSize: '0.71rem',
+                              color: 'var(--cs-primary-ink)',
+                            }}
+                            title="Xuất Timeline Đa Track .XML chuẩn FCP7 cho Premiere Pro & DaVinci Resolve (mỗi vai tự nằm trên 1 Audio Track riêng khớp mili-giây)"
+                          >
+                            <Film size={11} />
+                            <span>Premiere .XML</span>
+                          </a>
+
+                          <a
+                            href={buildApiUrl(`/api/jobs/${currentJob.job_id}/timeline?target=capcut`)}
+                            className="btn-secondary"
+                            style={{
+                              padding: '0.2rem 0.5rem',
+                              minHeight: '29px',
+                              fontSize: '0.71rem',
+                              color: 'var(--cs-primary-ink)',
+                            }}
+                            title="Xuất gói Dự án CapCut PC (draft_content.json) gồm các Track nhân vật + Phụ đề đặt sẵn đúng vị trí"
+                          >
+                            <Scissors size={11} />
+                            <span>CapCut PC</span>
+                          </a>
+                        </>
+                      )}
                     </>
                   )}
                 </div>
@@ -2546,6 +3107,7 @@ export default function VoiceStudio() {
                     item={item}
                     availableSpeakers={profileKeys}
                     defaultSpeaker={selectedProfile}
+                    language={language}
                     showSpeakerBadge={Boolean(isDialogueJob || item.has_speaker_tag)}
                     isSelected={activeTab === 'cloned' && clonedInspect?.sourceKey === item.sourceKey}
                     playTrigger={autoPlayBatchIdx === idx ? playSeqTick : 0}

@@ -404,14 +404,20 @@ def sanitize_vietnamese_text(
     raw_text: str,
     normalize_numbers: bool = True,
     preserve_control_tags: bool = False,
+    language: str = "vi",
 ) -> str:
     """
-    Làm sạch và chuẩn hóa toàn diện văn bản kịch bản Tiếng Việt:
+    Làm sạch và chuẩn hóa toàn diện văn bản kịch bản (hỗ trợ Tiếng Việt, Anh, Trung, Nhật):
     - Chuyển các thẻ diễn xuất Tiếng Việt (`[thở dài]`, `[cười]`, `[hừ giọng]`...) sang thẻ chuẩn.
     - Bảo vệ các thẻ điều khiển nhịp (`[nghỉ 0.5s]`, `[sụt sịt]`, `[nghẹn giọng]`) khỏi bộ đọc số.
+    - Chỉ áp dụng bộ đọc số sang chữ Tiếng Việt khi `language == 'vi'`.
     """
     if not raw_text:
         return ""
+
+    lang_code = (language or "vi").strip().lower()
+    is_vi = lang_code == "vi"
+    is_cjk = lang_code in ("zh", "ja")
 
     text = re.sub(r"[\u200b\u200c\u200d\ufeff]", "", raw_text)
     # Loại bỏ Emoji, ký hiệu trang trí & dấu Markdown (*, #, •, ➤) dễ làm bộ ước lượng thời lượng AI sinh tạp âm cuối câu
@@ -457,7 +463,6 @@ def sanitize_vietnamese_text(
                 dur_clamped = max(0.08, min(4.0, dur_val))
                 return _hold_tag(f"[__PAUSE:{dur_clamped:.2f}__]")
         else:
-            # Ở chế độ chuỗi đơn thuần, đổi [sụt sịt] / [thở dài] sang [sigh] nhẹ nhàng
             if raw_inner in _SNIFFLE_WORDS:
                 return _hold_tag("[sigh]")
 
@@ -465,24 +470,27 @@ def sanitize_vietnamese_text(
 
     text = re.sub(r"\[([^\[\]]*)\]", _hold_bracket_tag, text)
     text = apply_custom_pronunciation_dict(text)
-    text = _normalize_allcaps_vietnamese_words(text)
-
-    if normalize_numbers:
-        text = expand_vietnamese_numbers_and_symbols(text)
+    if is_vi:
+        text = _normalize_allcaps_vietnamese_words(text)
+        if normalize_numbers:
+            text = expand_vietnamese_numbers_and_symbols(text)
 
     lines = [ln.strip() for ln in re.split(r"[\r\n]+", text) if ln.strip()]
     if not lines:
         return ""
 
-    end_puncts = (".", "!", "?", "…", ";", ":", ",", "。", "！", "？")
+    end_puncts = (".", "!", "?", "…", ";", ":", ",", "。", "！", "？", "；", "，")
+    default_dot = "。" if is_cjk else "."
     normalized_lines: List[str] = []
     for ln in lines:
-        ln = _insert_natural_breath_pauses(ln)
+        if is_vi:
+            ln = _insert_natural_breath_pauses(ln)
         if not ln.endswith(end_puncts):
-            ln = f"{ln}."
+            ln = f"{ln}{default_dot}"
         normalized_lines.append(ln)
 
-    merged = " ".join(normalized_lines)
+    joiner = "" if is_cjk else " "
+    merged = joiner.join(normalized_lines)
     for idx, tag_val in enumerate(preserved_tags):
         merged = merged.replace(f"@@omnitag_{_idx_to_alpha(idx)}@@", tag_val)
 
@@ -491,7 +499,7 @@ def sanitize_vietnamese_text(
     merged = re.sub(r"\s+", " ", merged).strip()
 
     if merged and not merged.endswith((".", "!", "?", "…", "]", "。", "！", "？")):
-        merged += "."
+        merged += default_dot
     return merged
 
 
@@ -537,17 +545,17 @@ def _split_text_clauses_by_emotion(text_piece: str, emo_cfg: Dict, tremor_flag: 
                 else:
                     events.append({"type": "pause", "duration": emo_cfg["ellipsis_pause"]})
             buf = []
-        elif ch in ("!", "?") and vis_len >= 8:
+        elif ch in ("!", "?", "！", "？") and vis_len >= 4:
             clause = "".join(buf).strip()
             events.append({"type": "speech", "text": clause, "tremor": tremor_flag})
             events.append({"type": "pause", "duration": emo_cfg["exclaim_pause"]})
             buf = []
-        elif ch in (".", ";") and vis_len >= 10:
+        elif ch in (".", ";", "。", "；") and vis_len >= 5:
             clause = "".join(buf).strip()
             events.append({"type": "speech", "text": clause, "tremor": tremor_flag})
             events.append({"type": "pause", "duration": emo_cfg["period_pause"]})
             buf = []
-        elif ch == "," and vis_len >= comma_split_min_len:
+        elif ch in (",", "，", "、") and vis_len >= (22 if ch in ("，", "、") else comma_split_min_len):
             clause = "".join(buf).strip()
             events.append({"type": "speech", "text": clause, "tremor": tremor_flag})
             events.append({"type": "pause", "duration": emo_cfg["comma_pause"]})
@@ -557,8 +565,9 @@ def _split_text_clauses_by_emotion(text_piece: str, emo_cfg: Dict, tremor_flag: 
 
     tail = "".join(buf).strip()
     if tail:
-        if not tail.endswith((".", "!", "?", "…", ";", ",")):
-            tail += "."
+        has_cjk = bool(re.search(r"[\u3040-\u30ff\u3400-\u9fff]", tail))
+        if not tail.endswith((".", "!", "?", "…", ";", ",", "。", "！", "？", "；", "，")):
+            tail += "。" if has_cjk else "."
         events.append({"type": "speech", "text": tail, "tremor": tremor_flag})
 
     return events
@@ -568,9 +577,10 @@ def parse_emotional_script_segments(
     raw_text: str,
     emotion: str = "normal",
     normalize_numbers: bool = True,
+    language: str = "vi",
 ) -> List[Dict]:
     """
-    Phân tách kịch bản Tiếng Việt thành chuỗi sự kiện âm thanh có kiểm soát nhịp chính xác:
+    Phân tách kịch bản (Tiếng Việt / Anh / Trung / Nhật) thành chuỗi sự kiện âm thanh có kiểm soát nhịp chính xác:
     - `speech`       : Câu thoại ngắn gọn gửi vào OmniVoice (giữ 100% độ bám mẫu VoiceClonePrompt).
     - `pause`        : Khoảng nghỉ chính xác từng mili-giây (không bị AI tự ý cắt mất).
     - `sniffle`      : Tiếng sụt sịt mũi nhẹ khớp màu âm mẫu gốc.
@@ -580,6 +590,7 @@ def parse_emotional_script_segments(
         raw_text,
         normalize_numbers=normalize_numbers,
         preserve_control_tags=True,
+        language=language,
     )
     if not sanitized:
         return []
@@ -628,7 +639,7 @@ def parse_emotional_script_segments(
             txt = ev["text"].strip()
             # Bỏ qua đoạn rỗng chỉ có dấu câu
             plain_words = re.sub(r"\[[^\[\]]*\]", "", txt)
-            plain_words = re.sub(r"[\s.,!?;:…\"'()\-]+", "", plain_words)
+            plain_words = re.sub(r"[\s.,!?;:…\"'()\-。！？；，、]+", "", plain_words)
             if not plain_words:
                 if _ONLY_NONVERBAL_RE.match(txt):
                     tag_only = " ".join(re.findall(r"\[[a-z\-]+\]", txt))
@@ -749,6 +760,46 @@ def _resolve_dialogue_emotion(raw_emo: Optional[str], default_emotion: str = "no
     return _DIALOGUE_EMOTION_ALIASES.get(clean, default_emotion or "normal")
 
 
+def _parse_dialogue_modifiers(
+    raw_mods: Optional[str],
+    default_emotion: str = "normal",
+) -> tuple[str, Optional[float], float]:
+    """
+    Trích xuất Cảm xúc + Tốc độ riêng (`1.15x`) + Âm lượng riêng (`+2dB`, `-1.5dB`)
+    từ chuỗi tùy chọn trong thẻ `[Nhân vật | vui vẻ | 1.15x | +2dB]`.
+    """
+    resolved_emo = (default_emotion or "normal").strip().lower()
+    speed_override: Optional[float] = None
+    gain_db: float = 0.0
+    if not raw_mods:
+        return resolved_emo, speed_override, gain_db
+
+    for part in raw_mods.split("|"):
+        tok = re.sub(r"\s+", " ", part.strip()).lower()
+        if not tok:
+            continue
+        m_spd = re.fullmatch(r"(?:tốc độ\s*|speed\s*)?([0-9]+(?:[.,][0-9]+)?)\s*x", tok)
+        if m_spd:
+            try:
+                val_s = float(m_spd.group(1).replace(",", "."))
+                speed_override = round(max(0.65, min(1.50, val_s)), 2)
+                continue
+            except ValueError:
+                pass
+        m_db = re.fullmatch(r"([+-]?[0-9]+(?:[.,][0-9]+)?)\s*db", tok)
+        if m_db:
+            try:
+                val_g = float(m_db.group(1).replace(",", "."))
+                gain_db = round(max(-6.0, min(6.0, val_g)), 1)
+                continue
+            except ValueError:
+                pass
+        if tok in _DIALOGUE_EMOTION_ALIASES:
+            resolved_emo = _DIALOGUE_EMOTION_ALIASES[tok]
+
+    return resolved_emo, speed_override, gain_db
+
+
 def parse_dialogue_line(
     raw_line: str,
     available_profiles: Optional[Dict],
@@ -757,7 +808,7 @@ def parse_dialogue_line(
 ) -> Dict:
     """
     Phân tích một dòng kịch bản Hội thoại Đa Nhân Vật:
-    - Cú pháp 1: `[Lạc Long Quân | tức giận]: Quân giặc đâu, mau lui bước!`
+    - Cú pháp 1: `[Lạc Long Quân | tức giận | 1.15x | +1.5dB]: Quân giặc đâu, mau lui bước!`
     - Cú pháp 2: `[Âu Cơ]: Thiếp xin nghe theo chàng.`
     - Cú pháp 3: `Lạc Long Quân (giận): Quân giặc đâu!` hoặc `Lạc Long Quân: Quân giặc đâu!`
       (tự nhận diện khi tên trước dấu `:` khớp với nhân vật có trong Kho Giọng).
@@ -770,29 +821,33 @@ def parse_dialogue_line(
             "speaker": default_speaker,
             "speaker_label": default_speaker or "",
             "emotion": fallback_emo,
+            "item_speed": None,
+            "item_gain_db": 0.0,
             "text": "",
             "has_speaker_tag": False,
         }
 
-    # 1. Dạng ngoặc vuông đầu dòng: `[Tên Vai | Cảm xúc]: Lời thoại` hoặc `[Tên Vai] Lời thoại`
+    # 1. Dạng ngoặc vuông đầu dòng: `[Tên Vai | Cảm xúc | 1.15x | +2dB]: Lời thoại`
     m_bracket = re.match(
         r"^\[([^\[\]|]+?)(?:\s*[|]\s*([^\[\]]+?))?\]\s*([:：\-–—])?\s*(.+)$",
         line,
     )
     if m_bracket:
         cand_speaker = m_bracket.group(1).strip()
-        cand_emo = m_bracket.group(2)
+        cand_mods = m_bracket.group(2)
         sep_char = m_bracket.group(3)
         body_text = m_bracket.group(4).strip()
 
-        if not (cand_emo is None and _is_reserved_acting_or_pause_tag(cand_speaker)):
+        if not (cand_mods is None and _is_reserved_acting_or_pause_tag(cand_speaker)):
             matched_prof = _resolve_profile_key(cand_speaker, available_profiles)
-            if matched_prof or sep_char or cand_emo is not None:
-                resolved_emo = _resolve_dialogue_emotion(cand_emo, fallback_emo)
+            if matched_prof or sep_char or cand_mods is not None:
+                resolved_emo, spd_ov, gain_ov = _parse_dialogue_modifiers(cand_mods, fallback_emo)
                 return {
                     "speaker": matched_prof or default_speaker,
                     "speaker_label": matched_prof or cand_speaker,
                     "emotion": resolved_emo,
+                    "item_speed": spd_ov,
+                    "item_gain_db": gain_ov,
                     "text": body_text,
                     "has_speaker_tag": True,
                 }
@@ -804,15 +859,17 @@ def parse_dialogue_line(
     )
     if m_colon:
         cand_speaker = m_colon.group(1).strip()
-        cand_emo = m_colon.group(2)
+        cand_mods = m_colon.group(2)
         body_text = m_colon.group(3).strip()
         matched_prof = _resolve_profile_key(cand_speaker, available_profiles)
         if matched_prof:
-            resolved_emo = _resolve_dialogue_emotion(cand_emo, fallback_emo)
+            resolved_emo, spd_ov, gain_ov = _parse_dialogue_modifiers(cand_mods, fallback_emo)
             return {
                 "speaker": matched_prof,
                 "speaker_label": matched_prof,
                 "emotion": resolved_emo,
+                "item_speed": spd_ov,
+                "item_gain_db": gain_ov,
                 "text": body_text,
                 "has_speaker_tag": True,
             }
@@ -821,6 +878,8 @@ def parse_dialogue_line(
         "speaker": default_speaker,
         "speaker_label": default_speaker or "",
         "emotion": fallback_emo,
+        "item_speed": None,
+        "item_gain_db": 0.0,
         "text": line,
         "has_speaker_tag": False,
     }
@@ -904,7 +963,7 @@ def parse_srt_subtitles(raw_text: str) -> List[Dict]:
                 i += 1
 
             joined = re.sub(r"\s+", " ", " ".join(text_lines)).strip()
-            if joined and re.search(r"[0-9A-Za-zÀ-ỹ]", joined):
+            if joined and re.search(r"[^\W_]", joined, flags=re.UNICODE):
                 cues.append(
                     {
                         "cue_index": len(cues),
@@ -949,7 +1008,7 @@ def split_long_story_into_chunks(raw_text: str, max_chars: int = 240) -> List[st
             elif ch == "]" and in_bracket > 0:
                 in_bracket -= 1
             buf.append(ch)
-            if in_bracket == 0 and ch in (".", "!", "?", "…", ";"):
+            if in_bracket == 0 and ch in (".", "!", "?", "…", ";", "。", "！", "？", "；"):
                 # Tránh tách nhầm số thập phân / viết tắt kiểu TP.HCM
                 next_ch = para[idx + 1] if idx + 1 < len(para) else " "
                 if next_ch.isspace() or idx + 1 == len(para):
@@ -987,4 +1046,4 @@ def split_long_story_into_chunks(raw_text: str, max_chars: int = 240) -> List[st
         if cur:
             chunks.append(cur)
 
-    return [c for c in chunks if re.search(r"[0-9A-Za-zÀ-ỹ\[\]]", c)]
+    return [c for c in chunks if re.search(r"[^\W_]", c, flags=re.UNICODE) or "[" in c]

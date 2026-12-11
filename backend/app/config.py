@@ -28,8 +28,8 @@ PROJECT_ROOT = os.path.abspath(os.environ.get("CHAOS_APP_ROOT") or _DEFAULT_ROOT
 
 # Thương hiệu sản phẩm thương mại thống nhất
 BRAND_NAME = "ChaoStudio"
-APP_VERSION = "3.1 Commercial"
-APP_BUILD_TAG = "v3.1.0"
+APP_VERSION = "3.2 Commercial"
+APP_BUILD_TAG = "v3.2.0"
 GITHUB_RELEASE_REPO = os.environ.get("CHAOS_UPDATE_REPO", "chaoscutis1tg/ChaosCloneVoice").strip()
 
 # Đường dẫn kho mẫu giọng (.wav), file cấu hình nhân vật, bản quyền, pháp lý & cập nhật tự động
@@ -366,6 +366,22 @@ VOICE_STYLE_PRESETS = {
         "voice_fx": "telephone",
         "gap_sec": 0.26,
     },
+}
+
+# 4 ngôn ngữ đầu ra chính thức được hỗ trợ tạo giọng giữ nguyên màu âm nhân vật đã clone
+SUPPORTED_LANGUAGES = {
+    "vi": "Tiếng Việt",
+    "en": "Tiếng Anh (English)",
+    "zh": "Tiếng Trung (中文)",
+    "ja": "Tiếng Nhật (日本語)",
+}
+
+# Các nhóm tính năng nâng cao dùng cho phân tầng gói Key Cơ Bản / VIP (mặc định mở 100%)
+PREMIUM_FEATURE_KEYS = {
+    "multilingual": "Đa ngôn ngữ (Anh / Trung / Nhật)",
+    "multi_speaker": "Hội thoại Đa Vai & Chia vai tự động",
+    "voice_changer_blend": "Đổi giọng, Pha giọng & Tách lời Audio",
+    "pro_export_queue": "Hàng đợi Đa Tập & Xuất Timeline Premiere / CapCut",
 }
 
 # Khởi tạo sẵn các thư mục dữ liệu cần thiết

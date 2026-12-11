@@ -23,6 +23,8 @@ import {
   Star,
   Sparkles,
   Headphones,
+  Scissors,
+  RotateCcw,
 } from 'lucide-react';
 import { ChaoIcon } from './brand';
 import { chaoAsset } from './brand/assetPaths';
@@ -129,6 +131,20 @@ export default function VoiceSelector({
   const [sampleReport, setSampleReport] = useState(null);
   const [isEvaluatingSample, setIsEvaluatingSample] = useState(false);
 
+  // State cho Tự động cắt "Đoạn Mẫu Vàng 6–10s" & Cắt thủ công
+  const [rawBackupFile, setRawBackupFile] = useState(null);
+  const [rawBackupReport, setRawBackupReport] = useState(null);
+  const [isOptimizingSample, setIsOptimizingSample] = useState(false);
+  const [optSummary, setOptSummary] = useState(null);
+  const [showManualTrim, setShowManualTrim] = useState(false);
+  const [trimStartInput, setTrimStartInput] = useState('0.0');
+  const [trimEndInput, setTrimEndInput] = useState('8.0');
+  const [optErr, setOptErr] = useState('');
+  const optPreviewUrlRef = useRef('');
+  const isBlendLocked = Boolean(
+    licenseInfo?.features && licenseInfo.features.voice_changer_blend === false
+  );
+
   // State cho Trạm Pha Trộn Giọng Độc Quyền (Voice Blender)
   const [blendVoiceA, setBlendVoiceA] = useState('');
   const [blendVoiceB, setBlendVoiceB] = useState('');
@@ -146,6 +162,7 @@ export default function VoiceSelector({
   useEffect(() => {
     return () => {
       if (blendUrlRef.current) URL.revokeObjectURL(blendUrlRef.current);
+      if (optPreviewUrlRef.current) URL.revokeObjectURL(optPreviewUrlRef.current);
     };
   }, []);
 
@@ -226,6 +243,14 @@ export default function VoiceSelector({
   const handleCandidateSampleFile = useCallback(
     async (nextFile) => {
       setFile(nextFile);
+      setRawBackupFile(null);
+      setRawBackupReport(null);
+      setOptSummary(null);
+      setOptErr('');
+      if (optPreviewUrlRef.current) {
+        URL.revokeObjectURL(optPreviewUrlRef.current);
+        optPreviewUrlRef.current = '';
+      }
       if (!nextFile) {
         setSampleReport(null);
         return;
@@ -241,6 +266,10 @@ export default function VoiceSelector({
         if (res.ok) {
           const data = await res.json();
           setSampleReport(data.report || null);
+          if (data.report?.duration_sec) {
+            setTrimStartInput('0.0');
+            setTrimEndInput(Math.min(10, Number(data.report.duration_sec)).toFixed(1));
+          }
         } else {
           setSampleReport(null);
         }
@@ -252,6 +281,80 @@ export default function VoiceSelector({
     },
     [setFile]
   );
+
+  const handleOptimizeGoldenSample = async (manualMode = false) => {
+    const sourceFile = rawBackupFile || file;
+    if (!sourceFile || isOptimizingSample) return;
+    setIsOptimizingSample(true);
+    setOptErr('');
+    try {
+      const fd = new FormData();
+      fd.append('file', sourceFile);
+      if (manualMode) {
+        fd.append('trim_start_sec', String(parseFloat(trimStartInput) || 0));
+        fd.append('trim_end_sec', String(parseFloat(trimEndInput) || 8));
+      } else {
+        fd.append('trim_start_sec', '-1');
+        fd.append('trim_end_sec', '-1');
+      }
+      const res = await apiFetch('/api/profiles/optimize-sample', {
+        method: 'POST',
+        body: fd,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Không thể cắt tối ưu mẫu giọng.');
+
+      const binStr = atob(data.audio_base64 || '');
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) {
+        bytes[i] = binStr.charCodeAt(i);
+      }
+      const baseStem = (sourceFile.name || 'MauGiong').replace(/\.[^.]+$/, '');
+      const goldenFile = new File([bytes], `${baseStem}_MauVang_24kHz.wav`, {
+        type: 'audio/wav',
+      });
+      if (!rawBackupFile) {
+        setRawBackupFile(sourceFile);
+        setRawBackupReport(sampleReport);
+      }
+      if (optPreviewUrlRef.current) URL.revokeObjectURL(optPreviewUrlRef.current);
+      const nextUrl = URL.createObjectURL(goldenFile);
+      optPreviewUrlRef.current = nextUrl;
+
+      setFile(goldenFile);
+      setSampleReport(data.optimized_report || sampleReport);
+      setTrimStartInput(String(data.start_sec ?? 0));
+      setTrimEndInput(String(data.end_sec ?? 8));
+      setOptSummary({
+        mode: data.mode,
+        beforeScore: data.original_report?.score ?? sampleReport?.score ?? 0,
+        afterScore: data.optimized_report?.score ?? 0,
+        startSec: data.start_sec,
+        endSec: data.end_sec,
+        origDur: data.original_duration_sec,
+        trimmedDur: data.trimmed_duration_sec,
+        previewUrl: nextUrl,
+      });
+    } catch (err) {
+      setOptErr(err.message || 'Lỗi khi trích xuất Mẫu Vàng.');
+    } finally {
+      setIsOptimizingSample(false);
+    }
+  };
+
+  const handleRestoreOriginalSample = () => {
+    if (!rawBackupFile) return;
+    setFile(rawBackupFile);
+    if (rawBackupReport) setSampleReport(rawBackupReport);
+    setRawBackupFile(null);
+    setRawBackupReport(null);
+    setOptSummary(null);
+    setOptErr('');
+    if (optPreviewUrlRef.current) {
+      URL.revokeObjectURL(optPreviewUrlRef.current);
+      optPreviewUrlRef.current = '';
+    }
+  };
 
   const syncManageFields = (profName) => {
     setRenameInput(profName || '');
@@ -1089,17 +1192,23 @@ export default function VoiceSelector({
               {profileKeys.length >= 2 && (
                 <button
                   type="button"
+                  disabled={isBlendLocked}
                   className={`segmented-btn ${addSourceMode === 'blend' ? 'active' : ''}`}
                   onClick={() => {
+                    if (isBlendLocked) return;
                     setAddSourceMode('blend');
                     setFile(null);
                     setSampleReport(null);
                     setBlendErr('');
                   }}
-                  title="Trộn màu âm của 2 nhân vật để tạo ra giọng mới độc quyền"
+                  title={
+                    isBlendLocked
+                      ? 'Tính năng Pha Giọng thuộc Gói VIP — liên hệ Admin để nâng cấp mở khóa'
+                      : 'Trộn màu âm của 2 nhân vật để tạo ra giọng mới độc quyền'
+                  }
                 >
                   <Sparkles size={13} />
-                  <span>Pha giọng</span>
+                  <span>{isBlendLocked ? 'Pha giọng (VIP)' : 'Pha giọng'}</span>
                 </button>
               )}
             </div>
@@ -1383,6 +1492,121 @@ export default function VoiceSelector({
                   {sampleReport.recommendation}
                 </span>
               )}
+
+              {/* Thanh công cụ Tự cắt "Đoạn Mẫu Vàng 6–10 giây" & So sánh Trước -> Sau */}
+              <div
+                style={{
+                  marginTop: '0.25rem',
+                  paddingTop: '0.42rem',
+                  borderTop: '1px dashed var(--cs-border-control)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.38rem',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={() => handleOptimizeGoldenSample(false)}
+                      disabled={isOptimizingSample}
+                      className="btn-secondary"
+                      style={{
+                        minHeight: '28px',
+                        padding: '0.18rem 0.56rem',
+                        fontSize: '0.72rem',
+                        borderColor: 'var(--cs-primary)',
+                        color: 'var(--cs-primary-ink)',
+                        background: 'var(--cs-card-bg)',
+                      }}
+                      title="Quét toàn bộ file để tự trích đoạn 6–10 giây rõ tiếng, ít nhiễu nền và không vỡ đỉnh nhất"
+                    >
+                      {isOptimizingSample ? <Loader2 size={12} className="loader" /> : <Scissors size={12} />}
+                      <span>Tự cắt Mẫu Vàng 6–10s</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowManualTrim((v) => !v)}
+                      className="btn-secondary"
+                      style={{
+                        minHeight: '28px',
+                        padding: '0.18rem 0.48rem',
+                        fontSize: '0.71rem',
+                        background: 'var(--cs-card-bg)',
+                      }}
+                    >
+                      <span>{showManualTrim ? 'Ẩn cắt tay' : 'Cắt giây'}</span>
+                    </button>
+
+                    {rawBackupFile && (
+                      <button
+                        type="button"
+                        onClick={handleRestoreOriginalSample}
+                        className="btn-secondary"
+                        style={{
+                          minHeight: '28px',
+                          padding: '0.18rem 0.48rem',
+                          fontSize: '0.71rem',
+                          background: 'var(--cs-card-bg)',
+                        }}
+                        title="Khôi phục lại file âm thanh gốc ban đầu"
+                      >
+                        <RotateCcw size={11} />
+                        <span>Hoàn tác gốc</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {optSummary && (
+                    <span className="mono" style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--cs-success)' }}>
+                      Đã lọc {optSummary.startSec}s→{optSummary.endSec}s ({optSummary.beforeScore}→{optSummary.afterScore}đ)
+                    </span>
+                  )}
+                </div>
+
+                {showManualTrim && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '0.71rem', color: 'var(--cs-text-muted)' }}>Từ (s):</span>
+                    <input
+                      type="number"
+                      step="0.2"
+                      min="0"
+                      value={trimStartInput}
+                      onChange={(e) => setTrimStartInput(e.target.value)}
+                      className="control-input mono"
+                      style={{ width: '64px', minHeight: '28px', padding: '0.15rem 0.4rem', fontSize: '0.74rem', background: 'var(--cs-card-bg)' }}
+                    />
+                    <span style={{ fontSize: '0.71rem', color: 'var(--cs-text-muted)' }}>Đến (s):</span>
+                    <input
+                      type="number"
+                      step="0.2"
+                      min="0.5"
+                      value={trimEndInput}
+                      onChange={(e) => setTrimEndInput(e.target.value)}
+                      className="control-input mono"
+                      style={{ width: '64px', minHeight: '28px', padding: '0.15rem 0.4rem', fontSize: '0.74rem', background: 'var(--cs-card-bg)' }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleOptimizeGoldenSample(true)}
+                      disabled={isOptimizingSample}
+                      className="btn-secondary"
+                      style={{ minHeight: '28px', padding: '0.16rem 0.52rem', fontSize: '0.71rem', background: 'var(--cs-card-bg)' }}
+                    >
+                      Áp dụng cắt
+                    </button>
+                  </div>
+                )}
+
+                {optSummary?.previewUrl && (
+                  <OceanAudioPlayer src={optSummary.previewUrl} compact />
+                )}
+
+                {optErr && (
+                  <span style={{ fontSize: '0.71rem', color: 'var(--cs-error)', fontWeight: 600 }}>{optErr}</span>
+                )}
+              </div>
             </div>
           )}
 

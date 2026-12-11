@@ -8,11 +8,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Mic, Square, RotateCcw, Sparkles, CheckCircle2, AlertCircle } from 'lucide-react';
 import { ChaoMascot } from './brand';
+import { GUIDED_MIC_SCRIPTS } from '../services/api';
 import { useChaoTheme } from '../utils/theme';
 import OceanAudioPlayer from './OceanAudioPlayer';
-
-const SAMPLE_READING_SCRIPT =
-  'Xin chào mọi người, hôm nay thời tiết thật dễ chịu, chúc các bạn một ngày làm việc tràn đầy năng lượng.';
 
 function encodePcm16WavBuffer(float32Samples, sampleRate) {
   const numSamples = float32Samples.length;
@@ -59,6 +57,10 @@ export default function VoiceMicRecorder({ onRecordedFile, onApplySamplePrompt }
   const [previewUrl, setPreviewUrl] = useState('');
   const [recordedDuration, setRecordedDuration] = useState(0);
   const [recError, setRecError] = useState('');
+  const [selectedPromptId, setSelectedPromptId] = useState(GUIDED_MIC_SCRIPTS[0].id);
+
+  const activePrompt =
+    GUIDED_MIC_SCRIPTS.find((p) => p.id === selectedPromptId) || GUIDED_MIC_SCRIPTS[0];
 
   const mediaRecorderRef = useRef(null);
   const streamRef = useRef(null);
@@ -281,13 +283,13 @@ export default function VoiceMicRecorder({ onRecordedFile, onApplySamplePrompt }
         borderColor: isRecording ? 'var(--cs-primary)' : undefined,
       }}
     >
-      {/* Câu mẫu gợi ý kèm linh vật Cáo lắng nghe */}
+      {/* Kịch bản đọc dẫn đường phân loại theo phong cách + Linh vật Cáo lắng nghe */}
       <div
         style={{
           display: 'flex',
-          alignItems: 'center',
-          gap: '0.65rem',
-          padding: '0.52rem 0.7rem',
+          flexDirection: 'column',
+          gap: '0.42rem',
+          padding: '0.55rem 0.68rem',
           borderRadius: '10px',
           background: 'var(--cs-card-bg)',
           border: '1px dashed var(--cs-border-control)',
@@ -295,32 +297,54 @@ export default function VoiceMicRecorder({ onRecordedFile, onApplySamplePrompt }
           lineHeight: 1.48,
         }}
       >
-        <ChaoMascot
-          state={recError ? 'error' : isRecording ? 'listening' : previewUrl ? 'success' : 'welcome'}
-          theme={theme}
-          width={52}
-          height={52}
-          decorative
-        />
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '0.2rem' }}>
-            <span style={{ fontWeight: 700, color: 'var(--cs-primary-ink)', fontSize: '0.74rem' }}>
-              Câu mẫu gợi ý đọc thu âm (6–8 giây):
-            </span>
-            {onApplySamplePrompt && (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.28rem', flexWrap: 'wrap' }}>
+            {GUIDED_MIC_SCRIPTS.map((pr) => (
               <button
+                key={pr.id}
                 type="button"
-                onClick={() => onApplySamplePrompt(SAMPLE_READING_SCRIPT)}
-                className="tag-pill"
-                style={{ fontSize: '0.7rem', padding: '0.14rem 0.5rem' }}
-                title="Điền sẵn câu này vào ô Lời thoại mẫu bên dưới để độ giống giọng đạt 100%"
+                onClick={() => setSelectedPromptId(pr.id)}
+                className={`tag-pill ${selectedPromptId === pr.id ? 'pause' : ''}`}
+                style={{
+                  fontSize: '0.68rem',
+                  padding: '0.12rem 0.44rem',
+                  borderColor: selectedPromptId === pr.id ? 'var(--cs-primary)' : undefined,
+                  color: selectedPromptId === pr.id ? 'var(--cs-primary-ink)' : undefined,
+                  fontWeight: selectedPromptId === pr.id ? 700 : 600,
+                }}
               >
-                <Sparkles size={11} />
-                <span>Điền vào lời mẫu</span>
+                {pr.label}
               </button>
-            )}
+            ))}
           </div>
-          <span style={{ fontStyle: 'italic', color: 'var(--cs-text)' }}>&ldquo;{SAMPLE_READING_SCRIPT}&rdquo;</span>
+
+          {onApplySamplePrompt && (
+            <button
+              type="button"
+              onClick={() => onApplySamplePrompt(activePrompt.text)}
+              className="tag-pill"
+              style={{ fontSize: '0.69rem', padding: '0.13rem 0.48rem' }}
+              title="Điền sẵn câu này vào ô Lời thoại mẫu bên dưới để độ giống giọng đạt tối đa"
+            >
+              <Sparkles size={11} />
+              <span>Điền lời mẫu</span>
+            </button>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+          <ChaoMascot
+            state={recError ? 'error' : isRecording ? 'listening' : previewUrl ? 'success' : 'welcome'}
+            theme={theme}
+            width={48}
+            height={48}
+            decorative
+          />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <span style={{ fontStyle: 'italic', color: 'var(--cs-text)', fontSize: '0.78rem' }}>
+              &ldquo;{activePrompt.text}&rdquo;
+            </span>
+          </div>
         </div>
       </div>
 
@@ -372,13 +396,19 @@ export default function VoiceMicRecorder({ onRecordedFile, onApplySamplePrompt }
 
       {isRecording && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.32rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.74rem' }}>
-            <span style={{ color: 'var(--cs-primary-ink)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.73rem', flexWrap: 'wrap', gap: '0.3rem' }}>
+            <span style={{ color: 'var(--cs-primary-ink)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.38rem' }}>
               <span className="status-beacon" style={{ background: 'var(--cs-error)' }} />
-              <span>Đang thu trực tiếp 24kHz...</span>
+              <span>
+                {meterPct < 12
+                  ? 'Hơi nhỏ • Đưa gần Mic hơn'
+                  : meterPct > 88
+                    ? 'Hơi sát Mic • Dễ bị rè'
+                    : 'Âm lượng chuẩn phòng thu ✓'}
+              </span>
             </span>
             <span className="mono" style={{ color: isIdealLength ? 'var(--cs-success)' : 'var(--cs-text-muted)', fontWeight: 700 }}>
-              {elapsedSec.toFixed(1)}s / 15.0s {isIdealLength ? '• Đạt chuẩn ✓' : ''}
+              {elapsedSec.toFixed(1)}s / 15.0s {isIdealLength ? '• Đủ độ dài ✓' : ''}
             </span>
           </div>
           <div className="job-progress-track">

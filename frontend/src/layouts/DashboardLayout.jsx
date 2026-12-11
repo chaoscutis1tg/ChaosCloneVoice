@@ -6,7 +6,7 @@
  * ============================================================================
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ShieldCheck,
@@ -26,7 +26,8 @@ import { attachGlobalVietnameseIme } from '../utils/vietnameseIme';
 import { useChaoTheme } from '../utils/theme';
 import LegalAndLicenseGate, { LegalTermsScrollModal } from '../components/LegalAndLicenseGate';
 import AutoUpdateModal from '../components/AutoUpdateModal';
-import SellerAdmin from '../pages/SellerAdmin';
+
+const SellerAdmin = lazy(() => import('../pages/SellerAdmin'));
 
 const NAV_ITEMS = [
   { path: '/', label: 'Phòng thu giọng AI', iconName: 'waveform' },
@@ -771,7 +772,25 @@ export default function DashboardLayout({ children }) {
                   </div>
                 </div>
               ) : isOnSellerRoute ? (
-                <SellerAdmin licenseInfo={licenseInfo} onLicenseUpdated={syncGlobalStatus} />
+                <Suspense
+                  fallback={
+                    <div
+                      className="studio-card"
+                      style={{
+                        maxWidth: '420px',
+                        margin: '3.5rem auto',
+                        padding: '1.35rem',
+                        textAlign: 'center',
+                        fontSize: '0.84rem',
+                        color: 'var(--cs-text-muted)',
+                      }}
+                    >
+                      Đang mở Trung tâm Phát hành & Quản trị...
+                    </div>
+                  }
+                >
+                  <SellerAdmin licenseInfo={licenseInfo} onLicenseUpdated={syncGlobalStatus} />
+                </Suspense>
               ) : needsMandatoryLegalScrollModal ? (
                 <div
                   className="studio-card"

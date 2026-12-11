@@ -35,6 +35,7 @@ export default function BatchResultCard({
   onRetrySingle,
   onTakeApplied,
   defaultSpeaker = '',
+  language = 'vi',
 }) {
   const miniCanvasRef = useRef(null);
   const { isDark } = useChaoTheme();
@@ -42,6 +43,8 @@ export default function BatchResultCard({
   const [editText, setEditText] = useState('');
   const [editSpeaker, setEditSpeaker] = useState('');
   const [editEmotion, setEditEmotion] = useState('normal');
+  const [editSpeed, setEditSpeed] = useState('');
+  const [editGainDb, setEditGainDb] = useState('0');
 
   const [showTakesPanel, setShowTakesPanel] = useState(false);
   const [isGeneratingTakes, setIsGeneratingTakes] = useState(false);
@@ -67,7 +70,8 @@ export default function BatchResultCard({
           text: item.line,
           sample_name: sp,
           emotion: item.emotion || 'normal',
-          speed: 1.0,
+          speed: item.item_speed || 1.0,
+          language: language || 'vi',
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -114,6 +118,8 @@ export default function BatchResultCard({
     setEditText(item?.line || '');
     setEditSpeaker(item?.speaker || item?.speaker_label || availableSpeakers[0] || '');
     setEditEmotion(item?.emotion || 'normal');
+    setEditSpeed(item?.item_speed ? String(item.item_speed) : '');
+    setEditGainDb(typeof item?.item_gain_db === 'number' ? String(item.item_gain_db) : '0');
     setIsEditing(true);
   };
 
@@ -125,6 +131,8 @@ export default function BatchResultCard({
       text: cleanTxt,
       speaker: editSpeaker || undefined,
       emotion: editEmotion || 'normal',
+      speed: editSpeed ? Number(editSpeed) : 0,
+      gain_db: Number(editGainDb || 0),
     });
   };
 
@@ -225,6 +233,18 @@ export default function BatchResultCard({
                 {item.speaker_label}
                 {item.emotion && item.emotion !== 'normal' ? ` • ${emoLabel}` : ''}
               </span>
+            </span>
+          )}
+
+          {item.item_speed && Number(item.item_speed) > 0 && (
+            <span className="readonly-badge mono" style={{ fontSize: '0.66rem', padding: '0.06rem 0.36rem' }}>
+              {Number(item.item_speed).toFixed(2).replace(/\.?0+$/, '')}x
+            </span>
+          )}
+
+          {typeof item.item_gain_db === 'number' && Math.abs(item.item_gain_db) >= 0.05 && (
+            <span className="readonly-badge mono" style={{ fontSize: '0.66rem', padding: '0.06rem 0.36rem' }}>
+              {item.item_gain_db > 0 ? `+${item.item_gain_db}` : item.item_gain_db}dB
             </span>
           )}
 
@@ -412,7 +432,7 @@ export default function BatchResultCard({
                 value={editEmotion}
                 onChange={(e) => setEditEmotion(e.target.value)}
                 className="control-select"
-                style={{ minHeight: '32px', fontSize: '0.76rem', padding: '0.2rem 0.55rem', flex: '1 1 125px' }}
+                style={{ minHeight: '32px', fontSize: '0.76rem', padding: '0.2rem 0.55rem', flex: '1 1 118px' }}
                 title="Đổi sắc thái diễn xuất riêng cho câu này"
               >
                 {EMOTION_OPTIONS.map((em) => (
@@ -420,6 +440,41 @@ export default function BatchResultCard({
                     {em.shortLabel}
                   </option>
                 ))}
+              </select>
+
+              <select
+                value={editSpeed}
+                onChange={(e) => setEditSpeed(e.target.value)}
+                className="control-select mono"
+                style={{ minHeight: '32px', fontSize: '0.74rem', padding: '0.2rem 0.48rem', flex: '1 1 108px' }}
+                title="Tốc độ đọc riêng cho câu này"
+              >
+                <option value="">Tốc độ chung</option>
+                <option value="0.75">0.75x (Chậm)</option>
+                <option value="0.85">0.85x</option>
+                <option value="0.95">0.95x</option>
+                <option value="1">1.00x (Chuẩn)</option>
+                <option value="1.08">1.08x</option>
+                <option value="1.15">1.15x (Nhanh)</option>
+                <option value="1.25">1.25x</option>
+                <option value="1.35">1.35x</option>
+              </select>
+
+              <select
+                value={editGainDb}
+                onChange={(e) => setEditGainDb(e.target.value)}
+                className="control-select mono"
+                style={{ minHeight: '32px', fontSize: '0.74rem', padding: '0.2rem 0.48rem', flex: '1 1 98px' }}
+                title="Tăng/giảm âm lượng riêng câu này (-6dB đến +6dB)"
+              >
+                <option value="-4.5">-4.5 dB</option>
+                <option value="-3">-3.0 dB</option>
+                <option value="-1.5">-1.5 dB</option>
+                <option value="0">0 dB (Chuẩn)</option>
+                <option value="1.5">+1.5 dB</option>
+                <option value="3">+3.0 dB</option>
+                <option value="4.5">+4.5 dB</option>
+                <option value="6">+6.0 dB</option>
               </select>
             </div>
 

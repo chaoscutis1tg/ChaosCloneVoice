@@ -40,6 +40,7 @@ from .config import (
     LEGAL_CONSENT_FILE,
     LICENSE_FILE,
     LICENSE_LEDGER_FILE,
+    PREMIUM_FEATURE_KEYS,
     SELLER_PRIVATE_KEY_FILE,
     VENDOR_CONTACT_FILE,
     get_active_legal_consent_file,
@@ -97,6 +98,11 @@ PLAN_ALIASES = {
 SCOPE_LABELS = {
     "single_pc": "Bản Ứng Dụng (Chỉ 1 Máy)",
     "lan_server": "Bản Web (Mạng LAN Đa Máy)",
+}
+
+TIER_LABELS = {
+    "vip": "Gói VIP (Full tính năng)",
+    "basic": "Gói Cơ Bản",
 }
 
 KEY_PREFIX_BY_SCOPE = {
@@ -341,6 +347,8 @@ def issue_license_key(
     max_chars_per_job: Optional[int] = None,
     max_renders: Optional[int] = None,
     force_anti_scam: bool = False,
+    tier: str = "vip",
+    allowed_features: Optional[List[str]] = None,
 ) -> Dict:
     """
     Cấp Mã Bản Quyền (`CHAO1...`) ký bằng Khóa Bí Mật RSA-2048.
@@ -420,6 +428,14 @@ def issue_license_key(
     else:
         resolved_max_renders = 15 if plan_key == "demo" else 0
 
+    all_feat_keys = list(PREMIUM_FEATURE_KEYS.keys())
+    tier_key = "basic" if str(tier or "vip").strip().lower() == "basic" else "vip"
+    if allowed_features is None:
+        clean_features = [] if tier_key == "basic" else list(all_feat_keys)
+    else:
+        req_fset = {str(x).strip() for x in allowed_features if str(x).strip()}
+        clean_features = [fk for fk in all_feat_keys if fk in req_fset]
+
     payload_obj = {
         "h": norm_hwid,
         "c": clean_customer,
@@ -435,6 +451,9 @@ def issue_license_key(
         payload_obj["mr"] = resolved_max_renders
     if force_anti_scam:
         payload_obj["fas"] = 1
+    if tier_key != "vip" or len(clean_features) < len(all_feat_keys):
+        payload_obj["t"] = tier_key
+        payload_obj["ft"] = clean_features
 
     raw_json_bytes = json.dumps(payload_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     payload_bytes = zlib.compress(raw_json_bytes, level=9) if len(raw_json_bytes) > 320 else raw_json_bytes
@@ -453,6 +472,10 @@ def issue_license_key(
         "plan_label": PLAN_LABELS.get(plan_key, "Thương mại"),
         "scope": scope_key,
         "scope_label": SCOPE_LABELS[scope_key],
+        "tier": tier_key,
+        "tier_label": TIER_LABELS[tier_key],
+        "allowed_features": clean_features,
+        "features": {fk: (fk in clean_features) for fk in all_feat_keys},
         "allowed_voices_mode": voices_mode,
         "allowed_voices": [] if voices_mode == "all" else clean_voices,
         "max_chars_per_job": resolved_max_chars,
@@ -483,6 +506,7 @@ def verify_license_key(
     required_scope = EDITION_REQUIRED_SCOPE[edition]
     required_prefix = KEY_PREFIX_BY_SCOPE[required_scope]
 
+    all_feat_keys = list(PREMIUM_FEATURE_KEYS.keys())
     base_fail = {
         "valid": False,
         "state": "invalid",
@@ -493,6 +517,10 @@ def verify_license_key(
         "plan_label": "Chưa kích hoạt",
         "scope": required_scope,
         "scope_label": SCOPE_LABELS[required_scope],
+        "tier": "vip",
+        "tier_label": TIER_LABELS["vip"],
+        "allowed_features": [],
+        "features": {fk: False for fk in all_feat_keys},
         "required_scope": required_scope,
         "required_key_prefix": required_prefix,
         "expires_at": 0,
@@ -690,6 +718,18 @@ def verify_license_key(
     force_anti_scam_val = bool(payload.get("fas"))
     renders_rem = max(0, max_renders_val - renders_used) if max_renders_val > 0 else -1
 
+    raw_tier = str(payload.get("t") or "vip").strip().lower()
+    tier_val = "basic" if raw_tier == "basic" else "vip"
+    raw_ft = payload.get("ft")
+    if raw_ft is None:
+        feat_set = set() if tier_val == "basic" else set(all_feat_keys)
+    elif isinstance(raw_ft, list):
+        feat_set = {str(x).strip() for x in raw_ft if str(x).strip() in PREMIUM_FEATURE_KEYS}
+    else:
+        feat_set = set(all_feat_keys)
+    features_map = {fk: (fk in feat_set) for fk in all_feat_keys}
+    allowed_features_list = [fk for fk in all_feat_keys if features_map[fk]]
+
     return {
         "valid": True,
         "state": "active",
@@ -704,6 +744,10 @@ def verify_license_key(
         "plan_label": resolved_plan_label,
         "scope": scope_key,
         "scope_label": SCOPE_LABELS[scope_key],
+        "tier": tier_val,
+        "tier_label": TIER_LABELS[tier_val],
+        "allowed_features": allowed_features_list,
+        "features": features_map,
         "allowed_voices_mode": allowed_voices_mode,
         "allowed_voices": allowed_voices_list,
         "max_chars_per_job": max_chars_val,
@@ -745,6 +789,10 @@ def get_license_status(is_local_request: bool = True) -> Dict:
                 "plan_label": "Chưa kích hoạt",
                 "scope": def_sc,
                 "scope_label": SCOPE_LABELS[def_sc],
+                "tier": "vip",
+                "tier_label": TIER_LABELS["vip"],
+                "allowed_features": [],
+                "features": {fk: False for fk in PREMIUM_FEATURE_KEYS},
                 "required_scope": def_sc,
                 "required_key_prefix": req_prefix,
                 "expires_at": 0,
@@ -1114,6 +1162,28 @@ def require_commercial_access() -> None:
         raise HTTPException(
             status_code=403,
             detail=f"Vui lòng xác nhận đồng ý Điều khoản Pháp lý & Quy định sử dụng giọng nói của {BRAND_NAME}.",
+        )
+
+
+def require_feature_access(feature_key: str, lic_info: Optional[Dict] = None) -> None:
+    """Kiểm tra quyền mở khóa tính năng nâng cao theo phân tầng Gói VIP vs Gói Cơ Bản."""
+    lic = lic_info if lic_info is not None else get_license_status()
+    if not lic.get("valid"):
+        require_commercial_access()
+    feats = lic.get("features")
+    if isinstance(feats, dict) and feats.get(feature_key) is False:
+        feat_label = PREMIUM_FEATURE_KEYS.get(feature_key, feature_key)
+        contact = get_vendor_contact()
+        admin_hint = (
+            f"{contact.get('admin_name') or 'Admin'} "
+            f"({contact.get('phone_zalo') or contact.get('contact_link') or ''})"
+        ).strip()
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                f"Tính năng [{feat_label}] thuộc Gói VIP. Mã Bản Quyền hiện tại là Gói Cơ Bản — "
+                f"vui lòng liên hệ {admin_hint} để nâng cấp mở khóa Gói VIP."
+            ),
         )
 
 

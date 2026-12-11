@@ -290,6 +290,147 @@ def evaluate_voice_sample_quality(wav_1d: np.ndarray, sr: int) -> Dict:
     }
 
 
+def extract_golden_reference_segment(
+    wav_1d: np.ndarray,
+    sr: int,
+    trim_start_sec: float = -1.0,
+    trim_end_sec: float = -1.0,
+    target_min_sec: float = 5.5,
+    target_max_sec: float = 9.2,
+) -> Dict:
+    """
+    Tự động quét tìm 'Đoạn Mẫu Vàng 6–10 giây' sạch nhiễu, rõ tiếng nói, không rè đỉnh
+    từ tệp âm thanh gốc (hoặc cắt chính xác theo mốc `trim_start_sec` .. `trim_end_sec` do người dùng chọn).
+    Trả về sóng đã tối ưu + điểm chất lượng Trước / Sau để khách nghe thử & áp dụng 1 chạm.
+    """
+    wav = np.asarray(wav_1d, dtype=np.float32).squeeze()
+    if wav.ndim != 1 or len(wav) < int(0.5 * sr):
+        rep = evaluate_voice_sample_quality(wav, sr=sr)
+        return {
+            "trimmed_wav": wav,
+            "start_sec": 0.0,
+            "end_sec": round(len(wav) / float(max(1, sr)), 2) if wav.ndim == 1 else 0.0,
+            "original_duration_sec": round(len(wav) / float(max(1, sr)), 2) if wav.ndim == 1 else 0.0,
+            "original_report": rep,
+            "optimized_report": rep,
+        }
+
+    orig_dur = len(wav) / float(sr)
+    orig_report = evaluate_voice_sample_quality(wav, sr=sr)
+
+    if trim_start_sec >= 0.0 and trim_end_sec > trim_start_sec + 0.8:
+        s_sec = max(0.0, min(orig_dur - 0.8, float(trim_start_sec)))
+        e_sec = max(s_sec + 0.8, min(orig_dur, float(trim_end_sec)))
+    elif orig_dur <= target_max_sec + 0.6:
+        # Cắt bỏ khoảng lặng đầu/cuối nếu file đã ngắn gọn
+        frame_n = max(1, int(0.02 * sr))
+        n_f = len(wav) // frame_n
+        if n_f >= 6:
+            frms = np.sqrt(np.mean(wav[: n_f * frame_n].reshape(n_f, frame_n) ** 2, axis=1))
+            thr = max(float(np.percentile(frms, 90)) * 0.07, 1e-4)
+            act = np.where(frms >= thr)[0]
+            if len(act) >= 2:
+                s_sec = max(0.0, float(act[0]) * 0.02 - 0.12)
+                e_sec = min(orig_dur, float(act[-1] + 1) * 0.02 + 0.14)
+                if e_sec - s_sec < 1.2:
+                    s_sec, e_sec = 0.0, orig_dur
+            else:
+                s_sec, e_sec = 0.0, orig_dur
+        else:
+            s_sec, e_sec = 0.0, orig_dur
+    else:
+        # Quét cửa sổ trượt trên khung năng lượng 20ms để chọn đoạn 6–9.2s có mật độ thoại sạch & SNR cao nhất
+        frame_n = max(1, int(0.02 * sr))
+        n_f = len(wav) // frame_n
+        trimmed_view = wav[: n_f * frame_n].reshape(n_f, frame_n)
+        frms = np.sqrt(np.mean(trimmed_view**2, axis=1))
+        fpeak = np.max(np.abs(trimmed_view), axis=1)
+        p90 = float(np.percentile(frms, 90)) + 1e-7
+        p15 = float(np.percentile(frms, 15))
+        speech_thr = max(p15 * 1.5, p90 * 0.09, 1e-4)
+
+        cand_sec_lengths = [8.2, 7.0, 6.0]
+        candidates_heap: List[tuple] = []
+        hop_frames = max(1, int(round(0.30 / 0.02)))
+
+        for w_sec in cand_sec_lengths:
+            w_frames = int(round(w_sec / 0.02))
+            if w_frames >= n_f:
+                continue
+            for f0 in range(0, n_f - w_frames + 1, hop_frames):
+                f1 = f0 + w_frames
+                sub_rms = frms[f0:f1]
+                sub_pk = fpeak[f0:f1]
+                voiced_ratio = float(np.mean(sub_rms > speech_thr))
+                if voiced_ratio < 0.35:
+                    continue
+                clip_frames = float(np.mean(sub_pk >= 0.985))
+                local_hi = float(np.percentile(sub_rms, 88)) + 1e-7
+                local_lo = float(np.percentile(sub_rms, 15)) + 1e-7
+                local_snr = 20.0 * np.log10(local_hi / local_lo)
+                edge_penalty = (float(sub_rms[0]) + float(sub_rms[-1])) / (p90 * 2.0) * 6.0
+                cand_score = (
+                    min(0.84, voiced_ratio) * 55.0
+                    + min(38.0, local_snr) * 1.15
+                    - clip_frames * 220.0
+                    - edge_penalty
+                )
+                candidates_heap.append((cand_score, round(f0 * 0.02, 2), round(min(orig_dur, f1 * 0.02), 2)))
+
+        if candidates_heap:
+            candidates_heap.sort(key=lambda x: x[0], reverse=True)
+            # Chọn tối đa 5 ứng viên cách nhau >= 0.6s rồi chấm trực tiếp bằng evaluate_voice_sample_quality
+            shortlist: List[tuple] = []
+            for cs, st, en in candidates_heap:
+                if all(abs(st - prev_st) >= 0.6 for _, prev_st, _ in shortlist):
+                    shortlist.append((cs, st, en))
+                if len(shortlist) >= 5:
+                    break
+            best_eval_pair = (-1.0, -1e9)
+            s_sec, e_sec = shortlist[0][1], shortlist[0][2]
+            for cs, st, en in shortlist:
+                sub_seg = wav[max(0, int(round(st * sr))) : min(len(wav), int(round(en * sr)))]
+                rep_c = evaluate_voice_sample_quality(sub_seg, sr=sr)
+                pair = (float(rep_c["score"]) + float(rep_c["snr_db"]) * 0.15, cs)
+                if pair > best_eval_pair:
+                    best_eval_pair = pair
+                    s_sec, e_sec = st, en
+        else:
+            s_sec, e_sec = 0.0, min(orig_dur, target_max_sec)
+
+    i0 = max(0, int(round(s_sec * sr)))
+    i1 = min(len(wav), int(round(e_sec * sr)))
+    seg = np.array(wav[i0:i1], dtype=np.float32, copy=True)
+
+    # Khử DC offset, lọc thông cao 55Hz nhẹ và fade mép 16ms êm ái
+    if len(seg) > int(0.1 * sr):
+        seg -= float(np.mean(seg))
+        try:
+            sos = signal.butter(2, 55.0 / (0.5 * sr), btype="highpass", output="sos")
+            seg = signal.sosfiltfilt(sos, seg).astype(np.float32)
+        except Exception:
+            pass
+        fade_n = min(int(0.016 * sr), len(seg) // 6)
+        if fade_n > 2:
+            ramp = (0.5 - 0.5 * np.cos(np.linspace(0.0, np.pi, fade_n, dtype=np.float32)))
+            seg[:fade_n] *= ramp
+            seg[-fade_n:] *= ramp[::-1]
+        pk = float(np.max(np.abs(seg)))
+        if pk > 1e-4:
+            target_pk = 0.86 if pk > 0.92 or pk < 0.28 else pk
+            seg = (seg / pk * target_pk).astype(np.float32)
+
+    opt_report = evaluate_voice_sample_quality(seg, sr=sr)
+    return {
+        "trimmed_wav": seg,
+        "start_sec": round(s_sec, 2),
+        "end_sec": round(e_sec, 2),
+        "original_duration_sec": round(orig_dur, 2),
+        "original_report": orig_report,
+        "optimized_report": opt_report,
+    }
+
+
 def encode_metrics_header(metrics: Dict) -> str:
     """Mã hóa Base64 chuỗi JSON thông số âm học để truyền an toàn qua HTTP Header."""
     raw = json.dumps(metrics, ensure_ascii=False, separators=(",", ":")).encode("utf-8")

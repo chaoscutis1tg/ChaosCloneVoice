@@ -48,8 +48,10 @@ from .config import (
     MAX_SCRIPT_CHARS,
     MAX_SCRIPT_LINES,
     MAX_STORED_JOBS,
+    OUTPUT_PEAK_LIMIT,
     OUTPUT_SAMPLE_RATE,
     STUDIO_ROOM_TONE_DBFS,
+    SUPPORTED_LANGUAGES,
 )
 from .engine import JobCancelledException, voice_engine
 from .licensing import filter_profiles_by_license, get_license_status, is_voice_permitted_by_license
@@ -89,6 +91,20 @@ def _split_sentence_into_short_caption_phrases(text: str, max_words: int = 4) ->
         return []
 
     max_w = max(2, min(8, int(max_words or 4)))
+    # Hỗ trợ câu tiếng Trung / tiếng Nhật không có khoảng trắng giữa các chữ (chia nhịp 8–10 ký tự)
+    cjk_count = len(re.findall(r"[\u3040-\u30ff\u3400-\u9fff]", cleaned))
+    if cjk_count >= 6 and " " not in cleaned:
+        cjk_clauses = [c.strip() for c in re.split(r"(?<=[，、。！？；,;.\?!…])", cleaned) if c.strip()]
+        cjk_phrases: List[str] = []
+        chunk_sz = max_w * 2 + 1
+        for cl in cjk_clauses:
+            if len(cl) <= chunk_sz + 2:
+                cjk_phrases.append(cl)
+            else:
+                for p_i in range(0, len(cl), chunk_sz):
+                    cjk_phrases.append(cl[p_i : p_i + chunk_sz])
+        return cjk_phrases
+
     # Ưu tiên tách tại dấu phẩy, chấm phẩy, gạch ngang, dấu câu trước
     clauses = [c.strip() for c in re.split(r"(?<=[,;:.\?!…—–])\s+", cleaned) if c.strip()]
     phrases: List[str] = []
@@ -210,8 +226,9 @@ class BackgroundJobManager:
             print(f"[JobManager] Loi luu trang thai job: {exc}")
 
     def _prune_old_jobs_unlocked(self) -> None:
-        """Giữ tối đa MAX_STORED_JOBS (20) phiên gần nhất để tiết kiệm dung lượng đĩa."""
-        while len(self.job_order) > MAX_STORED_JOBS:
+        """Giữ tối đa 32 phiên gần nhất (đảm bảo Hàng đợi Đa Tập 10-15 tập luôn giữ trọn vẹn đủ các tập)."""
+        keep_cap = max(int(MAX_STORED_JOBS), 32)
+        while len(self.job_order) > keep_cap:
             oldest_id = self.job_order[0]
             oldest_job = self.jobs.get(oldest_id, {})
             if oldest_job.get("status") in ("queued", "running"):
@@ -250,6 +267,10 @@ class BackgroundJobManager:
         normalize_lufs: bool = True,
         voice_fx: str = "clean",
         dialogue_gap_sec: float = 0.38,
+        language: str = "vi",
+        batch_group_id: Optional[str] = None,
+        episode_title: Optional[str] = None,
+        episode_index: Optional[int] = None,
     ) -> Dict:
         if not raw_text or not raw_text.strip():
             raise HTTPException(status_code=400, detail="Vui lòng nhập nội dung kịch bản lồng tiếng.")
@@ -259,10 +280,14 @@ class BackgroundJobManager:
                 detail=f"Kịch bản vượt quá giới hạn an toàn ({MAX_SCRIPT_CHARS:,} ký tự/phiên). Vui lòng chia nhỏ để đảm bảo độ ổn định tối đa.",
             )
 
+        resolved_lang = (language or "vi").strip().lower()
+        if resolved_lang not in SUPPORTED_LANGUAGES:
+            resolved_lang = "vi"
+
         def _has_speakable_content(s: str) -> bool:
             if re.search(r"\[[^\[\]]+\]", s):
                 return True
-            return bool(re.search(r"[0-9A-Za-zÀ-ỹ]", s))
+            return bool(re.search(r"[^\W_]", s, flags=re.UNICODE))
 
         req_mode = (script_mode or "").strip().lower()
         if req_mode not in ("single", "batch", "dialogue", "srt"):
@@ -440,6 +465,8 @@ class BackgroundJobManager:
                     "speaker": meta.get("speaker") or (effective_default_speaker or ""),
                     "speaker_label": sp_label,
                     "emotion": meta.get("emotion") or base_emotion,
+                    "item_speed": meta.get("item_speed"),
+                    "item_gain_db": round(float(meta.get("item_gain_db") or 0.0), 1),
                     "has_speaker_tag": bool(meta.get("has_speaker_tag")),
                     "status": "pending",
                     "audio_url": None,
@@ -469,6 +496,9 @@ class BackgroundJobManager:
             "created_at": now,
             "updated_at": now,
             "voice_label": voice_label,
+            "episode_title": (episode_title or "").strip()[:100],
+            "episode_index": episode_index,
+            "batch_group_id": (batch_group_id or "").strip(),
             "speakers": distinct_speakers,
             "ref_path": ref_path,
             "is_temp_ref": is_temp_ref,
@@ -494,6 +524,7 @@ class BackgroundJobManager:
                 "normalize_numbers": bool(normalize_numbers),
                 "normalize_lufs": bool(normalize_lufs),
                 "voice_fx": (voice_fx or "clean").strip().lower(),
+                "language": resolved_lang,
                 "dialogue_gap_sec": clamped_gap,
                 "seed": int(seed) if seed is not None else 42,
                 "preset_id": preset_id or "natural",
@@ -633,9 +664,10 @@ class BackgroundJobManager:
                     item_has_dedicated = bool(job.get("has_dedicated_emotion", False))
                     item_ref_text = params.get("custom_ref_text") or None
 
-                # Nếu câu thoại gắn mốc thời gian phụ đề `.SRT`, tự ước lượng tốc độ đọc để khớp khung giờ
-                base_speed = float(params["speed"])
-                effective_item_speed = base_speed
+                # Hỗ trợ Tốc độ riêng trên từng câu (`item_speed`) & tự căn khớp mốc thời gian `.SRT`
+                raw_item_spd = item.get("item_speed")
+                base_speed = float(raw_item_spd) if (isinstance(raw_item_spd, (int, float)) and raw_item_spd > 0) else float(params["speed"])
+                effective_item_speed = float(np.clip(base_speed, 0.60, 1.65))
                 is_srt_item = item.get("target_start_sec") is not None and item.get("slot_duration_sec")
                 if is_srt_item:
                     plain_words = strip_acting_tags_for_subtitle(item["line"]).split()
@@ -665,8 +697,19 @@ class BackgroundJobManager:
                     custom_ref_text=item_ref_text,
                     normalize_lufs=bool(params.get("normalize_lufs", True)),
                     voice_fx=params.get("voice_fx", "clean"),
+                    language=params.get("language", "vi"),
                     cancel_check=_is_cancelled,
                 )
+
+                # Áp dụng Âm lượng riêng từng câu (`item_gain_db`: -6.0 .. +6.0 dB) với bộ giới hạn mềm chống vỡ đỉnh
+                item_gain_db = float(item.get("item_gain_db") or 0.0)
+                if abs(item_gain_db) >= 0.05 and len(wav_1d) > 0:
+                    gain_lin = float(10.0 ** (np.clip(item_gain_db, -10.0, 10.0) / 20.0))
+                    scaled = wav_1d * gain_lin
+                    pk_sc = float(np.max(np.abs(scaled)))
+                    if pk_sc > OUTPUT_PEAK_LIMIT:
+                        scaled = np.tanh(scaled / OUTPUT_PEAK_LIMIT) * OUTPUT_PEAK_LIMIT
+                    wav_1d = scaled.astype(np.float32)
 
                 # Căn khớp chính xác khung thời gian video cho chế độ `.SRT` bằng WSOLA bảo toàn cao độ
                 if is_srt_item:
@@ -1077,9 +1120,11 @@ class BackgroundJobManager:
         new_text: Optional[str] = None,
         new_speaker: Optional[str] = None,
         new_emotion: Optional[str] = None,
+        new_speed: Optional[float] = None,
+        new_gain_db: Optional[float] = None,
     ) -> Dict:
         """
-        Sửa nhanh lời thoại / vai nhân vật / cảm xúc và tạo lại riêng 1 câu lẻ,
+        Sửa nhanh lời thoại / vai nhân vật / cảm xúc / tốc độ / âm lượng riêng và tạo lại 1 câu lẻ,
         sau đó tự động khâu lại file Master tổng + tính lại toàn bộ mốc thời gian phụ đề `.SRT`.
         """
         resolved_speaker_key: Optional[str] = None
@@ -1104,7 +1149,7 @@ class BackgroundJobManager:
         cleaned_new_text: Optional[str] = None
         if new_text is not None:
             cand_txt = new_text.strip()
-            if not cand_txt or not re.search(r"[0-9A-Za-zÀ-ỹ]", cand_txt):
+            if not cand_txt or not re.search(r"[^\W_]", cand_txt, flags=re.UNICODE):
                 raise HTTPException(
                     status_code=400,
                     detail="Nội dung câu thoại chỉnh sửa không được để trống.",
@@ -1136,6 +1181,13 @@ class BackgroundJobManager:
 
             if cleaned_new_emo is not None:
                 target["emotion"] = cleaned_new_emo
+
+            if new_speed is not None:
+                spd_f = float(new_speed)
+                target["item_speed"] = None if spd_f <= 0 else round(float(np.clip(spd_f, 0.65, 1.50)), 2)
+
+            if new_gain_db is not None:
+                target["item_gain_db"] = round(float(np.clip(float(new_gain_db), -6.0, 6.0)), 1)
 
             if not target.get("speaker") and not os.path.exists(job.get("ref_path", "")):
                 raise HTTPException(status_code=400, detail="File mẫu gốc của phiên tạm đã hết hạn, hãy bấm Tạo mới.")
@@ -1263,6 +1315,7 @@ class BackgroundJobManager:
         emotion: str = "normal",
         speed: float = 1.0,
         voice_fx: str = "clean",
+        language: str = "vi",
     ) -> Dict:
         """Tổng hợp 3 phương án diễn xuất tự nhiên (3 Takes) cho cùng 1 câu thoại để người dùng nghe chọn."""
         clean_txt = (text or "").strip()
@@ -1339,6 +1392,7 @@ class BackgroundJobManager:
                 normalize_numbers=True,
                 normalize_lufs=True,
                 voice_fx=voice_fx or "clean",
+                language=language or "vi",
                 seed=rec["seed"],
                 custom_ref_text=saved_ref_text,
             )
@@ -1462,6 +1516,164 @@ class BackgroundJobManager:
             self.job_order = keep_ids
             self._save_persisted_jobs_unlocked()
         return removed
+
+    # ------------------------------------------------------------------
+    # XUẤT TIMELINE PREMIERE PRO / DAVINCI (.XML) & DỰ ÁN CAPCUT PC (.ZIP)
+    # ------------------------------------------------------------------
+
+    def export_timeline_package(self, job_id: str, editor_target: str = "premiere") -> Tuple[bytes, str]:
+        from .timeline_exporter import build_capcut_pc_draft_zip, build_premiere_davinci_xml_zip
+
+        job = self.get_job(job_id)
+        std_srt, _ = self.get_srt_content(job_id, style="standard")
+        short_srt = _build_short_tiktok_srt_bytes(job, max_words=4)
+        tgt = (editor_target or "premiere").strip().lower()
+        if tgt in ("capcut", "capcut_pc"):
+            return build_capcut_pc_draft_zip(job, standard_srt=std_srt, short_srt=short_srt)
+        return build_premiere_davinci_xml_zip(job, standard_srt=std_srt, short_srt=short_srt)
+
+    # ------------------------------------------------------------------
+    # HÀNG ĐỢI ĐA TẬP (MULTI-EPISODE RENDER QUEUE)
+    # ------------------------------------------------------------------
+
+    def create_multi_episode_batch(
+        self,
+        episodes: List[Dict],
+        shared_params: Dict,
+    ) -> Dict:
+        """Xếp hàng từ 2 đến 15 tập kịch bản chạy nối tiếp tự động trên hàng đợi nền."""
+        valid_eps = [
+            ep for ep in (episodes or [])
+            if isinstance(ep, dict) and str(ep.get("raw_text") or "").strip()
+        ]
+        if not valid_eps:
+            raise HTTPException(status_code=400, detail="Vui lòng nhập ít nhất 1 tập kịch bản có nội dung.")
+        if len(valid_eps) > 15:
+            raise HTTPException(status_code=400, detail="Mỗi đợt xếp hàng tối đa 15 tập để đảm bảo bộ nhớ ổn định.")
+
+        batch_group_id = time.strftime("ep_%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:5]
+        created_jobs: List[Dict] = []
+
+        for idx, ep in enumerate(valid_eps):
+            ep_title = str(ep.get("title") or f"Tập {idx + 1}").strip()[:100]
+            ep_mode = str(ep.get("script_mode") or shared_params.get("script_mode") or "batch").strip().lower()
+            jb = self.create_job(
+                raw_text=str(ep["raw_text"]),
+                is_batch=ep_mode in ("batch", "dialogue", "srt"),
+                sample_name=shared_params.get("sample_name"),
+                emotion=shared_params.get("emotion", "normal"),
+                speed=float(shared_params.get("speed", 1.0)),
+                temperature=float(shared_params.get("temperature", 0.42)),
+                denoise=bool(shared_params.get("denoise", True)),
+                render_device=str(shared_params.get("render_device", "auto")),
+                guidance_scale=float(shared_params.get("guidance_scale", 2.15)),
+                num_steps=shared_params.get("num_steps"),
+                class_temperature=float(shared_params.get("class_temperature", 0.04)),
+                timbre_match=bool(shared_params.get("timbre_match", True)),
+                normalize_numbers=bool(shared_params.get("normalize_numbers", True)),
+                seed=int(shared_params.get("seed", 42)),
+                preset_id=str(shared_params.get("preset_id", "natural")),
+                script_mode=ep_mode,
+                normalize_lufs=bool(shared_params.get("normalize_lufs", True)),
+                voice_fx=str(shared_params.get("voice_fx", "clean")),
+                dialogue_gap_sec=float(shared_params.get("dialogue_gap_sec", 0.38)),
+                language=str(shared_params.get("language", "vi")),
+                batch_group_id=batch_group_id,
+                episode_title=ep_title,
+                episode_index=idx + 1,
+            )
+            created_jobs.append(jb)
+
+        return self.get_episode_batch_status(batch_group_id)
+
+    def get_episode_batch_status(self, batch_group_id: str) -> Dict:
+        clean_gid = (batch_group_id or "").strip()
+        if not clean_gid:
+            raise HTTPException(status_code=400, detail="Mã hàng đợi đa tập không hợp lệ.")
+        with self._lock:
+            matched = [
+                json.loads(json.dumps(self._public_view(self.jobs[jid])))
+                for jid in self.job_order
+                if jid in self.jobs and self.jobs[jid].get("batch_group_id") == clean_gid
+            ]
+        if not matched:
+            raise HTTPException(status_code=404, detail="Không tìm thấy hàng đợi đa tập yêu cầu.")
+
+        matched.sort(key=lambda x: int(x.get("episode_index") or 0))
+        done_eps = sum(1 for x in matched if x.get("status") == "completed")
+        running_eps = sum(1 for x in matched if x.get("status") in ("queued", "running"))
+        overall_status = "running" if running_eps > 0 else ("completed" if done_eps > 0 else "failed")
+
+        ep_summaries = [
+            {
+                "job_id": jb["job_id"],
+                "episode_index": jb.get("episode_index") or (i + 1),
+                "episode_title": jb.get("episode_title") or f"Tập {i + 1}",
+                "status": jb.get("status"),
+                "mode": jb.get("mode"),
+                "voice_label": jb.get("voice_label"),
+                "completed_items": jb.get("completed_items", 0),
+                "total_items": jb.get("total_items", 1),
+                "master_audio_url": jb.get("master_audio_url"),
+                "srt_url": jb.get("srt_url"),
+                "duration_sec": (jb.get("master_metrics") or {}).get("duration_sec") or 0.0,
+                "error": jb.get("error"),
+            }
+            for i, jb in enumerate(matched)
+        ]
+        return {
+            "batch_group_id": clean_gid,
+            "status": overall_status,
+            "total_episodes": len(matched),
+            "completed_episodes": done_eps,
+            "episodes": ep_summaries,
+        }
+
+    def build_episode_batch_zip_bytes(self, batch_group_id: str, audio_format: str = "wav") -> Tuple[bytes, str]:
+        batch_info = self.get_episode_batch_status(batch_group_id)
+        req_fmt = "mp3" if (audio_format or "wav").strip().lower() == "mp3" else "wav"
+        buf = io.BytesIO()
+        added_eps = 0
+
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for ep in batch_info["episodes"]:
+                if ep["status"] != "completed":
+                    continue
+                jid = ep["job_id"]
+                ep_num = int(ep["episode_index"])
+                ep_slug = _ascii_slug(ep["episode_title"], max_len=28, fallback=f"Tap_{ep_num:02d}")
+                folder = f"{ep_num:02d}_{ep_slug}"
+
+                job = self.get_job(jid)
+                job_dir = os.path.join(JOBS_DIR, jid)
+                master_path = os.path.join(job_dir, "master_full.wav")
+                srt_path = os.path.join(job_dir, "subtitles.srt")
+                if not os.path.isfile(master_path):
+                    try:
+                        self._build_master_and_srt(jid)
+                        job = self.get_job(jid)
+                    except Exception:
+                        pass
+
+                if os.path.isfile(master_path):
+                    if req_fmt == "mp3":
+                        m_wav = load_mono_waveform(master_path, target_sr=OUTPUT_SAMPLE_RATE)
+                        m_bytes, _, ext = encode_audio_bytes(m_wav, sr=OUTPUT_SAMPLE_RATE, fmt="mp3")
+                        zf.writestr(f"{folder}/00_Master.{ext}", m_bytes)
+                    else:
+                        zf.write(master_path, arcname=f"{folder}/00_Master.wav")
+                    added_eps += 1
+
+                if os.path.isfile(srt_path):
+                    zf.write(srt_path, arcname=f"{folder}/00_PhuDe_Chuan.srt")
+                short_srt = _build_short_tiktok_srt_bytes(job, max_words=4)
+                if short_srt:
+                    zf.writestr(f"{folder}/00_PhuDe_TikTok.srt", short_srt)
+
+        if added_eps == 0:
+            raise HTTPException(status_code=400, detail="Chưa có tập nào hoàn tất để tải gói ZIP.")
+
+        return buf.getvalue(), f"{BRAND_NAME}_TronBo_{added_eps}Tap_{req_fmt.upper()}_{batch_group_id[-5:]}.zip"
 
 
 # Singleton quản lý tiến trình chạy ngầm toàn hệ thống

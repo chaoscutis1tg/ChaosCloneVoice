@@ -54,6 +54,43 @@ export const EMOTION_OPTIONS = [
   { id: 'whisper', label: 'Thì thầm • Tâm tình', shortLabel: 'Thì thầm' },
 ];
 
+export const LANGUAGE_OPTIONS = [
+  { id: 'vi', label: 'Tiếng Việt', shortLabel: 'Tiếng Việt', tag: 'VN' },
+  { id: 'en', label: 'Tiếng Anh (English)', shortLabel: 'English', tag: 'EN' },
+  { id: 'zh', label: 'Tiếng Trung (中文)', shortLabel: 'Tiếng Trung', tag: 'ZH' },
+  { id: 'ja', label: 'Tiếng Nhật (日本語)', shortLabel: 'Tiếng Nhật', tag: 'JA' },
+];
+
+export const PREMIUM_FEATURES_LIST = [
+  { id: 'multilingual', label: 'Clone Đa Ngôn Ngữ (Anh / Trung / Nhật)' },
+  { id: 'multi_speaker', label: 'Hội thoại Đa Vai & Chia vai tự động' },
+  { id: 'voice_changer_blend', label: 'Đổi Giọng, Bóc băng & Pha Giọng Độc Quyền' },
+  { id: 'pro_export_queue', label: 'Xuất Timeline Premiere/CapCut & Hàng đợi Đa Tập' },
+];
+
+export const GUIDED_MIC_SCRIPTS = [
+  {
+    id: 'podcast',
+    label: 'Podcast • Tâm sự',
+    text: 'Xin chào mọi người, hôm nay thời tiết thật dễ chịu, chúc các bạn một ngày làm việc tràn đầy năng lượng và bình yên.',
+  },
+  {
+    id: 'movie',
+    label: 'Review Phim',
+    text: 'Giữa màn đêm tĩnh lặng của thành phố, một bóng người lặng lẽ bước qua con hẻm nhỏ, mở ra bí mật chưa từng được kể.',
+  },
+  {
+    id: 'natural',
+    label: 'Đời thường',
+    text: 'Cảm ơn anh chị đã ghé thăm hôm nay, mọi sản phẩm đều được kiểm tra kỹ lưỡng và hỗ trợ chu đáo nhất cho mình.',
+  },
+  {
+    id: 'bilingual',
+    label: 'Song ngữ Việt • Anh',
+    text: 'Chào mừng các bạn đến với phòng thu sáng tạo nội dung số, welcome to our creative voice studio today.',
+  },
+];
+
 export const VOICE_STYLE_PRESET_OPTIONS = [
   {
     id: 'keep_natural',

@@ -55,6 +55,7 @@ from .config import (
     PROMPT_CACHE_DIR,
     PROMPT_CACHE_VERSION,
     SAMPLES_DIR,
+    SUPPORTED_LANGUAGES,
     VOICE_CATEGORIES,
     WHISPER_HALLUCINATION_PATTERNS,
 )
@@ -64,6 +65,16 @@ from .text_processor import (
     parse_emotional_script_segments,
     strip_hallucination_clauses,
 )
+
+
+def _count_multilingual_spoken_units(plain_txt: str) -> int:
+    """Đếm đơn vị âm tiết/từ tương đương cho cả Tiếng Việt, Anh, Trung (Hanzi) và Nhật (Kana/Kanji)."""
+    if not plain_txt:
+        return 0
+    latin_words = re.findall(r"[0-9A-Za-zÀ-ỹ]+", plain_txt)
+    cjk_chars = re.findall(r"[\u3040-\u30ff\u3400-\u9fff]", plain_txt)
+    cjk_equiv = int(np.ceil(len(cjk_chars) / 1.75)) if cjk_chars else 0
+    return len(latin_words) + cjk_equiv
 
 
 def _resolve_hf_repo_offline_first(repo_id: str) -> str:
@@ -1088,8 +1099,7 @@ class VoiceCloneEngine:
         wasted_s = max(0.0, raw_dur_s - dur_s)
 
         clean_no_tags = re.sub(r"\[[^\[\]]*\]", " ", clause_text or "")
-        words = re.findall(r"[0-9A-Za-zÀ-ỹ]+", clean_no_tags)
-        n_words = len(words)
+        n_words = _count_multilingual_spoken_units(clean_no_tags)
 
         # 1. Kiểm tra tỷ lệ thời lượng / số âm tiết Tiếng Việt (chặn câu bị kéo dư sinh ảo giác quảng cáo cuối câu)
         if n_words >= 1:
@@ -1154,6 +1164,10 @@ class VoiceCloneEngine:
                         reasons.append("noisy_flat_spectrum")
 
         return round(max(0.0, score), 1), (",".join(reasons) if reasons else "clean")
+
+    @staticmethod
+    def _count_multilingual_spoken_units(plain_txt: str) -> int:
+        return _count_multilingual_spoken_units(plain_txt)
 
     @staticmethod
     def _clean_asr_dialogue_line(raw_text: str) -> str:
@@ -1470,8 +1484,7 @@ class VoiceCloneEngine:
         """
         acting_tags = re.findall(r"\[[^\[\]]+\]", clause_txt or "")
         plain_txt = re.sub(r"\[[^\[\]]*\]", " ", clause_txt or "")
-        words = re.findall(r"[0-9A-Za-zÀ-ỹ]+", plain_txt)
-        n_words = len(words)
+        n_words = self._count_multilingual_spoken_units(plain_txt)
         n_tags = len(acting_tags)
         spd = max(0.5, float(effective_speed))
 
@@ -1519,6 +1532,7 @@ class VoiceCloneEngine:
         custom_ref_text: Optional[str] = None,
         normalize_lufs: bool = True,
         voice_fx: str = "clean",
+        language: str = "vi",
         cancel_check: Optional[Callable[[], bool]] = None,
     ) -> Tuple[np.ndarray, int]:
         """
@@ -1539,12 +1553,16 @@ class VoiceCloneEngine:
                 detail=f"Động cơ âm thanh {BRAND_NAME} AI chưa sẵn sàng. Vui lòng kiểm tra cửa sổ máy chủ.",
             )
 
+        resolved_lang = (language or "vi").strip().lower()
+        if resolved_lang not in SUPPORTED_LANGUAGES:
+            resolved_lang = "vi"
         emo_key = (emotion or "normal").strip().lower()
         emo_cfg = EMOTION_PROFILES.get(emo_key, EMOTION_PROFILES["normal"])
         events = parse_emotional_script_segments(
             raw_text,
             emotion=emo_key,
-            normalize_numbers=normalize_numbers,
+            normalize_numbers=(normalize_numbers and resolved_lang == "vi"),
+            language=resolved_lang,
         )
         if not events or not any(ev["type"] in ("speech", "sniffle", "shaky_breath") for ev in events):
             raise HTTPException(status_code=400, detail="Kịch bản lồng tiếng không hợp lệ.")
@@ -1600,9 +1618,9 @@ class VoiceCloneEngine:
                     raise JobCancelledException("Tiến trình đã dừng theo yêu cầu.")
 
                 clause_txt = ev["text"]
-                clean_words = re.findall(r"[0-9A-Za-zÀ-ỹ]+", re.sub(r"\[[^\[\]]*\]", " ", clause_txt))
-                speech_word_counts[idx] = len(clean_words)
-                is_short_clause = len(clean_words) <= 5 or len(clause_txt.strip()) <= 24
+                clean_unit_count = self._count_multilingual_spoken_units(re.sub(r"\[[^\[\]]*\]", " ", clause_txt))
+                speech_word_counts[idx] = clean_unit_count
+                is_short_clause = clean_unit_count <= 5 or len(clause_txt.strip()) <= (10 if resolved_lang in ("zh", "ja") else 24)
 
                 best_trimmed: Optional[np.ndarray] = None
                 best_qc_score = -1.0
@@ -1670,12 +1688,13 @@ class VoiceCloneEngine:
                     try:
                         audios = self.model.generate(
                             text=clause_txt,
-                            language="vi",
+                            language=resolved_lang,
                             voice_clone_prompt=voice_prompt,
                             instruct=emo_instruct,
                             duration=dur_cap_override,
                             speed=effective_speed,
                             generation_config=gen_config,
+                            normalize_text=False,
                         )
                     except RuntimeError as exc:
                         if "out of memory" in str(exc).lower():
