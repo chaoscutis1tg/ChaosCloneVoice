@@ -189,9 +189,8 @@ export default function BatchResultCard({
 
   return (
     <div
-      className={`batch-item-card fade-in-result ${isSelected ? 'selected' : ''} ${
-        item.status === 'running' ? 'running' : ''
-      }`}
+      className={`batch-item-card fade-in-result ${isSelected ? 'selected' : ''} ${item.status === 'running' ? 'running' : ''
+        }`}
     >
       {/* Hàng 1: Số thứ tự, Nhân vật, Mốc giây & Nhóm nút Đạo diễn / Chỉnh sửa câu */}
       <div

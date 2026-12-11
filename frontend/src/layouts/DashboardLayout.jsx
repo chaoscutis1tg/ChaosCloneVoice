@@ -650,7 +650,7 @@ export default function DashboardLayout({ children }) {
                   title={
                     updateInfo?.update_available
                       ? `Đã có phiên bản mới ${updateInfo.latest_version} — Bấm để phần mềm tự động cập nhật ngay (không cần tải lại gói)`
-                      : `Phần mềm đang ở phiên bản mới nhất (${buildVersion || updateInfo?.current_version || 'v3.1.0'}) — Nhấn để kiểm tra cập nhật`
+                      : `Phần mềm đang ở phiên bản mới nhất (${buildVersion || updateInfo?.current_version || 'v3.2.0'}) — Nhấn để kiểm tra cập nhật`
                   }
                 >
                   {updateInfo?.update_available ? (
@@ -666,7 +666,7 @@ export default function DashboardLayout({ children }) {
                   ) : (
                     <>
                       <CheckCircle2 size={12} />
-                      <span>Latest {buildVersion || updateInfo?.current_version || 'v3.1.0'}</span>
+                      <span>Latest {buildVersion || updateInfo?.current_version || 'v3.2.0'}</span>
                     </>
                   )}
                 </button>

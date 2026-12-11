@@ -55,7 +55,7 @@ export default function OceanAudioPlayer({
     if (autoPlay || playTrigger > 0) {
       window.dispatchEvent(new CustomEvent('chaos-exclusive-play', { detail: playerId }));
       el.currentTime = 0;
-      el.play().catch(() => {});
+      el.play().catch(() => { });
     }
   }, [activeSrc, autoPlay, playTrigger, playerId]);
 
@@ -65,7 +65,7 @@ export default function OceanAudioPlayer({
     if (el.paused) {
       window.dispatchEvent(new CustomEvent('chaos-exclusive-play', { detail: playerId }));
       onPlayStart?.();
-      el.play().catch(() => {});
+      el.play().catch(() => { });
     } else {
       el.pause();
     }
