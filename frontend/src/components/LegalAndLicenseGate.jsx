@@ -1029,7 +1029,7 @@ export default function LegalAndLicenseGate({
 
           {/* BƯỚC 1: MÃ THIẾT BỊ + THÔNG TIN LIÊN HỆ ADMIN */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.48rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
               <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--cs-text)' }}>
                 Bước 1 — Mã Thiết Bị của máy tính này
               </span>
@@ -1043,11 +1043,11 @@ export default function LegalAndLicenseGate({
                 <Cpu size={18} style={{ color: 'var(--cs-primary-ink)', flexShrink: 0 }} />
                 <code
                   style={{
-                    fontSize: '1.06rem',
+                    fontSize: '0.98rem',
                     fontWeight: 700,
                     color: 'var(--cs-primary-ink)',
-                    letterSpacing: '0.05em',
-                    whiteSpace: 'nowrap',
+                    letterSpacing: '0.04em',
+                    wordBreak: 'break-all',
                   }}
                 >
                   {license?.hwid || 'Đang đọc...'}
@@ -1150,7 +1150,7 @@ export default function LegalAndLicenseGate({
           </div>
 
           <div className="license-warning-callout">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.42rem', fontSize: '0.78rem', fontWeight: 700 }}>
                 <ShieldAlert size={15} style={{ flexShrink: 0 }} />
                 <span>Bước 3 — Đọc & Xác nhận Điều khoản Pháp lý</span>

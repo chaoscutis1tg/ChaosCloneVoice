@@ -1241,7 +1241,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                     <Monitor size={14} style={{ flexShrink: 0 }} />
                   )}
                   <span>
-                    {exportingMode === 'desktop' ? 'Đang xuất...' : 'Xuất ChaoStudioApplication.zip'}
+                    {exportingMode === 'desktop' ? 'Đang xuất...' : 'Tải Bản App (.ZIP)'}
                   </span>
                 </button>
               </div>
@@ -1288,7 +1288,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                     <Globe size={14} style={{ flexShrink: 0 }} />
                   )}
                   <span>
-                    {exportingMode === 'web_lan' ? 'Đang xuất...' : 'Xuất ChaoStudioWebsite.zip'}
+                    {exportingMode === 'web_lan' ? 'Đang xuất...' : 'Tải Bản Web LAN (.ZIP)'}
                   </span>
                 </button>
               </div>
@@ -1513,7 +1513,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                         )}
                       </div>
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.38rem', flexWrap: 'wrap', flexShrink: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.34rem', flexWrap: 'wrap', minWidth: 0 }}>
                         {cust.status !== 'expired' && (
                           <button
                             type="button"
@@ -1526,11 +1526,11 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                               }
                             }}
                             className="btn-secondary"
-                            style={{ minHeight: '32px', padding: '0 0.58rem', fontSize: '0.73rem' }}
-                            title="Chuyển Key sang Mã máy mới khi khách cài lại phần cứng / nâng cấp PC (giữ nguyên thời hạn còn lại & ghi lịch sử đổi máy)"
+                            style={{ minHeight: '30px', padding: '0 0.52rem', fontSize: '0.72rem' }}
+                            title="Chuyển Key sang Mã máy mới khi khách nâng cấp PC (giữ nguyên thời hạn còn lại & ghi lịch sử đổi máy)"
                           >
-                            <ArrowLeftRight size={12} />
-                            <span>Đổi Mã máy</span>
+                            <ArrowLeftRight size={11} />
+                            <span>Đổi máy</span>
                           </button>
                         )}
 
@@ -1539,16 +1539,16 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                           onClick={() => handlePrefillCustomerForRenewal(cust)}
                           className="btn-secondary"
                           style={{
-                            minHeight: '32px',
-                            padding: '0 0.65rem',
-                            fontSize: '0.74rem',
+                            minHeight: '30px',
+                            padding: '0 0.58rem',
+                            fontSize: '0.72rem',
                             borderColor: 'var(--cs-primary)',
                             color: 'var(--cs-primary-ink)',
                           }}
-                          title="Đẩy toàn bộ Mã máy, Tên khách và đúng bộ giọng cũ lên Mục 1 để gia hạn hoặc tích thêm giọng mới"
+                          title="Đẩy Mã máy, Tên khách và đúng bộ giọng cũ lên Mục 1 để gia hạn hoặc tích thêm giọng mới"
                         >
-                          <RefreshCw size={12} />
-                          <span>Nạp gia hạn / Đổi giọng</span>
+                          <RefreshCw size={11} />
+                          <span>Gia hạn / Đổi giọng</span>
                         </button>
 
                         {cust.license_key && (

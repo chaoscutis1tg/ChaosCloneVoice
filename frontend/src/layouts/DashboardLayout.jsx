@@ -59,6 +59,7 @@ export default function DashboardLayout({ children }) {
   const [browserAckTick, setBrowserAckTick] = useState(0);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const workspaceScrollRef = useRef(null);
+  const initialUiBundleIdRef = useRef('');
 
   const checkSoftwareUpdate = useCallback(async (force = false) => {
     setCheckingUpdate(true);
@@ -141,6 +142,17 @@ export default function DashboardLayout({ children }) {
         if (!res.ok) return;
         const data = await res.json();
         if (mounted) {
+          if (data.ui_bundle_id) {
+            if (!initialUiBundleIdRef.current) {
+              initialUiBundleIdRef.current = data.ui_bundle_id;
+            } else if (
+              initialUiBundleIdRef.current !== data.ui_bundle_id &&
+              !data.active_job
+            ) {
+              window.location.reload();
+              return;
+            }
+          }
           setActiveJob(data.active_job || null);
           if (data.license) setLicenseInfo(data.license);
           if (data.legal) setLegalInfo(data.legal);
@@ -269,20 +281,22 @@ export default function DashboardLayout({ children }) {
   const isOnSellerRoute = location.pathname === '/seller' && effectiveIsPublisher;
 
   const headerLicenseLabel = !statusLoaded
-    ? 'License: Đang kiểm tra...'
+    ? 'Đang tải...'
     : isUnlocked
-      ? licenseInfo.max_renders > 0
-        ? `Key Demo: Còn ${licenseInfo.renders_remaining ?? 0}/${licenseInfo.max_renders} lượt`
-        : licenseInfo.days_remaining < 0
-          ? `License: ${licenseInfo.plan_label || 'Vĩnh viễn'}`
-          : licenseInfo.expiring_soon
-            ? `License: Còn ${licenseInfo.days_remaining} ngày • Gia hạn`
-            : `License: ${licenseInfo.plan_label} (${licenseInfo.days_remaining} ngày)`
+      ? effectiveIsPublisher
+        ? 'Quản trị'
+        : licenseInfo.max_renders > 0
+          ? `Demo ${licenseInfo.renders_remaining ?? 0}/${licenseInfo.max_renders}`
+          : licenseInfo.days_remaining < 0
+            ? 'Vĩnh viễn'
+            : licenseInfo.expiring_soon
+              ? `Còn ${licenseInfo.days_remaining} ngày`
+              : `${licenseInfo.days_remaining} ngày`
       : needsMandatoryLegalScrollModal
-        ? 'Pháp lý: Chờ xác nhận Điều khoản'
+        ? 'Xác nhận ĐK'
         : isExpired
-          ? 'License: Đã hết hạn • Nhập Key mới'
-          : 'License: Chưa kích hoạt • Nhập Key';
+          ? 'Hết hạn • Nhập Key'
+          : 'Nhập Key';
 
   const currentPageLabel = isOnSellerRoute
     ? 'Phát hành & Cấp Key'
@@ -640,24 +654,24 @@ export default function DashboardLayout({ children }) {
                 >
                   {updateInfo?.update_available ? (
                     <>
-                      <ArrowUpCircle size={15} />
+                      <ArrowUpCircle size={12} />
                       <span>Update {updateInfo.latest_version}</span>
                     </>
                   ) : checkingUpdate && !updateInfo ? (
                     <>
-                      <RefreshCw size={14} className="loader" />
-                      <span>Đang kiểm tra bản mới...</span>
+                      <RefreshCw size={11} className="loader" />
+                      <span>Kiểm tra...</span>
                     </>
                   ) : (
                     <>
-                      <CheckCircle2 size={15} />
-                      <span>Latest Version ({buildVersion || updateInfo?.current_version || 'v3.1.0'})</span>
+                      <CheckCircle2 size={12} />
+                      <span>Latest {buildVersion || updateInfo?.current_version || 'v3.1.0'}</span>
                     </>
                   )}
                 </button>
               )}
 
-              {/* Nút chuyển chế độ Sáng / Tối */}
+              {/* Nút chuyển chế độ Sáng / Tối gọn nhẹ */}
               <button
                 type="button"
                 onClick={toggleTheme}
@@ -665,27 +679,27 @@ export default function DashboardLayout({ children }) {
                 aria-label={isDark ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối'}
                 title={isDark ? 'Chuyển sang giao diện Sáng dịu mắt (Trắng Ngọc Trai)' : 'Chuyển sang giao diện Tối (Xanh Navy)'}
               >
-                <ChaoIcon name={isDark ? 'sun' : 'moon'} width={17} decorative />
+                <ChaoIcon name={isDark ? 'sun' : 'moon'} width={13} decorative />
                 <span>{isDark ? 'Sáng' : 'Tối'}</span>
               </button>
 
-              {/* Nút LICENSE cố định nổi bật trên Topbar */}
+              {/* Badge LICENSE nhỏ gọn, tinh tế trên Topbar */}
               <button
                 type="button"
                 onClick={() => setShowLicenseModal(true)}
                 className={`cs-license-pill ${isUnlocked ? 'valid' : 'locked'}`}
                 title={
                   isUnlocked
-                    ? `Bản quyền: ${licenseInfo?.customer_name || 'Đã kích hoạt'} — Nhấn để xem thông tin hoặc đổi/gia hạn Key`
+                    ? `Bản quyền: ${licenseInfo?.plan_label || 'Đã kích hoạt'} — ${licenseInfo?.customer_name || 'ChaoStudio'} (Nhấn để xem chi tiết hoặc đổi Key)`
                     : 'Nhấn để nhập Mã Bản Quyền (License Key) mở khóa phần mềm'
                 }
               >
                 {isUnlocked ? (
-                  <ShieldCheck size={15} />
+                  <ShieldCheck size={12} />
                 ) : statusLoaded ? (
-                  <KeyRound size={15} />
+                  <KeyRound size={12} />
                 ) : (
-                  <Lock size={15} />
+                  <Lock size={12} />
                 )}
                 <span>{headerLicenseLabel}</span>
               </button>

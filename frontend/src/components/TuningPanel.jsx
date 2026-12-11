@@ -224,13 +224,13 @@ export default function TuningPanel({
             type="button"
             className="btn-secondary"
             onClick={() => setShowAdvanced((v) => !v)}
-            style={{ width: '100%', justifyContent: 'space-between', padding: '0.46rem 0.78rem' }}
+            style={{ width: '100%', justifyContent: 'space-between', padding: '0.44rem 0.75rem', flexWrap: 'wrap', gap: '0.35rem' }}
           >
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.42rem' }}>
-              <AudioLines size={14} style={{ color: 'var(--cs-primary-ink)' }} />
-              <span>Thông số chuyên sâu (Tăng tốc, Độ giống mẫu, Lọc nhiễu...)</span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', minWidth: 0 }}>
+              <AudioLines size={14} style={{ color: 'var(--cs-primary-ink)', flexShrink: 0 }} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>Thông số chuyên sâu</span>
             </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.32rem', color: 'var(--cs-primary-ink)', fontSize: '0.73rem' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', color: 'var(--cs-primary-ink)', fontSize: '0.72rem' }}>
               <span>
                 {normalizeLufs ? 'Đều tiếng • ' : ''}
                 {seedLocked ? `Mã #${seedValue}` : 'Linh hoạt'}

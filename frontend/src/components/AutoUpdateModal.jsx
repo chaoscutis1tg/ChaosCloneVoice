@@ -319,7 +319,7 @@ export default function AutoUpdateModal({
                 <ShieldCheck size={15} style={{ color: 'var(--cs-success)', flexShrink: 0 }} />
                 <span>Cơ chế Cập nhật An toàn 1 Chạm:</span>
               </div>
-              <span>• <strong>Không phải cài đặt lại 0–100%</strong> — mở lên sử dụng ngay trong vài giây.</span>
+              <span>• <strong>Không phải cài đặt lại </strong> — mở lên sử dụng ngay trong vài giây.</span>
               <span>• <strong>Giữ nguyên 100% License Key</strong>, giọng mẫu riêng, từ điển phát âm & lịch sử bản thu.</span>
               <span>• Tự kiểm tra mã toàn vẹn <code>SHA-256</code> hoàn chỉnh rồi mới thay <code>.EXE</code> và tự khởi động lại.</span>
             </div>

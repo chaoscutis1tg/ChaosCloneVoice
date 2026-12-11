@@ -1083,8 +1083,8 @@ export default function VoiceChanger() {
                 {isBusy ? <Loader2 size={18} className="loader" /> : <Sparkles size={18} />}
                 <span>
                   {isBusy
-                    ? 'Đang Biến Đổi Giọng & Style...'
-                    : `Biến Đổi Sang "${targetMode === 'library' ? targetProfile || 'Giọng Mới' : 'Giọng Mới'}" • ${activeStyleObj.label}`}
+                    ? 'Đang biến đổi giọng...'
+                    : `Biến đổi giọng • ${activeStyleObj.label}`}
                 </span>
               </button>
             </div>
@@ -1146,40 +1146,46 @@ export default function VoiceChanger() {
                       </div>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.38rem', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem', flexWrap: 'wrap' }}>
                       {primaryDownloadWavUrl && (
                         <a
                           href={primaryDownloadWavUrl}
                           className="btn-secondary"
-                          style={{ borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
+                          style={{ minHeight: '30px', padding: '0.2rem 0.55rem', fontSize: '0.73rem', borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
                         >
-                          <Download size={14} />
-                          <span>Tải WAV 48k</span>
+                          <Download size={12} />
+                          <span>WAV</span>
                         </a>
                       )}
 
                       {primaryDownloadMp3Url && (
-                        <a href={primaryDownloadMp3Url} className="btn-secondary">
-                          <Download size={14} />
-                          <span>Tải MP3</span>
+                        <a
+                          href={primaryDownloadMp3Url}
+                          className="btn-secondary"
+                          style={{ minHeight: '30px', padding: '0.2rem 0.55rem', fontSize: '0.73rem' }}
+                        >
+                          <Download size={12} />
+                          <span>MP3</span>
                         </a>
                       )}
 
                       <a
                         href={buildApiUrl(`/api/jobs/${activeJob.job_id}/srt`)}
                         className="btn-secondary"
+                        style={{ minHeight: '30px', padding: '0.2rem 0.52rem', fontSize: '0.73rem' }}
                         title="Tải phụ đề .SRT khớp giây"
                       >
-                        <FileText size={14} />
+                        <FileText size={12} />
                         <span>.SRT</span>
                       </a>
 
                       <a
                         href={buildApiUrl(`/api/jobs/${activeJob.job_id}/srt?style=short`)}
                         className="btn-secondary"
+                        style={{ minHeight: '30px', padding: '0.2rem 0.52rem', fontSize: '0.73rem' }}
                         title="Tải phụ đề .SRT nhịp ngắn 3–5 chữ cho video dọc TikTok / Shorts"
                       >
-                        <FileText size={14} />
+                        <FileText size={12} />
                         <span>.SRT TikTok</span>
                       </a>
 
@@ -1187,9 +1193,10 @@ export default function VoiceChanger() {
                         <a
                           href={buildApiUrl(`/api/jobs/${activeJob.job_id}/zip?format=wav`)}
                           className="btn-secondary"
+                          style={{ minHeight: '30px', padding: '0.2rem 0.52rem', fontSize: '0.73rem' }}
                           title="Tải trọn bộ ZIP từng câu + Master + SRT"
                         >
-                          <DownloadCloud size={14} />
+                          <DownloadCloud size={12} />
                           <span>ZIP</span>
                         </a>
                       )}

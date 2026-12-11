@@ -71,15 +71,15 @@ export default function StudioHeader({
       : 'var(--cs-warning-surface)';
 
   const modeBadge =
-    serverStatus.acceleration_mode === 'gpu' ? 'Tăng tốc Đồ họa' : 'Chế độ Chuẩn';
+    serverStatus.acceleration_mode === 'gpu' ? 'Đồ họa rời' : 'Chuẩn';
 
   const statusText = serverStatus.ready
-    ? `ChaoStudio AI Sẵn sàng (${modeBadge})`
+    ? `AI Sẵn sàng • ${modeBadge}`
     : !serverStatus.connected
-      ? 'Đang kết nối máy chủ...'
+      ? 'Đang kết nối...'
       : isEngineFailed
-        ? 'Động cơ AI cần nạp lại'
-        : serverStatus.init_stage || 'Đang khởi động ChaoStudio AI...';
+        ? 'Cần nạp lại AI'
+        : serverStatus.init_stage || 'Đang khởi động AI...';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', marginBottom: '1.15rem' }}>
@@ -130,13 +130,13 @@ export default function StudioHeader({
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '0.48rem',
-              minHeight: '36px',
+              gap: '0.38rem',
+              minHeight: '30px',
               maxWidth: '100%',
               minWidth: 0,
-              padding: '0.34rem 0.82rem',
+              padding: '0.22rem 0.65rem',
               borderRadius: '999px',
-              fontSize: '0.77rem',
+              fontSize: '0.73rem',
               fontWeight: 650,
               whiteSpace: 'nowrap',
               background: statusBg,

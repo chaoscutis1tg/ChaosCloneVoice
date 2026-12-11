@@ -748,7 +748,7 @@ export default function Settings() {
                         </div>
                       </div>
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexShrink: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.42rem', flexWrap: 'wrap', minWidth: 0 }}>
                         <a
                           href={item.url}
                           target="_blank"
@@ -763,10 +763,10 @@ export default function Settings() {
                           type="button"
                           onClick={() => handleCopy(item.url, item.url)}
                           className="btn-generate"
-                          style={{ width: 'auto', minHeight: '38px', padding: '0 0.9rem', fontSize: '0.8rem' }}
+                          style={{ width: 'auto', minHeight: '36px', padding: '0 0.82rem', fontSize: '0.78rem' }}
                         >
                           {copiedText === item.url ? <Check size={14} /> : <Copy size={14} />}
-                          <span>{copiedText === item.url ? 'Đã sao chép!' : 'Sao chép Link'}</span>
+                          <span>{copiedText === item.url ? 'Đã chép!' : 'Chép Link'}</span>
                         </button>
                       </div>
                     </div>
@@ -906,7 +906,7 @@ export default function Settings() {
                       opacity: entry.enabled ? 1 : 0.68,
                     }}
                   >
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', cursor: 'pointer', flex: 1, minWidth: '180px' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', flex: 1, minWidth: 0, flexWrap: 'wrap', wordBreak: 'break-word' }}>
                       <input
                         type="checkbox"
                         checked={Boolean(entry.enabled)}
@@ -1150,7 +1150,7 @@ export default function Settings() {
                           opacity: rule.enabled ? 1 : 0.62,
                         }}
                       >
-                        <label style={{ display: 'flex', alignItems: 'center', gap: '0.48rem', cursor: 'pointer', flex: 1, minWidth: '170px', fontSize: '0.79rem' }}>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', flex: 1, minWidth: 0, flexWrap: 'wrap', wordBreak: 'break-word', fontSize: '0.79rem' }}>
                           <input
                             type="checkbox"
                             checked={Boolean(rule.enabled)}

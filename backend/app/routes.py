@@ -43,6 +43,7 @@ from .config import (
     DEFAULT_SAMPLE_RATE,
     DESKTOP_EXE_FILE,
     EXPORTS_DIR,
+    FRONTEND_DIST_DIR,
     MAX_TRANSCRIBE_UPLOAD_BYTES,
     MAX_UPLOAD_BYTES,
     OUTPUT_SAMPLE_RATE,
@@ -279,6 +280,26 @@ def _serve_audio_file_or_mp3(
     return FileResponse(wav_path, media_type="audio/wav", headers=headers)
 
 
+def _get_current_ui_bundle_id() -> str:
+    try:
+        mem_assets = getattr(sys, "_chaos_mem_assets", None)
+        if isinstance(mem_assets, dict) and "index.html" in mem_assets:
+            raw_html = mem_assets["index.html"].decode("utf-8", errors="ignore")
+            m = re.search(r"/assets/(index-[^\"']+)", raw_html)
+            return m.group(1) if m else "mem"
+        idx_path = os.path.join(FRONTEND_DIST_DIR, "index.html")
+        if os.path.isfile(idx_path):
+            with open(idx_path, "r", encoding="utf-8", errors="ignore") as f:
+                raw_html = f.read(2048)
+            m = re.search(r"/assets/(index-[^\"']+)", raw_html)
+            if m:
+                return m.group(1)
+            return str(int(os.path.getmtime(idx_path)))
+    except Exception:
+        pass
+    return ""
+
+
 @router.get("/status")
 async def get_system_status(request: Request):
     host_header = request.headers.get("host", "")
@@ -326,6 +347,7 @@ async def get_system_status(request: Request):
         "brand": BRAND_NAME,
         "version": APP_VERSION,
         "build_version": get_running_build_info().get("current_version", APP_VERSION),
+        "ui_bundle_id": _get_current_ui_bundle_id(),
         "edition": "publisher" if is_publisher_edition else ("desktop" if not lan_allowed else "web_lan"),
         "edition_label": ed_label,
         "deployment_mode": dep_mode,

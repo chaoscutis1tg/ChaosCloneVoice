@@ -1048,8 +1048,64 @@ export default function VoiceSelector({
           )}
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.72rem' }}>
-          <div className="responsive-2col" style={{ gap: '0.58rem' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.68rem' }}>
+          <div>
+            <label className="field-label">Phương thức tạo giọng mới</label>
+            <div
+              className="segmented-tabs"
+              style={{
+                display: 'grid',
+                gridTemplateColumns:
+                  profileKeys.length >= 2
+                    ? 'repeat(3, minmax(0, 1fr))'
+                    : 'repeat(2, minmax(0, 1fr))',
+                width: '100%',
+              }}
+            >
+              <button
+                type="button"
+                className={`segmented-btn ${addSourceMode === 'upload' ? 'active' : ''}`}
+                onClick={() => {
+                  setAddSourceMode('upload');
+                  setFile(null);
+                  setSampleReport(null);
+                }}
+              >
+                <UploadCloud size={13} />
+                <span>Tải file</span>
+              </button>
+              <button
+                type="button"
+                className={`segmented-btn ${addSourceMode === 'mic' ? 'active' : ''}`}
+                onClick={() => {
+                  setAddSourceMode('mic');
+                  setFile(null);
+                  setSampleReport(null);
+                }}
+              >
+                <Mic size={13} />
+                <span>Thu Micro</span>
+              </button>
+              {profileKeys.length >= 2 && (
+                <button
+                  type="button"
+                  className={`segmented-btn ${addSourceMode === 'blend' ? 'active' : ''}`}
+                  onClick={() => {
+                    setAddSourceMode('blend');
+                    setFile(null);
+                    setSampleReport(null);
+                    setBlendErr('');
+                  }}
+                  title="Trộn màu âm của 2 nhân vật để tạo ra giọng mới độc quyền"
+                >
+                  <Sparkles size={13} />
+                  <span>Pha giọng</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="responsive-2col" style={{ gap: '0.55rem' }}>
             <div>
               <label className="field-label">Tên nhân vật</label>
               <input
@@ -1061,24 +1117,6 @@ export default function VoiceSelector({
               />
             </div>
             <div>
-              <label className="field-label">Nhóm nhân vật</label>
-              <select
-                value={newProfileCategory}
-                onChange={(e) => setNewProfileCategory(e.target.value)}
-                className="control-select"
-              >
-                <option value="">Tự động phân nhóm</option>
-                {VOICE_CATEGORY_OPTIONS.filter((c) => c.id !== 'all').map((cat) => (
-                  <option key={cat.id} value={cat.id}>
-                    {cat.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: '0.55rem', flexWrap: 'wrap' }}>
-            <div style={{ flex: '1 1 130px' }}>
               <label className="field-label">Sắc thái mẫu</label>
               <select
                 value={newProfileEmotion}
@@ -1092,52 +1130,22 @@ export default function VoiceSelector({
                 ))}
               </select>
             </div>
+          </div>
 
-            <div>
-              <label className="field-label">Nguồn tạo giọng mới</label>
-              <div className="segmented-tabs" style={{ flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className={`segmented-btn ${addSourceMode === 'upload' ? 'active' : ''}`}
-                  onClick={() => {
-                    setAddSourceMode('upload');
-                    setFile(null);
-                    setSampleReport(null);
-                  }}
-                >
-                  <UploadCloud size={13} />
-                  <span>Tải file</span>
-                </button>
-                <button
-                  type="button"
-                  className={`segmented-btn ${addSourceMode === 'mic' ? 'active' : ''}`}
-                  onClick={() => {
-                    setAddSourceMode('mic');
-                    setFile(null);
-                    setSampleReport(null);
-                  }}
-                >
-                  <Mic size={13} />
-                  <span>Thu Micro</span>
-                </button>
-                {profileKeys.length >= 2 && (
-                  <button
-                    type="button"
-                    className={`segmented-btn ${addSourceMode === 'blend' ? 'active' : ''}`}
-                    onClick={() => {
-                      setAddSourceMode('blend');
-                      setFile(null);
-                      setSampleReport(null);
-                      setBlendErr('');
-                    }}
-                    title="Trộn màu âm của 2 nhân vật để đúc ra 1 giọng độc quyền không đụng hàng"
-                  >
-                    <Sparkles size={13} />
-                    <span>Pha Giọng Mới</span>
-                  </button>
-                )}
-              </div>
-            </div>
+          <div>
+            <label className="field-label">Nhóm phân loại</label>
+            <select
+              value={newProfileCategory}
+              onChange={(e) => setNewProfileCategory(e.target.value)}
+              className="control-select"
+            >
+              <option value="">Tự động phân nhóm</option>
+              {VOICE_CATEGORY_OPTIONS.filter((c) => c.id !== 'all').map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.label}
+                </option>
+              ))}
+            </select>
           </div>
 
           {addSourceMode === 'blend' ? (
