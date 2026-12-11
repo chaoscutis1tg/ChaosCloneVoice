@@ -28,8 +28,8 @@ PROJECT_ROOT = os.path.abspath(os.environ.get("CHAOS_APP_ROOT") or _DEFAULT_ROOT
 
 # Thương hiệu sản phẩm thương mại thống nhất
 BRAND_NAME = "ChaoStudio"
-APP_VERSION = "3.0 Commercial"
-APP_BUILD_TAG = "v3.0.13"
+APP_VERSION = "3.1 Commercial"
+APP_BUILD_TAG = "v3.1.0"
 GITHUB_RELEASE_REPO = os.environ.get("CHAOS_UPDATE_REPO", "chaoscutis1tg/ChaosCloneVoice").strip()
 
 # Đường dẫn kho mẫu giọng (.wav), file cấu hình nhân vật, bản quyền, pháp lý & cập nhật tự động
@@ -45,6 +45,8 @@ PRODUCTION_WEB_LAN_DIR = os.path.join(PRODUCTION_DIR, "Ban_Web_Mang_LAN")
 MAX_STORED_JOBS = 20
 PROFILES_FILE = os.path.join(SAMPLES_DIR, "profiles.json")
 PRONUNCIATION_DICT_FILE = os.path.join(SAMPLES_DIR, "pronunciation_dict.json")
+CONTENT_FILTERS_FILE = os.path.join(SAMPLES_DIR, "content_filters.json")
+STUDIO_DRAFTS_FILE = os.path.join(SAMPLES_DIR, ".studio_drafts.json")
 VENDOR_CONTACT_FILE = os.path.join(SAMPLES_DIR, "vendor_contact.json")
 LICENSE_FILE = os.path.join(SAMPLES_DIR, ".license.json")
 LICENSE_APP_FILE = os.path.join(SAMPLES_DIR, ".license_app.json")

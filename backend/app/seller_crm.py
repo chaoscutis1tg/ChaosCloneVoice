@@ -110,6 +110,8 @@ def record_issued_customer_license(
         merged_contact = clean_contact or (str(prev_match.get("customer_contact") or "") if prev_match else "")
         merged_note = clean_note or (str(prev_match.get("customer_note") or "") if prev_match else "")
         issue_count = int(prev_match.get("issue_count", 0) if prev_match else 0) + 1
+        prev_transfers = int(prev_match.get("hwid_transfer_count", 0) if prev_match else 0)
+        prev_history = list(prev_match.get("transfer_history") or []) if prev_match else []
 
         new_entry = {
             "id": rec_key,
@@ -125,10 +127,15 @@ def record_issued_customer_license(
             "duration_days": int(issued.get("duration_days") or 0),
             "allowed_voices": list(issued.get("allowed_voices") or []),
             "voice_count": len(issued.get("allowed_voices") or []),
+            "max_chars_per_job": int(issued.get("max_chars_per_job") or 0),
+            "max_renders": int(issued.get("max_renders") or 0),
+            "force_anti_scam": bool(issued.get("force_anti_scam")),
             "issued_at": int(issued.get("issued_at") or int(time.time())),
             "expires_at": int(issued.get("expires_at") or 0),
             "license_key": str(issued.get("license_key") or ""),
             "issue_count": issue_count,
+            "hwid_transfer_count": prev_transfers,
+            "transfer_history": prev_history,
         }
         updated_list = [new_entry] + remaining[:499]
         _save_json_list_unlocked(SELLER_CUSTOMERS_FILE, updated_list)
@@ -159,6 +166,82 @@ def delete_seller_customer(record_id: str) -> Dict:
     return list_seller_customers()
 
 
+def transfer_customer_hwid(record_id: str, new_hwid: str, reason: str = "") -> Tuple[Dict, Dict]:
+    """
+    Chuyển Mã Thiết Bị (Đổi HWID) cho khách hàng khi khách cài lại Windows / nâng cấp máy:
+    - Giữ nguyên thời hạn còn lại thực tế của gói (hoặc Vĩnh viễn), đúng bộ giọng cũ, phiên bản & cấu hình chống lừa đảo.
+    - Ghi lại lịch sử đổi máy (`hwid_transfer_count` & `transfer_history`) để Admin kiểm soát chống chia sẻ chùa.
+    """
+    from .licensing import issue_license_key, normalize_hwid
+
+    clean_id = (record_id or "").strip()
+    norm_new = normalize_hwid(new_hwid)
+    if not norm_new:
+        raise HTTPException(status_code=400, detail="Vui lòng nhập Mã Thiết Bị (HWID) mới của khách.")
+
+    with _CRM_LOCK:
+        records = _load_json_list_unlocked(SELLER_CUSTOMERS_FILE)
+        idx_target = next((i for i, r in enumerate(records) if str(r.get("id")) == clean_id), -1)
+        if idx_target < 0:
+            raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ khách hàng cần đổi Mã máy.")
+
+        rec = dict(records[idx_target])
+        old_hwid = str(rec.get("hwid") or "").strip().upper()
+        if norm_new == old_hwid:
+            raise HTTPException(status_code=400, detail="Mã máy mới đang trùng với Mã máy hiện tại của khách.")
+
+        now_ts = int(time.time())
+        exp_ts = int(rec.get("expires_at") or 0)
+        rem_seconds = None
+        if exp_ts > 0:
+            if exp_ts <= now_ts:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Gói bản quyền của khách này đã hết hạn. Vui lòng bấm 'Nạp gia hạn' để cấp kỳ hạn mới.",
+                )
+            rem_seconds = max(3600, exp_ts - now_ts)
+
+        scope = str(rec.get("scope") or "single_pc")
+        issued = issue_license_key(
+            target_hwid=norm_new,
+            customer_name=str(rec.get("customer_name") or "Khách hàng ChaoStudio"),
+            plan=str(rec.get("plan") or "lifetime"),
+            scope=scope,
+            duration_days=int(rec.get("duration_days") or 0) if exp_ts > 0 else None,
+            duration_seconds=rem_seconds,
+            allowed_voices=list(rec.get("allowed_voices") or []),
+            max_chars_per_job=int(rec.get("max_chars_per_job") or 0),
+            max_renders=int(rec.get("max_renders") or 0),
+            force_anti_scam=bool(rec.get("force_anti_scam")),
+        )
+
+        new_rec_key = hashlib.sha256(f"{issued['hwid']}|{scope}".encode("utf-8")).hexdigest()[:14]
+        history = list(rec.get("transfer_history") or [])
+        history.insert(
+            0,
+            {
+                "old_hwid": old_hwid,
+                "new_hwid": issued["hwid"],
+                "transferred_at_vn": time.strftime("%d/%m/%Y %H:%M", time.localtime(now_ts)),
+                "reason": (reason or "Đổi máy / Cài lại phần cứng").strip()[:120],
+            },
+        )
+        updated_rec = {
+            **rec,
+            "id": new_rec_key,
+            "hwid": issued["hwid"],
+            "issued_at": issued["issued_at"],
+            "expires_at": issued["expires_at"],
+            "license_key": issued["license_key"],
+            "hwid_transfer_count": int(rec.get("hwid_transfer_count") or 0) + 1,
+            "transfer_history": history[:20],
+        }
+        remaining = [r for i, r in enumerate(records) if i != idx_target and str(r.get("id")) != new_rec_key]
+        _save_json_list_unlocked(SELLER_CUSTOMERS_FILE, [updated_rec] + remaining)
+        enriched = _enrich_customer_live_status(updated_rec, time.time())
+    return issued, enriched
+
+
 def export_seller_customers_csv_bytes() -> Tuple[bytes, str]:
     """Xuất danh sách khách hàng ra file `.CSV` chuẩn UTF-8 BOM mở thẳng bằng Microsoft Excel."""
     data = list_seller_customers()["customers"]
@@ -178,6 +261,7 @@ def export_seller_customers_csv_bytes() -> Tuple[bytes, str]:
             "Số Giọng Mở Khóa",
             "Danh Sách Giọng",
             "Số Lần Cấp/Gia Hạn",
+            "Số Lần Đổi Máy (HWID)",
             "Ghi Chú",
         ]
     )
@@ -196,6 +280,7 @@ def export_seller_customers_csv_bytes() -> Tuple[bytes, str]:
                 c.get("voice_count", 0),
                 ", ".join(c.get("allowed_voices") or []),
                 c.get("issue_count", 1),
+                c.get("hwid_transfer_count", 0),
                 c.get("customer_note", ""),
             ]
         )

@@ -266,11 +266,13 @@ export default function DashboardLayout({ children }) {
   const headerLicenseLabel = !statusLoaded
     ? 'License: Đang kiểm tra...'
     : isUnlocked
-      ? licenseInfo.days_remaining < 0
-        ? `License: ${licenseInfo.plan_label || 'Vĩnh viễn'}`
-        : licenseInfo.expiring_soon
-          ? `License: Còn ${licenseInfo.days_remaining} ngày • Gia hạn`
-          : `License: ${licenseInfo.plan_label} (${licenseInfo.days_remaining} ngày)`
+      ? licenseInfo.max_renders > 0
+        ? `Key Demo: Còn ${licenseInfo.renders_remaining ?? 0}/${licenseInfo.max_renders} lượt`
+        : licenseInfo.days_remaining < 0
+          ? `License: ${licenseInfo.plan_label || 'Vĩnh viễn'}`
+          : licenseInfo.expiring_soon
+            ? `License: Còn ${licenseInfo.days_remaining} ngày • Gia hạn`
+            : `License: ${licenseInfo.plan_label} (${licenseInfo.days_remaining} ngày)`
       : needsMandatoryLegalScrollModal
         ? 'Pháp lý: Chờ xác nhận Điều khoản'
         : isExpired

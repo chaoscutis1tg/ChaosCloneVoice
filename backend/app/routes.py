@@ -22,7 +22,7 @@ import tempfile
 import time
 import uuid
 import zipfile
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 import soundfile as sf
 import torch
@@ -52,11 +52,19 @@ from .config import (
     VOICE_STYLE_PRESETS,
     get_deployment_mode,
 )
+from .content_filter import (
+    enforce_and_filter_script_before_synthesis,
+    load_content_filter_settings,
+    reset_content_filter_settings,
+    save_content_filter_settings,
+    scan_script_content,
+)
 from .engine import voice_engine
 from .job_manager import job_manager
 from .licensing import (
     accept_legal_terms,
     activate_license_key,
+    check_and_consume_license_quota,
     deactivate_license_key,
     filter_profiles_by_license,
     get_legal_consent_status,
@@ -71,6 +79,12 @@ from .licensing import (
     save_vendor_contact,
 )
 from .network import get_cached_network_and_firewall, get_lan_ipv4_list
+from .script_importer import (
+    delete_studio_draft,
+    list_studio_drafts,
+    parse_document_to_studio_script,
+    save_studio_draft,
+)
 from .text_processor import (
     load_pronunciation_dict,
     save_pronunciation_dict,
@@ -124,6 +138,73 @@ class LicenseIssuePayload(BaseModel):
     duration_days: Optional[int] = None
     duration_seconds: Optional[int] = None
     allowed_voices: Optional[List[str]] = None
+    max_chars_per_job: Optional[int] = None
+    max_renders: Optional[int] = None
+    force_anti_scam: bool = False
+
+
+class CustomerHwidTransferPayload(BaseModel):
+    new_hwid: str
+    reason: str = ""
+
+
+class ContentFilterRuleModel(BaseModel):
+    term: str
+    replacement: str = ""
+    group: str = "custom"
+    enabled: bool = True
+
+
+class ContentFilterUpdatePayload(BaseModel):
+    anti_scam_enabled: Optional[bool] = None
+    safe_word_mode: Optional[str] = None
+    groups: Optional[Dict[str, bool]] = None
+    rules: Optional[List[ContentFilterRuleModel]] = None
+
+
+class ContentScanPayload(BaseModel):
+    text: str
+
+
+class VoiceBlendPreviewPayload(BaseModel):
+    voice_a: str
+    voice_b: str
+    ratio_b: float = 0.45
+    pitch_semitones: float = 0.0
+    sample_text: str = ""
+
+
+class VoiceBlendSavePayload(BaseModel):
+    new_name: str
+    voice_a: str
+    voice_b: str
+    ratio_b: float = 0.45
+    pitch_semitones: float = 0.0
+    category: str = ""
+
+
+class StudioDraftSavePayload(BaseModel):
+    id: Optional[str] = None
+    title: str = ""
+    script_text: str
+    script_mode: str = "single"
+    selected_profile: str = ""
+    selected_emotion: str = "normal"
+    speed: float = 1.0
+    voice_fx: str = "clean"
+
+
+class GenerateTakesPayload(BaseModel):
+    text: str
+    sample_name: str
+    emotion: str = "normal"
+    speed: float = 1.0
+    voice_fx: str = "clean"
+
+
+class ApplyTakePayload(BaseModel):
+    session_id: str
+    take_index: int
 
 
 class VoiceComboSavePayload(BaseModel):
@@ -405,6 +486,9 @@ def seller_issue_commercial_license(payload: LicenseIssuePayload, request: Reque
         duration_days=payload.duration_days,
         duration_seconds=payload.duration_seconds,
         allowed_voices=payload.allowed_voices,
+        max_chars_per_job=payload.max_chars_per_job,
+        max_renders=payload.max_renders,
+        force_anti_scam=bool(payload.force_anti_scam),
     )
     customer_rec = record_issued_customer_license(
         issued,
@@ -454,6 +538,28 @@ def seller_delete_customer_endpoint(customer_id: str, request: Request):
     from .seller_crm import delete_seller_customer
 
     return {"success": True, "customers_data": delete_seller_customer(customer_id)}
+
+
+@router.post("/seller/customers/{customer_id}/transfer-hwid")
+def seller_transfer_customer_hwid_endpoint(
+    customer_id: str,
+    payload: CustomerHwidTransferPayload,
+    request: Request,
+):
+    _require_local_seller(request)
+    from .seller_crm import list_seller_customers, transfer_customer_hwid
+
+    issued, updated_rec = transfer_customer_hwid(
+        record_id=customer_id,
+        new_hwid=payload.new_hwid,
+        reason=payload.reason,
+    )
+    return {
+        "success": True,
+        "issued": issued,
+        "customer_record": updated_rec,
+        "customers_data": list_seller_customers(),
+    }
 
 
 @router.post("/seller/combos")
@@ -569,6 +675,91 @@ def split_long_story_endpoint(payload: StorySplitPayload):
     return {"chunks": chunks, "count": len(chunks)}
 
 
+@router.post("/text/import-document")
+def import_script_from_document_endpoint(file: UploadFile = File(...)):
+    """Nhập kịch bản trực tiếp từ file Microsoft Word (.DOCX), Excel (.XLSX), .CSV, .SRT hoặc .TXT."""
+    require_commercial_access()
+    raw_bytes = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Tệp kịch bản tải lên đang trống.")
+    if len(raw_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Tệp kịch bản vượt quá giới hạn 30 MB.")
+
+    lic_now = get_license_status()
+    voice_engine.sync_licensed_voices_from_vault(lic_now)
+    permitted = filter_profiles_by_license(voice_engine.load_profiles(), lic_now)
+    return parse_document_to_studio_script(
+        filename=file.filename or "script.txt",
+        raw_bytes=raw_bytes,
+        known_profiles=list(permitted.keys()),
+    )
+
+
+@router.get("/drafts")
+def list_studio_drafts_endpoint():
+    require_commercial_access()
+    return {"drafts": list_studio_drafts()}
+
+
+@router.post("/drafts")
+def save_studio_draft_endpoint(payload: StudioDraftSavePayload):
+    require_commercial_access()
+    saved = save_studio_draft(
+        title=payload.title,
+        script_text=payload.script_text,
+        script_mode=payload.script_mode,
+        selected_profile=payload.selected_profile,
+        selected_emotion=payload.selected_emotion,
+        speed=payload.speed,
+        voice_fx=payload.voice_fx,
+        draft_id=payload.id,
+    )
+    return {"success": True, "draft": saved, "drafts": list_studio_drafts()}
+
+
+@router.delete("/drafts/{draft_id}")
+def delete_studio_draft_endpoint(draft_id: str):
+    require_commercial_access()
+    return {"success": True, "drafts": delete_studio_draft(draft_id)}
+
+
+@router.get("/content-filters")
+def read_content_filters_endpoint():
+    require_commercial_access()
+    return load_content_filter_settings(lic_status=get_license_status())
+
+
+@router.put("/content-filters")
+def update_content_filters_endpoint(payload: ContentFilterUpdatePayload):
+    require_commercial_access()
+    raw_dict = {}
+    if payload.anti_scam_enabled is not None:
+        raw_dict["anti_scam_enabled"] = payload.anti_scam_enabled
+    if payload.safe_word_mode is not None:
+        raw_dict["safe_word_mode"] = payload.safe_word_mode
+    if payload.groups is not None:
+        raw_dict["groups"] = payload.groups
+    if payload.rules is not None:
+        raw_dict["rules"] = [
+            (r.model_dump() if hasattr(r, "model_dump") else r.dict()) for r in payload.rules
+        ]
+    saved = save_content_filter_settings(raw_dict, lic_status=get_license_status())
+    return {"success": True, **saved}
+
+
+@router.post("/content-filters/reset")
+def reset_content_filters_endpoint():
+    require_commercial_access()
+    saved = reset_content_filter_settings(lic_status=get_license_status())
+    return {"success": True, **saved}
+
+
+@router.post("/content-filters/scan")
+def scan_script_content_endpoint(payload: ContentScanPayload):
+    require_commercial_access()
+    return scan_script_content(payload.text, lic_status=get_license_status())
+
+
 @router.post("/legal/accept")
 def accept_commercial_legal_terms(payload: LegalAcceptPayload, request: Request):
     legal = accept_legal_terms(
@@ -659,6 +850,7 @@ def export_user_studio_backup():
         }
 
     dict_entries = load_pronunciation_dict()
+    filter_cfg = load_content_filter_settings(lic_status=get_license_status())
     manifest = {
         "format": "chaostudio_user_backup_v1",
         "brand": BRAND_NAME,
@@ -673,6 +865,7 @@ def export_user_studio_backup():
         zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
         zf.writestr("custom_profiles.json", json.dumps(export_profiles, ensure_ascii=False, indent=2))
         zf.writestr("pronunciation_dict.json", json.dumps(dict_entries, ensure_ascii=False, indent=2))
+        zf.writestr("content_filters.json", json.dumps(filter_cfg, ensure_ascii=False, indent=2))
         for base_wf, full_wf in wav_files_to_pack.items():
             zf.write(full_wf, arcname=f"wavs/{base_wf}")
 
@@ -850,6 +1043,14 @@ def restore_user_studio_backup(file: UploadFile = File(...)):
             if restored_dict_count > 0:
                 save_pronunciation_dict(list(by_term.values()))
 
+        if "content_filters.json" in namelist:
+            try:
+                raw_cf = json.loads(zf.read("content_filters.json").decode("utf-8"))
+                if isinstance(raw_cf, dict):
+                    save_content_filter_settings(raw_cf, lic_status=get_license_status())
+            except Exception:
+                pass
+
     return {
         "success": True,
         "restored_voices": restored_voices,
@@ -961,6 +1162,92 @@ def update_profile_meta(payload: ProfileMetaUpdatePayload):
         new_name=payload.new_name,
         category=payload.category,
     )
+
+
+@router.post("/profiles/blend-preview")
+def preview_blended_character_voice(payload: VoiceBlendPreviewPayload):
+    """Nghe thử màu giọng nhân vật mới được pha trộn từ 2 nhân vật nguồn (`Voice Blender`)."""
+    require_commercial_access()
+    lic_now = get_license_status()
+    voice_engine.sync_licensed_voices_from_vault(lic_now)
+    all_profs = voice_engine.load_profiles()
+    for vname in (payload.voice_a, payload.voice_b):
+        if not is_voice_permitted_by_license(vname, all_profs, lic_now):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Mã Bản Quyền hiện tại không bao gồm quyền sử dụng giọng '{vname}'.",
+            )
+
+    blended_24k, carrier_tx = voice_engine.build_blended_voice_reference(
+        voice_a=payload.voice_a,
+        voice_b=payload.voice_b,
+        ratio_b=payload.ratio_b,
+        pitch_semitones=payload.pitch_semitones,
+    )
+    test_text = (payload.sample_text or "").strip()
+    if test_text and voice_engine.model is not None and not voice_engine.loading:
+        filtered_txt = enforce_and_filter_script_before_synthesis(test_text[:280], lic_status=lic_now)
+        check_and_consume_license_quota(filtered_txt, consume_renders=1)
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as tmp_ref:
+            sf.write(tmp_ref.name, blended_24k, DEFAULT_SAMPLE_RATE, subtype="PCM_16")
+            tmp_ref_path = tmp_ref.name
+        try:
+            out_wav, out_sr = voice_engine.synthesize(
+                raw_text=filtered_txt,
+                ref_path=tmp_ref_path,
+                is_temp_ref=True,
+                emotion="normal",
+                has_dedicated_emotion=True,
+                speed=1.0,
+                temperature=0.42,
+                denoise=True,
+                render_device="auto",
+                guidance_scale=2.18,
+                num_steps=None,
+                class_temperature=0.04,
+                timbre_match=True,
+                normalize_numbers=True,
+                normalize_lufs=True,
+                voice_fx="clean",
+                seed=42,
+                custom_ref_text=carrier_tx or None,
+            )
+        finally:
+            if os.path.exists(tmp_ref_path):
+                try:
+                    os.remove(tmp_ref_path)
+                except OSError:
+                    pass
+    else:
+        out_wav, out_sr = blended_24k, DEFAULT_SAMPLE_RATE
+
+    buf = io.BytesIO()
+    sf.write(buf, out_wav, out_sr, format="WAV", subtype="PCM_16")
+    return Response(content=buf.getvalue(), media_type="audio/wav")
+
+
+@router.post("/profiles/blend-save")
+def save_blended_character_voice(payload: VoiceBlendSavePayload):
+    """Lưu thẳng Giọng Nhân Vật Pha Trộn mới vào Kho Giọng cá nhân."""
+    require_commercial_access()
+    lic_now = get_license_status()
+    voice_engine.sync_licensed_voices_from_vault(lic_now)
+    all_profs = voice_engine.load_profiles()
+    for vname in (payload.voice_a, payload.voice_b):
+        if not is_voice_permitted_by_license(vname, all_profs, lic_now):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Mã Bản Quyền hiện tại không bao gồm quyền sử dụng giọng '{vname}'.",
+            )
+    saved = voice_engine.save_blended_voice_profile(
+        new_name=payload.new_name,
+        voice_a=payload.voice_a,
+        voice_b=payload.voice_b,
+        ratio_b=payload.ratio_b,
+        pitch_semitones=payload.pitch_semitones,
+        category=payload.category,
+    )
+    return {"success": True, **saved}
 
 
 @router.delete("/profiles")
@@ -1244,6 +1531,10 @@ def convert_voice_and_style(
     final_emo = (emotion_override or "").strip().lower() or str(style_cfg["emotion"])
     final_fx = (voice_fx_override or "").strip().lower() or str(style_cfg["voice_fx"])
 
+    lic_active = get_license_status()
+    script_for_job = enforce_and_filter_script_before_synthesis(script_for_job, lic_status=lic_active)
+    check_and_consume_license_quota(script_for_job, consume_renders=1)
+
     job = job_manager.create_job(
         raw_text=script_for_job,
         is_batch=resolved_mode in ("batch", "srt"),
@@ -1304,6 +1595,10 @@ def create_background_job(
     custom_ref_text: Optional[str] = Form(None),
 ):
     require_commercial_access()
+    lic_active = get_license_status()
+    filtered_text = enforce_and_filter_script_before_synthesis(text, lic_status=lic_active)
+    check_and_consume_license_quota(filtered_text, consume_renders=1)
+
     uploaded_bytes = None
     uploaded_ext = ".wav"
     if file is not None and not sample_name:
@@ -1324,7 +1619,7 @@ def create_background_job(
     safe_gap = max(0.0, min(5.0, float(dialogue_gap_sec if dialogue_gap_sec is not None else 0.38)))
 
     job = job_manager.create_job(
-        raw_text=text,
+        raw_text=filtered_text,
         is_batch=bool(is_batch),
         script_mode=script_mode,
         sample_name=sample_name,
@@ -1412,9 +1707,13 @@ def get_job_master_audio(
 
 
 @router.get("/jobs/{job_id}/srt")
-def download_job_subtitles_srt(job_id: str):
+def download_job_subtitles_srt(
+    job_id: str,
+    style: str = Query("standard", description="'standard' (từng câu đầy đủ) hoặc 'short' (nhịp ngắn 3-5 chữ TikTok/Shorts)"),
+    max_words: int = Query(4, ge=2, le=8),
+):
     require_commercial_access()
-    srt_bytes, filename = job_manager.get_srt_content(job_id)
+    srt_bytes, filename = job_manager.get_srt_content(job_id, style=style, max_words=max_words)
     return Response(
         content=srt_bytes,
         media_type="application/x-subrip; charset=utf-8",
@@ -1432,13 +1731,71 @@ def retry_job_single_item(
     payload: Optional[RetrySingleItemPayload] = Body(default=None),
 ):
     require_commercial_access()
+    edited_txt = payload.text if payload else None
+    if edited_txt is not None:
+        lic_active = get_license_status()
+        edited_txt = enforce_and_filter_script_before_synthesis(edited_txt, lic_status=lic_active)
+        check_and_consume_license_quota(edited_txt, consume_renders=1)
+    else:
+        check_and_consume_license_quota("retry", consume_renders=1)
     return {
         "job": job_manager.retry_single_item(
             job_id,
             item_index,
-            new_text=payload.text if payload else None,
+            new_text=edited_txt,
             new_speaker=payload.speaker if payload else None,
             new_emotion=payload.emotion if payload else None,
+        )
+    }
+
+
+@router.post("/takes/generate")
+def generate_three_acting_takes_endpoint(payload: GenerateTakesPayload):
+    require_commercial_access()
+    lic_active = get_license_status()
+    filtered_txt = enforce_and_filter_script_before_synthesis(payload.text, lic_status=lic_active)
+    check_and_consume_license_quota(filtered_txt, consume_renders=1)
+    return job_manager.generate_three_acting_takes(
+        text=filtered_txt,
+        sample_name=payload.sample_name,
+        emotion=payload.emotion,
+        speed=payload.speed,
+        voice_fx=payload.voice_fx,
+    )
+
+
+@router.get("/takes/{session_id}/{take_index}/audio")
+def get_acting_take_audio_endpoint(
+    session_id: str,
+    take_index: int,
+    format: str = Query("wav"),
+    download: bool = Query(False),
+):
+    require_commercial_access()
+    wav_path, metrics, stem_name = job_manager.get_take_audio_file(session_id, take_index)
+    return _serve_audio_file_or_mp3(
+        wav_path,
+        metrics,
+        stem_name,
+        fmt=format,
+        download=download,
+        trace_id=f"{session_id}-t{take_index + 1}",
+    )
+
+
+@router.post("/jobs/{job_id}/items/{item_index}/apply-take")
+def apply_acting_take_to_job_item_endpoint(
+    job_id: str,
+    item_index: int,
+    payload: ApplyTakePayload,
+):
+    require_commercial_access()
+    return {
+        "job": job_manager.apply_take_to_job_item(
+            job_id=job_id,
+            item_index=item_index,
+            session_id=payload.session_id,
+            take_index=payload.take_index,
         )
     }
 
@@ -1447,9 +1804,14 @@ def retry_job_single_item(
 def download_job_batch_zip(
     job_id: str,
     format: str = Query("wav"),
+    by_speaker: bool = Query(False, description="Phân thư mục riêng theo từng Nhân vật để kéo tách Track CapCut/Premiere"),
 ):
     require_commercial_access()
-    zip_bytes, filename = job_manager.build_batch_zip_bytes(job_id, audio_format=format)
+    zip_bytes, filename = job_manager.build_batch_zip_bytes(
+        job_id,
+        audio_format=format,
+        group_by_speaker=bool(by_speaker),
+    )
     return Response(
         content=zip_bytes,
         media_type="application/zip",
@@ -1479,6 +1841,9 @@ def clone_voice_endpoint(
     custom_ref_text: Optional[str] = Form(None),
 ):
     require_commercial_access()
+    lic_active = get_license_status()
+    filtered_text = enforce_and_filter_script_before_synthesis(text, lic_status=lic_active)
+    check_and_consume_license_quota(filtered_text, consume_renders=1)
     is_temp_input = False
     has_dedicated = False
     saved_ref_text = (custom_ref_text or "").strip() or None
@@ -1510,7 +1875,7 @@ def clone_voice_endpoint(
 
     try:
         final_wav, sr = voice_engine.synthesize(
-            raw_text=text,
+            raw_text=filtered_text,
             ref_path=ref_path,
             is_temp_ref=is_temp_input,
             emotion=emotion or "normal",

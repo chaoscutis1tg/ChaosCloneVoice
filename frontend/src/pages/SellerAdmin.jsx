@@ -28,6 +28,8 @@ import {
   Plus,
   Search,
   X,
+  ArrowLeftRight,
+  ShieldAlert,
 } from 'lucide-react';
 import { ChaoIcon } from '../components/brand';
 import { apiFetch, buildApiUrl, copyTextSafe } from '../services/api';
@@ -46,6 +48,9 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
   const [buyerScope, setBuyerScope] = useState('single_pc');
   const [buyerPlan, setBuyerPlan] = useState('lifetime');
   const [customDays, setCustomDays] = useState(90);
+  const [demoMaxChars, setDemoMaxChars] = useState(250);
+  const [demoMaxRenders, setDemoMaxRenders] = useState(15);
+  const [forceAntiScam, setForceAntiScam] = useState(false);
   const [keyAllowedVoices, setKeyAllowedVoices] = useState([]);
   const [voiceCombos, setVoiceCombos] = useState([]);
   const [showNewComboInput, setShowNewComboInput] = useState(false);
@@ -60,6 +65,10 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
   const [crmFilter, setCrmFilter] = useState('all'); // 'all' | 'expiring_soon' | 'expired'
   const [copiedRowId, setCopiedRowId] = useState('');
   const [prefilledNotice, setPrefilledNotice] = useState('');
+  const [transferringCustomerId, setTransferringCustomerId] = useState('');
+  const [transferNewHwid, setTransferNewHwid] = useState('');
+  const [transferReason, setTransferReason] = useState('Cài lại Windows / Đổi máy');
+  const [transferBusy, setTransferBusy] = useState(false);
   const [issuingKey, setIssuingKey] = useState(false);
   const [issuedResult, setIssuedResult] = useState(null);
   const [productionAutoSynced, setProductionAutoSynced] = useState(false);
@@ -143,9 +152,13 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         plan: buyerPlan,
         scope: buyerScope,
         allowed_voices: keyAllowedVoices,
+        force_anti_scam: Boolean(forceAntiScam),
       };
       if (buyerPlan === 'custom') {
         payload.duration_days = Math.max(1, Math.min(3650, Number(customDays) || 30));
+      } else if (buyerPlan === 'demo') {
+        payload.max_chars_per_job = Math.max(40, Math.min(10000, Number(demoMaxChars) || 250));
+        payload.max_renders = Math.max(1, Math.min(1000, Number(demoMaxRenders) || 15));
       }
       const res = await apiFetch('/api/license/issue', {
         method: 'POST',
@@ -377,11 +390,14 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
     setBuyerContact(cust.customer_contact || '');
     setBuyerNote(cust.customer_note || '');
     setBuyerScope(cust.scope === 'lan_server' ? 'lan_server' : 'single_pc');
-    const knownPlans = ['lifetime', 'yearly', 'monthly', 'trial', 'days_3', 'custom'];
+    const knownPlans = ['lifetime', 'yearly', 'monthly', 'trial', 'days_3', 'demo', 'custom'];
     setBuyerPlan(knownPlans.includes(cust.plan) ? cust.plan : 'monthly');
     if (cust.plan === 'custom' && cust.duration_days > 0) {
       setCustomDays(cust.duration_days);
     }
+    if (cust.max_chars_per_job > 0) setDemoMaxChars(cust.max_chars_per_job);
+    if (cust.max_renders > 0) setDemoMaxRenders(cust.max_renders);
+    setForceAntiScam(Boolean(cust.force_anti_scam));
     const validSet = new Set(allVoices);
     const restoredVoices = (cust.allowed_voices || []).filter((v) => validSet.has(v));
     setKeyAllowedVoices(restoredVoices);
@@ -416,6 +432,38 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
     if (ok) {
       setCopiedRowId(cust.id);
       setTimeout(() => setCopiedRowId(''), 2000);
+    }
+  };
+
+  const handleConfirmTransferHwid = async (custId) => {
+    if (!transferNewHwid.trim() || transferBusy) return;
+    setTransferBusy(true);
+    setIssueErr('');
+    try {
+      const res = await apiFetch(`/api/seller/customers/${encodeURIComponent(custId)}/transfer-hwid`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          new_hwid: transferNewHwid.trim(),
+          reason: transferReason.trim() || 'Đổi thiết bị',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Không thể chuyển Mã máy cho khách hàng.');
+      if (data.customers_data) {
+        setCustomersData(data.customers_data);
+      }
+      if (data.issued) {
+        setIssuedResult(data.issued);
+      }
+      setTransferringCustomerId('');
+      setTransferNewHwid('');
+      const scroller = document.querySelector('.cs-workspace-scroll');
+      if (scroller) scroller.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err) {
+      setIssueErr(err.message || 'Lỗi khi chuyển Mã máy (HWID).');
+    } finally {
+      setTransferBusy(false);
     }
   };
 
@@ -612,6 +660,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                     <option value="monthly">Gói 1 Tháng (30 ngày)</option>
                     <option value="trial">Gói Dùng thử (7 ngày)</option>
                     <option value="days_3">Gói 3 Ngày (72 giờ)</option>
+                    <option value="demo">Key Demo Chốt Khách (24h • Giới hạn lượt)</option>
                     <option value="custom">Tùy chỉnh số ngày...</option>
                   </select>
                 </div>
@@ -632,6 +681,67 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                 )}
               </div>
             </div>
+
+            {buyerPlan === 'demo' && (
+              <div
+                className="responsive-2col"
+                style={{
+                  gap: '0.65rem',
+                  marginBottom: '0.72rem',
+                  padding: '0.58rem 0.72rem',
+                  borderRadius: '10px',
+                  background: 'var(--cs-primary-soft)',
+                  border: '1px solid color-mix(in srgb, var(--cs-primary) 38%, var(--cs-border))',
+                }}
+              >
+                <div>
+                  <label className="field-label">Giới hạn ký tự tối đa / lần tạo</label>
+                  <input
+                    type="number"
+                    min={40}
+                    max={10000}
+                    value={demoMaxChars}
+                    onChange={(e) => setDemoMaxChars(Math.max(40, Math.min(10000, parseInt(e.target.value || '250', 10))))}
+                    className="control-input mono"
+                  />
+                </div>
+                <div>
+                  <label className="field-label">Tổng số lượt tạo thử (trong 24 giờ)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={1000}
+                    value={demoMaxRenders}
+                    onChange={(e) => setDemoMaxRenders(Math.max(1, Math.min(1000, parseInt(e.target.value || '15', 10))))}
+                    className="control-input mono"
+                  />
+                </div>
+              </div>
+            )}
+
+            <label
+              className="toggle-row"
+              style={{
+                marginBottom: '0.75rem',
+                padding: '0.48rem 0.72rem',
+                fontSize: '0.77rem',
+                background: forceAntiScam ? 'var(--cs-success-surface)' : 'var(--cs-well-bg)',
+                borderColor: forceAntiScam
+                  ? 'color-mix(in srgb, var(--cs-success) 45%, var(--cs-border))'
+                  : 'var(--cs-border)',
+              }}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.42rem' }}>
+                <ShieldAlert size={14} style={{ color: forceAntiScam ? 'var(--cs-success)' : 'var(--cs-primary-ink)' }} />
+                <span>Khóa bắt buộc BẬT chế độ &ldquo;Lọc Lừa Đảo / Giả Mạo&rdquo; trên Key này</span>
+              </span>
+              <input
+                type="checkbox"
+                checked={forceAntiScam}
+                onChange={(e) => setForceAntiScam(e.target.checked)}
+                style={{ width: '16px', height: '16px', accentColor: 'var(--cs-success)', flexShrink: 0 }}
+              />
+            </label>
 
             {/* BẢNG CHỌN GIỌNG DUY NHẤT NGAY TRONG MỤC 1 */}
             {allVoices.length > 0 && (
@@ -1373,7 +1483,27 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                           <span title={(cust.allowed_voices || []).join(', ')}>
                             Mở khóa: <strong>{cust.voice_count} giọng</strong>
                           </span>
+                          {cust.max_renders > 0 && (
+                            <span style={{ color: 'var(--cs-primary-ink)', fontWeight: 600 }}>
+                              Demo: ≤{cust.max_chars_per_job} ký tự • {cust.max_renders} lượt
+                            </span>
+                          )}
+                          {cust.force_anti_scam && (
+                            <span style={{ color: 'var(--cs-success)', fontWeight: 600 }}>
+                              • Khóa chống lừa đảo
+                            </span>
+                          )}
                           {cust.issue_count > 1 && <span>(Cấp lần {cust.issue_count})</span>}
+                          {(cust.hwid_transfer_count || 0) > 0 && (
+                            <span
+                              style={{ color: 'var(--cs-warning)', fontWeight: 700 }}
+                              title={(cust.transfer_history || [])
+                                .map((h) => `${h.transferred_at_vn}: ${h.old_hwid} -> ${h.new_hwid} (${h.reason})`)
+                                .join('\n')}
+                            >
+                              • Đã đổi máy {cust.hwid_transfer_count} lần
+                            </span>
+                          )}
                         </div>
 
                         {cust.customer_note && (
@@ -1384,6 +1514,26 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                       </div>
 
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.38rem', flexWrap: 'wrap', flexShrink: 0 }}>
+                        {cust.status !== 'expired' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (transferringCustomerId === cust.id) {
+                                setTransferringCustomerId('');
+                              } else {
+                                setTransferringCustomerId(cust.id);
+                                setTransferNewHwid('');
+                              }
+                            }}
+                            className="btn-secondary"
+                            style={{ minHeight: '32px', padding: '0 0.58rem', fontSize: '0.73rem' }}
+                            title="Chuyển Key sang Mã máy mới khi khách cài lại phần cứng / nâng cấp PC (giữ nguyên thời hạn còn lại & ghi lịch sử đổi máy)"
+                          >
+                            <ArrowLeftRight size={12} />
+                            <span>Đổi Mã máy</span>
+                          </button>
+                        )}
+
                         <button
                           type="button"
                           onClick={() => handlePrefillCustomerForRenewal(cust)}
@@ -1434,6 +1584,51 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                           <Trash2 size={12} />
                         </button>
                       </div>
+
+                      {transferringCustomerId === cust.id && (
+                        <div
+                          style={{
+                            width: '100%',
+                            marginTop: '0.3rem',
+                            padding: '0.52rem 0.68rem',
+                            borderRadius: '9px',
+                            background: 'var(--cs-card-bg)',
+                            border: '1px solid var(--cs-border-control)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.45rem',
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <input
+                            type="text"
+                            data-no-vn-ime="true"
+                            value={transferNewHwid}
+                            onChange={(e) => setTransferNewHwid(e.target.value)}
+                            placeholder="Nhập Mã máy HWID mới khách gửi (VD: CS-9F1A-22C3-88B0)..."
+                            className="control-input mono"
+                            style={{ flex: '1.4 1 210px', minHeight: '34px', fontSize: '0.77rem' }}
+                          />
+                          <input
+                            type="text"
+                            value={transferReason}
+                            onChange={(e) => setTransferReason(e.target.value)}
+                            placeholder="Lý do đổi máy..."
+                            className="control-input"
+                            style={{ flex: '1 1 150px', minHeight: '34px', fontSize: '0.77rem' }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleConfirmTransferHwid(cust.id)}
+                            disabled={transferBusy || !transferNewHwid.trim()}
+                            className="btn-generate"
+                            style={{ width: 'auto', minHeight: '34px', padding: '0 0.85rem', fontSize: '0.76rem' }}
+                          >
+                            {transferBusy ? <Loader2 size={13} className="loader" /> : <Check size={13} />}
+                            <span>Cấp Key Máy Mới</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                   );
                 })

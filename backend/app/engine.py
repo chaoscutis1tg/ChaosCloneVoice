@@ -20,6 +20,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import threading
 import time
 import unicodedata
@@ -35,6 +36,7 @@ from fastapi import HTTPException
 
 from .audio_dsp import (
     apply_emotion_contour_dsp,
+    blend_two_voice_timbres,
     clean_and_trim_reference,
     detect_speech_segments_vad,
     isolate_vocal_from_background_music,
@@ -626,6 +628,83 @@ class VoiceCloneEngine:
 
             self.save_profiles(profiles)
             return profiles[clean_name]
+
+    def build_blended_voice_reference(
+        self,
+        voice_a: str,
+        voice_b: str,
+        ratio_b: float = 0.45,
+        pitch_semitones: float = 0.0,
+    ) -> Tuple[np.ndarray, str]:
+        """Tạo sóng tham chiếu 24kHz đã pha trộn âm sắc giữa 2 nhân vật và trả kèm lời mẫu chuẩn của giọng sóng mang."""
+        if not voice_a or not voice_b:
+            raise HTTPException(status_code=400, detail="Vui lòng chọn đủ 2 nhân vật nguồn để pha giọng mới.")
+        wav_path_a, emo_a = self.resolve_profile_wav_path(voice_a, "normal")
+        wav_path_b, emo_b = self.resolve_profile_wav_path(voice_b, "normal")
+
+        mono_a = load_mono_waveform(wav_path_a, target_sr=DEFAULT_SAMPLE_RATE)
+        mono_b = load_mono_waveform(wav_path_b, target_sr=DEFAULT_SAMPLE_RATE)
+        blended_24k, carrier_side = blend_two_voice_timbres(
+            mono_a,
+            mono_b,
+            sr=DEFAULT_SAMPLE_RATE,
+            ratio_b=float(ratio_b),
+            pitch_semitones=float(pitch_semitones),
+        )
+        carrier_name = voice_a if carrier_side == "a" else voice_b
+        carrier_emo = emo_a if carrier_side == "a" else emo_b
+        carrier_tx = self.get_saved_profile_transcript(carrier_name, carrier_emo) or ""
+        return blended_24k, carrier_tx
+
+    def save_blended_voice_profile(
+        self,
+        new_name: str,
+        voice_a: str,
+        voice_b: str,
+        ratio_b: float = 0.45,
+        pitch_semitones: float = 0.0,
+        category: Optional[str] = None,
+    ) -> Dict:
+        """Đúc và lưu thẳng giọng nhân vật pha trộn độc quyền vào Kho Giọng (`user_created: True`)."""
+        clean_name = (new_name or "").strip()[:80]
+        if not clean_name:
+            raise HTTPException(status_code=400, detail="Vui lòng đặt tên cho Giọng nhân vật mới.")
+
+        blended_24k, carrier_tx = self.build_blended_voice_reference(
+            voice_a=voice_a,
+            voice_b=voice_b,
+            ratio_b=ratio_b,
+            pitch_semitones=pitch_semitones,
+        )
+        safe_stem = re.sub(r'[<>:"/\\|?*]+', "_", clean_name.replace(" ", "_"))
+        safe_filename = f"blend_{safe_stem}_normal.wav"
+        out_path = os.path.join(SAMPLES_DIR, safe_filename)
+        sf.write(out_path, blended_24k, DEFAULT_SAMPLE_RATE, subtype="PCM_16")
+
+        with self.profile_lock:
+            profiles = self.load_profiles()
+            cat_clean = (category or "").strip().lower()
+            resolved_cat = (
+                ""
+                if cat_clean in ("", "all")
+                else (cat_clean if cat_clean in VOICE_CATEGORIES else self._infer_default_category(clean_name))
+            )
+            tx_map = {"normal": carrier_tx} if carrier_tx else {}
+            profiles[clean_name] = {
+                "emotions": {"normal": safe_filename},
+                "transcripts": tx_map,
+                "category": resolved_cat,
+                "user_created": True,
+                "consent_verified_at": int(time.time()),
+                "blended_recipe": {
+                    "voice_a": voice_a,
+                    "voice_b": voice_b,
+                    "ratio_b": round(float(ratio_b), 2),
+                    "pitch_semitones": round(float(pitch_semitones), 2),
+                },
+            }
+            self.save_profiles(profiles)
+            return {"name": clean_name, "profile": profiles[clean_name]}
 
     def update_profile_metadata(
         self,

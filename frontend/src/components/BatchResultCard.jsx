@@ -6,8 +6,8 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { BarChart2, Download, Clock, RotateCcw, User, Edit3, Check, X } from 'lucide-react';
-import { buildApiUrl, EMOTION_OPTIONS } from '../services/api';
+import { BarChart2, Download, Clock, RotateCcw, User, Edit3, Check, X, Sparkles, Loader2 } from 'lucide-react';
+import { apiFetch, buildApiUrl, EMOTION_OPTIONS } from '../services/api';
 import { useChaoTheme } from '../utils/theme';
 import OceanAudioPlayer from './OceanAudioPlayer';
 
@@ -33,6 +33,8 @@ export default function BatchResultCard({
   onProgressUpdate,
   onAudioEnded,
   onRetrySingle,
+  onTakeApplied,
+  defaultSpeaker = '',
 }) {
   const miniCanvasRef = useRef(null);
   const { isDark } = useChaoTheme();
@@ -40,6 +42,69 @@ export default function BatchResultCard({
   const [editText, setEditText] = useState('');
   const [editSpeaker, setEditSpeaker] = useState('');
   const [editEmotion, setEditEmotion] = useState('normal');
+
+  const [showTakesPanel, setShowTakesPanel] = useState(false);
+  const [isGeneratingTakes, setIsGeneratingTakes] = useState(false);
+  const [takesSession, setTakesSession] = useState(null);
+  const [applyingTakeIdx, setApplyingTakeIdx] = useState(-1);
+  const [takesErr, setTakesErr] = useState('');
+
+  const handleOpenOrGenerateTakes = async () => {
+    if (showTakesPanel && takesSession) {
+      setShowTakesPanel(false);
+      return;
+    }
+    const sp = item?.speaker || item?.speaker_label || defaultSpeaker || availableSpeakers[0] || '';
+    if (!sp || !item?.line || isGeneratingTakes || isJobBusy) return;
+    setShowTakesPanel(true);
+    setIsGeneratingTakes(true);
+    setTakesErr('');
+    try {
+      const res = await apiFetch('/api/takes/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: item.line,
+          sample_name: sp,
+          emotion: item.emotion || 'normal',
+          speed: 1.0,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Không thể tạo 3 biến thể diễn xuất.');
+      setTakesSession(data);
+    } catch (err) {
+      setTakesErr(err.message || 'Lỗi tạo 3 biến thể.');
+    } finally {
+      setIsGeneratingTakes(false);
+    }
+  };
+
+  const handleChooseTake = async (takeIdx) => {
+    if (!jobId || !takesSession?.session_id || applyingTakeIdx >= 0) return;
+    setApplyingTakeIdx(takeIdx);
+    setTakesErr('');
+    try {
+      const res = await apiFetch(`/api/jobs/${jobId}/items/${index}/apply-take`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          session_id: takesSession.session_id,
+          take_index: takeIdx,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Không thể áp dụng phương án đã chọn.');
+      setShowTakesPanel(false);
+      if (data.job) {
+        await onTakeApplied?.(data.job, index);
+      }
+    } catch (err) {
+      setTakesErr(err.message || 'Lỗi khi áp dụng phương án.');
+    } finally {
+      setApplyingTakeIdx(-1);
+    }
+  };
 
   const toggleInlineEditor = () => {
     if (isEditing) {
@@ -189,6 +254,26 @@ export default function BatchResultCard({
                 <span>{isEditing ? 'Đóng sửa' : 'Sửa câu'}</span>
               </button>
 
+              {jobId && item.status === 'completed' && (
+                <button
+                  type="button"
+                  onClick={handleOpenOrGenerateTakes}
+                  disabled={isJobBusy || isGeneratingTakes}
+                  className="btn-secondary"
+                  style={{
+                    padding: '0.22rem 0.5rem',
+                    minHeight: '30px',
+                    fontSize: '0.72rem',
+                    borderColor: showTakesPanel ? 'var(--cs-primary)' : undefined,
+                    color: showTakesPanel ? 'var(--cs-primary-ink)' : undefined,
+                  }}
+                  title="Đạo diễn chọn Take: Tạo 3 phương án nhấn nhá tự nhiên khác nhau để nghe và chốt bản hay nhất"
+                >
+                  {isGeneratingTakes ? <Loader2 size={11} className="loader" /> : <Sparkles size={11} />}
+                  <span>3 Biến thể</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => onRetrySingle(index)}
@@ -324,6 +409,78 @@ export default function BatchResultCard({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {showTakesPanel && (
+        <div
+          className="sub-drawer"
+          style={{
+            marginTop: '0.45rem',
+            padding: '0.58rem 0.72rem',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.45rem',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
+            <span style={{ fontSize: '0.77rem', fontWeight: 700, color: 'var(--cs-primary-ink)' }}>
+              Đạo Diễn Chọn Take — Nghe thử 3 biến thể nhấn nhá cho câu #{index + 1}
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowTakesPanel(false)}
+              className="tag-pill"
+              style={{ padding: '0.14rem 0.38rem' }}
+            >
+              <X size={12} />
+            </button>
+          </div>
+
+          {isGeneratingTakes ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.77rem', color: 'var(--cs-primary-ink)' }}>
+              <Loader2 size={14} className="loader" />
+              <span>Đang tổng hợp 3 biến thể nhấn nhá tự nhiên...</span>
+            </div>
+          ) : takesErr ? (
+            <span style={{ fontSize: '0.75rem', color: 'var(--cs-error)' }}>{takesErr}</span>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.42rem' }}>
+              {(takesSession?.takes || []).map((tk) => (
+                <div
+                  key={tk.take_index}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: '0.45rem',
+                    padding: '0.42rem 0.6rem',
+                    borderRadius: '9px',
+                    background: 'var(--cs-card-bg)',
+                    border: '1px solid var(--cs-border)',
+                  }}
+                >
+                  <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+                    <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--cs-text)', marginBottom: '0.2rem' }}>
+                      {tk.label} ({tk.duration_sec}s)
+                    </div>
+                    <OceanAudioPlayer src={buildApiUrl(tk.audio_url)} compact />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleChooseTake(tk.take_index)}
+                    disabled={applyingTakeIdx >= 0}
+                    className="btn-generate"
+                    style={{ width: 'auto', minHeight: '32px', padding: '0 0.72rem', fontSize: '0.74rem' }}
+                  >
+                    {applyingTakeIdx === tk.take_index ? <Loader2 size={12} className="loader" /> : <Check size={12} />}
+                    <span>Chốt bản này</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

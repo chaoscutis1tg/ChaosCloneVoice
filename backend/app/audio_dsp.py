@@ -1607,3 +1607,121 @@ def time_stretch_speech_wsola(
         out[:fade_n] *= 0.5 * (1.0 - np.cos(np.linspace(0, np.pi, fade_n, dtype=np.float32)))
         out[-fade_n:] *= 0.5 * (1.0 + np.cos(np.linspace(0, np.pi, fade_n, dtype=np.float32)))
     return smooth_peak_limiter(out, sr=sr, ceiling=OUTPUT_PEAK_LIMIT)
+
+
+def _estimate_median_f0_autocorr(wav_1d: np.ndarray, sr: int) -> float:
+    """Ước lượng cao độ trung vị F0 (75 Hz – 360 Hz) trên các khung hữu thanh phục vụ pha trộn giọng."""
+    frame_len = int(0.036 * sr)
+    hop_len = int(0.018 * sr)
+    if len(wav_1d) < frame_len * 2:
+        return 155.0
+    min_lag = max(4, int(sr / 360.0))
+    max_lag = min(frame_len - 4, int(sr / 75.0))
+    if max_lag <= min_lag:
+        return 155.0
+
+    f0_list: List[float] = []
+    win = np.hanning(frame_len).astype(np.float32)
+    rms_all = float(np.sqrt(np.mean(wav_1d**2))) + 1e-8
+    for start in range(0, len(wav_1d) - frame_len, hop_len):
+        frm = wav_1d[start : start + frame_len]
+        if float(np.sqrt(np.mean(frm**2))) < rms_all * 0.45:
+            continue
+        x = (frm - float(np.mean(frm))) * win
+        corr = np.correlate(x, x, mode="full")[frame_len - 1 :]
+        if corr[0] <= 1e-7:
+            continue
+        seg = corr[min_lag:max_lag]
+        peak_idx = int(np.argmax(seg)) + min_lag
+        if corr[peak_idx] > 0.28 * corr[0]:
+            f0_list.append(float(sr) / float(peak_idx))
+    return float(np.median(f0_list)) if f0_list else 155.0
+
+
+def blend_two_voice_timbres(
+    wav_a: np.ndarray,
+    wav_b: np.ndarray,
+    sr: int = DEFAULT_SAMPLE_RATE,
+    ratio_b: float = 0.45,
+    pitch_semitones: float = 0.0,
+) -> Tuple[np.ndarray, str]:
+    """
+    Đúc giọng nhân vật độc quyền mới từ 2 mẫu giọng (`Voice Blender` — Timbre Envelope & Formant Morphing):
+    1. Chọn mẫu giọng có tỷ trọng lớn hơn làm sóng mang phát âm đơn (tránh tuyệt đối hiện tượng 2 người nói đè nhau),
+       đồng thời trả về nhãn `'a'` hoặc `'b'` để giữ khớp 100% lời mẫu tham chiếu (`ref_transcript`).
+    2. Trích xuất đường bao âm sắc Formant vòm họng (STFT Log-Spectral Envelope làm mượt Gaussian) của cả 2 giọng
+       trên các khung hữu thanh và nội suy theo tỷ lệ pha `ratio_b`.
+    3. Nội suy cao độ tự nhiên giữa 2 giọng kết hợp thanh trượt `pitch_semitones` (-3.5 .. +3.5 bán âm),
+       bù tốc độ bằng thuật toán đồng pha `WSOLA` để giữ nhịp nói tự nhiên 100%.
+    """
+    clean_a = clean_and_trim_reference(np.asarray(wav_a, dtype=np.float32).squeeze(), sr=sr, apply_denoise=True)
+    clean_b = clean_and_trim_reference(np.asarray(wav_b, dtype=np.float32).squeeze(), sr=sr, apply_denoise=True)
+
+    r_b = float(np.clip(ratio_b, 0.0, 1.0))
+    if r_b <= 0.5:
+        carrier, donor = clean_a, clean_b
+        morph_w = r_b
+        carrier_key = "a"
+    else:
+        carrier, donor = clean_b, clean_a
+        morph_w = 1.0 - r_b
+        carrier_key = "b"
+
+    out = carrier.copy()
+    n_fft = 1024
+    hop = n_fft // 4
+
+    # 1. Nội suy đường bao cộng hưởng âm sắc (Spectral Formant Envelope Transfer)
+    if len(carrier) >= n_fft * 2 and len(donor) >= n_fft * 2 and morph_w > 0.02:
+        freqs, _, z_car = signal.stft(carrier, fs=sr, nperseg=n_fft, noverlap=n_fft - hop)
+        _, _, z_don = signal.stft(donor, fs=sr, nperseg=n_fft, noverlap=n_fft - hop)
+
+        mag_car = np.abs(z_car) + 1e-7
+        mag_don = np.abs(z_don) + 1e-7
+
+        e_car = np.mean(mag_car, axis=0)
+        e_don = np.mean(mag_don, axis=0)
+        v_car = mag_car[:, e_car >= np.percentile(e_car, 35)]
+        v_don = mag_don[:, e_don >= np.percentile(e_don, 35)]
+        if v_car.shape[1] == 0:
+            v_car = mag_car
+        if v_don.shape[1] == 0:
+            v_don = mag_don
+
+        env_car_db = gaussian_filter1d(20.0 * np.log10(np.mean(v_car, axis=1) + 1e-7), sigma=3.5)
+        env_don_db = gaussian_filter1d(20.0 * np.log10(np.mean(v_don, axis=1) + 1e-7), sigma=3.5)
+        env_car_db -= float(np.mean(env_car_db))
+        env_don_db -= float(np.mean(env_don_db))
+
+        delta_db = np.clip((env_don_db - env_car_db) * (morph_w * 1.22), -10.5, 10.5)
+        # Giảm dần về 0 dB ở rìa hạ âm (< 75 Hz) và siêu cao (> 8800 Hz) để tiếng hơi thở tự nhiên
+        band_weight = np.ones_like(freqs, dtype=np.float32)
+        band_weight[freqs < 75.0] = np.clip(freqs[freqs < 75.0] / 75.0, 0.0, 1.0)
+        high_mask = freqs > 7500.0
+        if np.any(high_mask):
+            band_weight[high_mask] = np.clip(1.0 - (freqs[high_mask] - 7500.0) / 3500.0, 0.15, 1.0)
+
+        gain_lin = (10.0 ** ((delta_db * band_weight) / 20.0)).astype(np.float32)[:, None]
+        _, morphed = signal.istft(z_car * gain_lin, fs=sr, nperseg=n_fft, noverlap=n_fft - hop)
+        out = morphed[: len(carrier)].astype(np.float32)
+
+    # 2. Nội suy cao độ F0 tự nhiên + Thanh chỉnh Độ Trầm / Sáng (`pitch_semitones`) bảo toàn tốc độ nói bằng WSOLA
+    f0_car = _estimate_median_f0_autocorr(carrier, sr)
+    f0_don = _estimate_median_f0_autocorr(donor, sr)
+    auto_semi = float(np.clip(12.0 * np.log2(max(75.0, f0_don) / max(75.0, f0_car)) * (morph_w * 0.42), -2.2, 2.2))
+    total_semi = float(np.clip(auto_semi + float(pitch_semitones or 0.0), -4.2, 4.2))
+
+    if abs(total_semi) >= 0.14 and len(out) > int(0.35 * sr):
+        pitch_factor = float(2.0 ** (total_semi / 12.0))
+        # Resample bằng phân số nguyên tối ưu rồi bù lại đúng thời lượng gốc qua WSOLA
+        up = 1000
+        down = max(500, min(2000, int(round(1000.0 * pitch_factor))))
+        resampled = signal.resample_poly(out, up=up, down=down).astype(np.float32)
+        stretch_rate = float(len(resampled)) / float(len(out))
+        out = time_stretch_speech_wsola(resampled, sr=sr, rate=stretch_rate)
+
+    cur_rms = float(np.sqrt(np.mean(out**2))) + 1e-8
+    target_rms = 0.115
+    out = (out * (target_rms / cur_rms)).astype(np.float32)
+    out = smooth_peak_limiter(out, sr=sr, ceiling=0.90)
+    return np.nan_to_num(out, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32), carrier_key

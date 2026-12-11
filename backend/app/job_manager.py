@@ -81,6 +81,73 @@ def _format_srt_timestamp(seconds: float) -> str:
     return f"{hh:02d}:{mm:02d}:{ss:02d},{ms:03d}"
 
 
+def _split_sentence_into_short_caption_phrases(text: str, max_words: int = 4) -> List[str]:
+    """Chia câu thoại thành các nhịp chữ ngắn 3–5 từ tự nhiên cho phụ đề dọc TikTok / Reels / Shorts."""
+    cleaned = re.sub(r"\[[^\[\]]{1,40}\]", " ", str(text or ""))
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if not cleaned:
+        return []
+
+    max_w = max(2, min(8, int(max_words or 4)))
+    # Ưu tiên tách tại dấu phẩy, chấm phẩy, gạch ngang, dấu câu trước
+    clauses = [c.strip() for c in re.split(r"(?<=[,;:.\?!…—–])\s+", cleaned) if c.strip()]
+    phrases: List[str] = []
+    for cl in clauses:
+        words = cl.split()
+        if len(words) <= max_w:
+            phrases.append(" ".join(words))
+            continue
+        idx = 0
+        while idx < len(words):
+            rem = len(words) - idx
+            if rem <= max_w + 1 and rem <= 5:
+                phrases.append(" ".join(words[idx:]))
+                break
+            phrases.append(" ".join(words[idx : idx + max_w]))
+            idx += max_w
+    return phrases
+
+
+def _build_short_tiktok_srt_bytes(job: Dict, max_words: int = 4) -> bytes:
+    """Tạo phụ đề `.SRT` nhịp ngắn (3–5 chữ/nhịp) bám sát mốc thời gian thật của từng câu thoại."""
+    cues: List[str] = []
+    cue_num = 1
+    cur_cursor = 0.0
+    gap_sec = float((job.get("params") or {}).get("dialogue_gap_sec", 0.38) or 0.38)
+
+    for item in job.get("items") or []:
+        if item.get("status") != "completed":
+            continue
+        dur = float((item.get("metrics") or {}).get("duration_sec") or item.get("duration_sec") or 1.2)
+        s_sec = float(item["start_sec"]) if isinstance(item.get("start_sec"), (int, float)) else cur_cursor
+        e_sec = float(item["end_sec"]) if isinstance(item.get("end_sec"), (int, float)) else (s_sec + dur)
+        if e_sec <= s_sec:
+            e_sec = s_sec + max(0.35, dur)
+        cur_cursor = e_sec + gap_sec
+
+        phrases = _split_sentence_into_short_caption_phrases(item.get("line") or "", max_words=max_words)
+        if not phrases:
+            continue
+
+        weights = [
+            max(2.0, float(len(p)) + (3.0 if re.search(r"[,;.\?!…]$", p) else 0.0))
+            for p in phrases
+        ]
+        total_w = sum(weights) or 1.0
+        span = max(0.25, e_sec - s_sec)
+        t_ptr = s_sec
+        for p_idx, phrase in enumerate(phrases):
+            p_dur = span * (weights[p_idx] / total_w)
+            p_end = e_sec if p_idx == len(phrases) - 1 else min(e_sec, t_ptr + p_dur)
+            cues.append(
+                f"{cue_num}\n{_format_srt_timestamp(t_ptr)} --> {_format_srt_timestamp(p_end)}\n{phrase}\n"
+            )
+            cue_num += 1
+            t_ptr = p_end
+
+    return "\n".join(cues).encode("utf-8")
+
+
 class BackgroundJobManager:
     """Điều phối hàng đợi chạy ngầm, ghép Master/SRT và lưu trữ lịch sử 20 phiên gần nhất."""
 
@@ -983,16 +1050,24 @@ class BackgroundJobManager:
         stem_name = f"{BRAND_NAME}_Master_{v_slug}_{job_id[-6:]}"
         return master_path, (job.get("master_metrics") or {}), stem_name
 
-    def get_srt_content(self, job_id: str) -> Tuple[bytes, str]:
+    def get_srt_content(self, job_id: str, style: str = "standard", max_words: int = 4) -> Tuple[bytes, str]:
         job = self.get_job(job_id)
         srt_path = os.path.join(JOBS_DIR, job_id, "subtitles.srt")
         if not os.path.isfile(srt_path):
             self._build_master_and_srt(job_id)
+            job = self.get_job(job_id)
+        v_slug = _ascii_slug(job.get("voice_label") or "Subtitles", max_len=28, fallback="subtitles")
+
+        if (style or "standard").strip().lower() in ("short", "tiktok", "shorts"):
+            short_bytes = _build_short_tiktok_srt_bytes(job, max_words=max_words)
+            if not short_bytes:
+                raise HTTPException(status_code=404, detail="Chưa có câu thoại hoàn tất để xuất phụ đề ngắn.")
+            return short_bytes, f"{BRAND_NAME}_PhuDeTikTok_{v_slug}_{job_id[-6:]}.srt"
+
         if not os.path.isfile(srt_path):
             raise HTTPException(status_code=404, detail="Chưa có phụ đề .SRT cho phiên này.")
         with open(srt_path, "rb") as f:
             raw_bytes = f.read()
-        v_slug = _ascii_slug(job.get("voice_label") or "Subtitles", max_len=28, fallback="subtitles")
         return raw_bytes, f"{BRAND_NAME}_PhuDe_{v_slug}_{job_id[-6:]}.srt"
 
     def retry_single_item(
@@ -1091,8 +1166,16 @@ class BackgroundJobManager:
         self._queue.put(job_id)
         return pub
 
-    def build_batch_zip_bytes(self, job_id: str, audio_format: str = "wav") -> Tuple[bytes, str]:
-        """Đóng gói ZIP chứa từng câu lẻ (.WAV hoặc .MP3) KÈM file Master tổng và phụ đề chuẩn .SRT."""
+    def build_batch_zip_bytes(
+        self,
+        job_id: str,
+        audio_format: str = "wav",
+        group_by_speaker: bool = False,
+    ) -> Tuple[bytes, str]:
+        """
+        Đóng gói ZIP chứa từng câu lẻ (.WAV hoặc .MP3) KÈM file Master tổng,
+        phụ đề chuẩn `.SRT` + phụ đề nhịp ngắn TikTok `.SRT` (hỗ trợ gom thư mục tách Track theo từng Nhân vật).
+        """
         job = self.get_job(job_id)
         job_dir = os.path.join(JOBS_DIR, job_id)
         req_fmt = "mp3" if (audio_format or "wav").strip().lower() == "mp3" else "wav"
@@ -1102,6 +1185,7 @@ class BackgroundJobManager:
         if not os.path.isfile(master_path) or not os.path.isfile(srt_path):
             try:
                 self._build_master_and_srt(job_id)
+                job = self.get_job(job_id)
             except Exception:
                 pass
 
@@ -1122,21 +1206,29 @@ class BackgroundJobManager:
             if os.path.isfile(srt_path):
                 zf.write(srt_path, arcname="00_Phu_De_Chuan.srt")
 
+            short_srt = _build_short_tiktok_srt_bytes(job, max_words=4)
+            if short_srt:
+                zf.writestr("00_Phu_De_Ngan_TikTok_Shorts.srt", short_srt)
+
             for item in job["items"]:
                 idx = item["index"]
                 wav_path = os.path.join(job_dir, f"item_{idx:03d}.wav")
                 if item["status"] == "completed" and os.path.isfile(wav_path):
+                    sp_raw = (item.get("speaker_label") or item.get("speaker") or job.get("voice_label") or "Nhan_Vat").strip()
                     sp_slug = _ascii_slug(item.get("speaker_label") or "", max_len=18, fallback="")
+                    sp_folder = _ascii_slug(sp_raw, max_len=24, fallback="Nhan_Vat")
                     ln_slug = _ascii_slug(item.get("line") or "", max_len=32, fallback=f"cau_{idx + 1}")
                     prefix = f"{idx + 1:02d}_{sp_slug}_{ln_slug}" if sp_slug else f"{idx + 1:02d}_{ln_slug}"
+                    arc_dir = f"Theo_Nhan_Vat/{sp_folder}/" if group_by_speaker else ""
+
                     if req_fmt == "mp3":
                         i_wav = load_mono_waveform(wav_path, target_sr=OUTPUT_SAMPLE_RATE)
                         i_bytes, _, ext = encode_audio_bytes(
                             i_wav, sr=OUTPUT_SAMPLE_RATE, fmt="mp3", trace_id=f"{job_id}-item{idx + 1:02d}"
                         )
-                        zf.writestr(f"{prefix}.{ext}", i_bytes)
+                        zf.writestr(f"{arc_dir}{prefix}.{ext}", i_bytes)
                     else:
-                        zf.write(wav_path, arcname=f"{prefix}.wav")
+                        zf.write(wav_path, arcname=f"{arc_dir}{prefix}.wav")
                     added += 1
 
         if added == 0:
@@ -1144,7 +1236,213 @@ class BackgroundJobManager:
 
         voice_slug = _ascii_slug(job.get("voice_label") or "Voice", max_len=24, fallback="Voice")
         fmt_tag = "MP3" if req_fmt == "mp3" else "WAV"
-        return buf.getvalue(), f"{BRAND_NAME}_{voice_slug}_{fmt_tag}_{job_id[-6:]}.zip"
+        track_tag = "_TachVai" if group_by_speaker else ""
+        return buf.getvalue(), f"{BRAND_NAME}_{voice_slug}_{fmt_tag}{track_tag}_{job_id[-6:]}.zip"
+
+    # ------------------------------------------------------------------
+    # ĐẠO DIỄN CHỌN TAKE (TẠO 3 BIẾN THỂ NHẤN NHÁ & ÁP DỤNG TỨC THÌ)
+    # ------------------------------------------------------------------
+
+    def _prune_old_take_sessions(self) -> None:
+        takes_root = os.path.join(JOBS_DIR, "_takes")
+        if not os.path.isdir(takes_root):
+            return
+        cutoff = time.time() - 6 * 3600
+        for name in os.listdir(takes_root):
+            dpath = os.path.join(takes_root, name)
+            try:
+                if os.path.isdir(dpath) and os.path.getmtime(dpath) < cutoff:
+                    shutil.rmtree(dpath, ignore_errors=True)
+            except OSError:
+                pass
+
+    def generate_three_acting_takes(
+        self,
+        text: str,
+        sample_name: str,
+        emotion: str = "normal",
+        speed: float = 1.0,
+        voice_fx: str = "clean",
+    ) -> Dict:
+        """Tổng hợp 3 phương án diễn xuất tự nhiên (3 Takes) cho cùng 1 câu thoại để người dùng nghe chọn."""
+        clean_txt = (text or "").strip()
+        if not clean_txt:
+            raise HTTPException(status_code=400, detail="Vui lòng nhập nội dung câu thoại cần tạo 3 biến thể.")
+        if len(clean_txt) > 650:
+            raise HTTPException(
+                status_code=400,
+                detail="Tính năng Tạo 3 Biến thể tối ưu cho từng câu lẻ hoặc câu mở đầu (tối đa 650 ký tự).",
+            )
+
+        lic_now = get_license_status()
+        voice_engine.sync_licensed_voices_from_vault(lic_now)
+        all_profs = voice_engine.load_profiles()
+        if not is_voice_permitted_by_license(sample_name, all_profs, lic_now):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Mã Bản Quyền hiện tại không bao gồm quyền sử dụng giọng '{sample_name}'.",
+            )
+
+        self._prune_old_take_sessions()
+        ref_path, actual_emo = voice_engine.resolve_profile_wav_path(sample_name, emotion or "normal")
+        has_dedicated = voice_engine.has_dedicated_emotion_sample(sample_name, emotion or "normal")
+        saved_ref_text = voice_engine.get_saved_profile_transcript(sample_name, actual_emo)
+
+        session_id = f"tk_{uuid.uuid4().hex[:10]}"
+        sess_dir = os.path.join(JOBS_DIR, "_takes", session_id)
+        os.makedirs(sess_dir, exist_ok=True)
+
+        base_spd = max(0.6, min(1.7, float(speed or 1.0)))
+        take_recipes = [
+            {
+                "label": "Phương án 1 • Mạch lạc & Chuẩn nhịp",
+                "seed": 42,
+                "temp": 0.38,
+                "guidance": 2.24,
+                "cls_temp": 0.03,
+                "spd": base_spd,
+            },
+            {
+                "label": "Phương án 2 • Nhấn nhá Giàu cảm xúc",
+                "seed": 137,
+                "temp": 0.52,
+                "guidance": 2.06,
+                "cls_temp": 0.06,
+                "spd": round(max(0.58, base_spd * 0.97), 3),
+            },
+            {
+                "label": "Phương án 3 • Trầm sâu & Cuốn hút",
+                "seed": 289,
+                "temp": 0.45,
+                "guidance": 2.16,
+                "cls_temp": 0.045,
+                "spd": round(max(0.56, base_spd * 0.94), 3),
+            },
+        ]
+
+        takes_out: List[Dict] = []
+        for idx, rec in enumerate(take_recipes):
+            wav_arr, sr = voice_engine.synthesize(
+                raw_text=clean_txt,
+                ref_path=ref_path,
+                is_temp_ref=False,
+                emotion=emotion or "normal",
+                has_dedicated_emotion=has_dedicated,
+                speed=rec["spd"],
+                temperature=rec["temp"],
+                denoise=True,
+                render_device="auto",
+                guidance_scale=rec["guidance"],
+                num_steps=None,
+                class_temperature=rec["cls_temp"],
+                timbre_match=True,
+                normalize_numbers=True,
+                normalize_lufs=True,
+                voice_fx=voice_fx or "clean",
+                seed=rec["seed"],
+                custom_ref_text=saved_ref_text,
+            )
+            out_wav = os.path.join(sess_dir, f"take_{idx}.wav")
+            sf.write(out_wav, wav_arr, sr, subtype="PCM_16")
+            metrics = analyze_audio_signal(wav_arr, sr=sr)
+            metrics["source_type"] = "cloned"
+            metrics["label"] = f"{sample_name} ({rec['label']})"
+            takes_out.append(
+                {
+                    "take_index": idx,
+                    "label": rec["label"],
+                    "duration_sec": metrics.get("duration_sec", round(len(wav_arr) / float(sr), 2)),
+                    "audio_url": f"/api/takes/{session_id}/{idx}/audio",
+                    "metrics": metrics,
+                }
+            )
+
+        meta_obj = {
+            "session_id": session_id,
+            "text": clean_txt,
+            "sample_name": sample_name,
+            "emotion": emotion or "normal",
+            "created_at": int(time.time()),
+            "takes": takes_out,
+        }
+        with open(os.path.join(sess_dir, "meta.json"), "w", encoding="utf-8") as mf:
+            json.dump(meta_obj, mf, ensure_ascii=False, indent=2)
+        return meta_obj
+
+    def get_take_audio_file(self, session_id: str, take_index: int) -> Tuple[str, Dict, str]:
+        safe_sid = re.sub(r"[^a-zA-Z0-9_-]+", "", session_id or "")
+        sess_dir = os.path.join(JOBS_DIR, "_takes", safe_sid)
+        wav_path = os.path.join(sess_dir, f"take_{int(take_index)}.wav")
+        if not safe_sid or not os.path.isfile(wav_path):
+            raise HTTPException(status_code=404, detail="Không tìm thấy phương án âm thanh yêu cầu.")
+        metrics: Dict = {}
+        meta_p = os.path.join(sess_dir, "meta.json")
+        if os.path.isfile(meta_p):
+            try:
+                with open(meta_p, "r", encoding="utf-8") as mf:
+                    mdata = json.load(mf)
+                t_list = mdata.get("takes") or []
+                if 0 <= int(take_index) < len(t_list):
+                    metrics = t_list[int(take_index)].get("metrics") or {}
+            except Exception:
+                pass
+        return wav_path, metrics, f"{BRAND_NAME}_Take{int(take_index) + 1}_{safe_sid[-6:]}"
+
+    def apply_take_to_job_item(
+        self,
+        job_id: str,
+        item_index: int,
+        session_id: str,
+        take_index: int,
+    ) -> Dict:
+        """Áp dụng tức thì phương án Take đã chọn vào câu thoại trong bàn dựng & tự ghép lại Master + .SRT."""
+        take_wav, take_metrics, _ = self.get_take_audio_file(session_id, take_index)
+        safe_sid = re.sub(r"[^a-zA-Z0-9_-]+", "", session_id or "")
+        meta_p = os.path.join(JOBS_DIR, "_takes", safe_sid, "meta.json")
+        take_meta = {}
+        if os.path.isfile(meta_p):
+            try:
+                with open(meta_p, "r", encoding="utf-8") as mf:
+                    take_meta = json.load(mf)
+            except Exception:
+                take_meta = {}
+
+        with self._lock:
+            job = self.jobs.get(job_id)
+            if not job:
+                raise HTTPException(status_code=404, detail="Không tìm thấy phiên thu cần cập nhật.")
+            if job.get("status") in ("queued", "running"):
+                raise HTTPException(status_code=400, detail="Phiên thu đang chạy, vui lòng đợi hoàn tất.")
+            if item_index < 0 or item_index >= len(job["items"]):
+                raise HTTPException(status_code=404, detail="Chỉ mục câu thoại không hợp lệ.")
+
+            dst_wav = os.path.join(JOBS_DIR, job_id, f"item_{item_index:03d}.wav")
+            os.makedirs(os.path.dirname(dst_wav), exist_ok=True)
+            shutil.copy2(take_wav, dst_wav)
+
+            target = job["items"][item_index]
+            if take_meta.get("text"):
+                target["line"] = take_meta["text"]
+            if take_meta.get("sample_name"):
+                target["speaker"] = take_meta["sample_name"]
+                target["speaker_label"] = take_meta["sample_name"]
+            if take_meta.get("emotion"):
+                target["emotion"] = take_meta["emotion"]
+
+            if not take_metrics:
+                arr = load_mono_waveform(dst_wav, target_sr=OUTPUT_SAMPLE_RATE)
+                take_metrics = analyze_audio_signal(arr, sr=OUTPUT_SAMPLE_RATE)
+            target["metrics"] = take_metrics
+            target["duration_sec"] = take_metrics.get("duration_sec")
+            target["status"] = "completed"
+            target["error"] = None
+            job["completed_items"] = sum(1 for x in job["items"] if x.get("status") == "completed")
+            job["updated_at"] = time.time()
+
+        self._build_master_and_srt(job_id)
+        with self._lock:
+            self._save_persisted_jobs_unlocked()
+            return json.loads(json.dumps(self._public_view(self.jobs[job_id])))
 
     def clear_finished_jobs(self) -> int:
         """Xóa toàn bộ các phiên kết quả âm thanh cũ đã hoàn tất/lỗi (giữ nguyên phiên đang chạy nếu có)."""

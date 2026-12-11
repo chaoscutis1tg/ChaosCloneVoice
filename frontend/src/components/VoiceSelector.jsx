@@ -21,6 +21,8 @@ import {
   ShieldCheck,
   AlertTriangle,
   Star,
+  Sparkles,
+  Headphones,
 } from 'lucide-react';
 import { ChaoIcon } from './brand';
 import { chaoAsset } from './brand/assetPaths';
@@ -34,6 +36,7 @@ import {
 } from '../services/api';
 import { useChaoTheme } from '../utils/theme';
 import VoiceMicRecorder from './VoiceMicRecorder';
+import OceanAudioPlayer from './OceanAudioPlayer';
 
 export default function VoiceSelector({
   profiles,
@@ -125,6 +128,100 @@ export default function VoiceSelector({
 
   const [sampleReport, setSampleReport] = useState(null);
   const [isEvaluatingSample, setIsEvaluatingSample] = useState(false);
+
+  // State cho Trạm Pha Trộn Giọng Độc Quyền (Voice Blender)
+  const [blendVoiceA, setBlendVoiceA] = useState('');
+  const [blendVoiceB, setBlendVoiceB] = useState('');
+  const [blendRatioB, setBlendRatioB] = useState(0.45);
+  const [blendPitchSemi, setBlendPitchSemi] = useState(0.0);
+  const [blendTestText, setBlendTestText] = useState(
+    'Xin chào các bạn, đây là màu giọng nhân vật mới vừa được pha trộn độc quyền.'
+  );
+  const [blendPreviewUrl, setBlendPreviewUrl] = useState('');
+  const [isBlendingPreview, setIsBlendingPreview] = useState(false);
+  const [isSavingBlend, setIsSavingBlend] = useState(false);
+  const [blendErr, setBlendErr] = useState('');
+  const blendUrlRef = useRef('');
+
+  useEffect(() => {
+    return () => {
+      if (blendUrlRef.current) URL.revokeObjectURL(blendUrlRef.current);
+    };
+  }, []);
+
+  const resolvedBlendA =
+    blendVoiceA && profileKeys.includes(blendVoiceA) ? blendVoiceA : profileKeys[0] || '';
+  const resolvedBlendB =
+    blendVoiceB && profileKeys.includes(blendVoiceB)
+      ? blendVoiceB
+      : profileKeys.find((k) => k !== resolvedBlendA) || profileKeys[0] || '';
+
+  const handlePreviewBlendedVoice = async () => {
+    if (!resolvedBlendA || !resolvedBlendB || isBlendingPreview) return;
+    setIsBlendingPreview(true);
+    setBlendErr('');
+    try {
+      const res = await apiFetch('/api/profiles/blend-preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          voice_a: resolvedBlendA,
+          voice_b: resolvedBlendB,
+          ratio_b: blendRatioB,
+          pitch_semitones: blendPitchSemi,
+          sample_text: blendTestText.trim(),
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'Không thể nghe thử giọng pha trộn.');
+      }
+      const blob = await res.blob();
+      if (blendUrlRef.current) URL.revokeObjectURL(blendUrlRef.current);
+      const nextUrl = URL.createObjectURL(blob);
+      blendUrlRef.current = nextUrl;
+      setBlendPreviewUrl(nextUrl);
+    } catch (err) {
+      setBlendErr(err.message || 'Lỗi tạo bản nghe thử giọng pha.');
+    } finally {
+      setIsBlendingPreview(false);
+    }
+  };
+
+  const handleSaveBlendedVoice = async () => {
+    const targetName = newProfileName.trim();
+    if (!targetName) {
+      setBlendErr('Vui lòng nhập Tên nhân vật ở ô phía trên trước khi lưu giọng pha.');
+      return;
+    }
+    if (!resolvedBlendA || !resolvedBlendB || isSavingBlend) return;
+    setIsSavingBlend(true);
+    setBlendErr('');
+    try {
+      const res = await apiFetch('/api/profiles/blend-save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          new_name: targetName,
+          voice_a: resolvedBlendA,
+          voice_b: resolvedBlendB,
+          ratio_b: blendRatioB,
+          pitch_semitones: blendPitchSemi,
+          category: newProfileCategory || '',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Không thể lưu giọng pha trộn.');
+      setNewProfileName('');
+      setIsCreatingProfile(false);
+      setAddSourceMode('upload');
+      await onProfilesMutated?.(data.name || targetName);
+    } catch (err) {
+      setBlendErr(err.message || 'Lỗi khi lưu giọng pha vào Kho Giọng.');
+    } finally {
+      setIsSavingBlend(false);
+    }
+  };
 
   const handleCandidateSampleFile = useCallback(
     async (nextFile) => {
@@ -997,8 +1094,8 @@ export default function VoiceSelector({
             </div>
 
             <div>
-              <label className="field-label">Nguồn âm thanh mẫu</label>
-              <div className="segmented-tabs">
+              <label className="field-label">Nguồn tạo giọng mới</label>
+              <div className="segmented-tabs" style={{ flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className={`segmented-btn ${addSourceMode === 'upload' ? 'active' : ''}`}
@@ -1023,11 +1120,147 @@ export default function VoiceSelector({
                   <Mic size={13} />
                   <span>Thu Micro</span>
                 </button>
+                {profileKeys.length >= 2 && (
+                  <button
+                    type="button"
+                    className={`segmented-btn ${addSourceMode === 'blend' ? 'active' : ''}`}
+                    onClick={() => {
+                      setAddSourceMode('blend');
+                      setFile(null);
+                      setSampleReport(null);
+                      setBlendErr('');
+                    }}
+                    title="Trộn màu âm của 2 nhân vật để đúc ra 1 giọng độc quyền không đụng hàng"
+                  >
+                    <Sparkles size={13} />
+                    <span>Pha Giọng Mới</span>
+                  </button>
+                )}
               </div>
             </div>
           </div>
 
-          {addSourceMode === 'upload' ? (
+          {addSourceMode === 'blend' ? (
+            <div className="sub-drawer" style={{ display: 'flex', flexDirection: 'column', gap: '0.62rem' }}>
+              <div style={{ fontSize: '0.76rem', color: 'var(--cs-text-muted)', lineHeight: 1.48 }}>
+                Pha màu âm sắc Formant của 2 nhân vật kèm chỉnh độ Trầm/Thanh để tạo <strong>giọng thương hiệu độc quyền 100% không đụng hàng</strong>:
+              </div>
+
+              <div className="responsive-2col" style={{ gap: '0.52rem' }}>
+                <div>
+                  <label className="field-label">Giọng thành phần A ({Math.round((1 - blendRatioB) * 100)}%)</label>
+                  <select
+                    value={resolvedBlendA}
+                    onChange={(e) => setBlendVoiceA(e.target.value)}
+                    className="control-select"
+                    style={{ background: 'var(--cs-card-bg)' }}
+                  >
+                    {profileKeys.map((k) => (
+                      <option key={k} value={k}>
+                        {k}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="field-label">Giọng thành phần B ({Math.round(blendRatioB * 100)}%)</label>
+                  <select
+                    value={resolvedBlendB}
+                    onChange={(e) => setBlendVoiceB(e.target.value)}
+                    className="control-select"
+                    style={{ background: 'var(--cs-card-bg)' }}
+                  >
+                    {profileKeys.map((k) => (
+                      <option key={k} value={k}>
+                        {k}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', marginBottom: '0.24rem' }}>
+                  <span style={{ color: 'var(--cs-text-muted)', fontWeight: 600 }}>Tỷ lệ pha màu giọng A ⇄ B</span>
+                  <span className="mono" style={{ color: 'var(--cs-primary-ink)', fontWeight: 700 }}>
+                    {Math.round((1 - blendRatioB) * 100)}% A • {Math.round(blendRatioB * 100)}% B
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min="0.10"
+                  max="0.90"
+                  step="0.05"
+                  value={blendRatioB}
+                  onChange={(e) => setBlendRatioB(parseFloat(e.target.value))}
+                />
+              </div>
+
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', marginBottom: '0.24rem' }}>
+                  <span style={{ color: 'var(--cs-text-muted)', fontWeight: 600 }}>Độ Trầm / Thanh âm sắc</span>
+                  <span className="mono" style={{ color: 'var(--cs-primary-ink)', fontWeight: 700 }}>
+                    {blendPitchSemi > 0 ? `+${blendPitchSemi.toFixed(1)}` : blendPitchSemi.toFixed(1)} bán âm
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min="-3.0"
+                  max="3.0"
+                  step="0.5"
+                  value={blendPitchSemi}
+                  onChange={(e) => setBlendPitchSemi(parseFloat(e.target.value))}
+                />
+              </div>
+
+              <div>
+                <label className="field-label">Câu thoại nghe thử giọng mới</label>
+                <input
+                  type="text"
+                  value={blendTestText}
+                  onChange={(e) => setBlendTestText(e.target.value)}
+                  className="control-input"
+                  style={{ fontSize: '0.8rem', background: 'var(--cs-card-bg)' }}
+                />
+              </div>
+
+              {blendPreviewUrl && (
+                <OceanAudioPlayer src={blendPreviewUrl} compact autoPlay />
+              )}
+
+              {blendErr && (
+                <div style={{ fontSize: '0.75rem', color: 'var(--cs-error)', fontWeight: 600 }}>
+                  {blendErr}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: '0.48rem', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={handlePreviewBlendedVoice}
+                  disabled={isBlendingPreview || isSavingBlend}
+                  className="btn-secondary"
+                  style={{ flex: '1 1 135px', borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
+                >
+                  {isBlendingPreview ? <Loader2 size={14} className="loader" /> : <Headphones size={14} />}
+                  <span>{isBlendingPreview ? 'Đang đúc thử...' : 'Nghe thử giọng pha'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSaveBlendedVoice}
+                  disabled={isSavingBlend || isBlendingPreview || !newProfileName.trim()}
+                  className="btn-generate"
+                  style={{ flex: '1.3 1 170px', minHeight: '40px', fontSize: '0.82rem' }}
+                  title={!newProfileName.trim() ? 'Nhập Tên nhân vật ở ô trên cùng để lưu' : undefined}
+                >
+                  {isSavingBlend ? <Loader2 size={14} className="loader" /> : <Save size={14} />}
+                  <span>Lưu Giọng Pha Vào Kho</span>
+                </button>
+              </div>
+            </div>
+          ) : addSourceMode === 'upload' ? (
             <>
               <div
                 className={`upload-dropzone ${file ? 'active' : ''}`}
@@ -1145,54 +1378,58 @@ export default function VoiceSelector({
             </div>
           )}
 
-          <div>
-            <label className="field-label">
-              Lời thoại trong file mẫu (Khuyên nhập — giúp giống mẫu nhất)
-            </label>
-            <input
-              type="text"
-              placeholder="Để trống nếu muốn ChaoStudio AI tự nhận diện..."
-              value={newProfileTranscript}
-              onChange={(e) => setNewProfileTranscript(e.target.value)}
-              className="control-input"
-              style={{ fontSize: '0.83rem' }}
-            />
-          </div>
+          {addSourceMode !== 'blend' && (
+            <>
+              <div>
+                <label className="field-label">
+                  Lời thoại trong file mẫu (Khuyên nhập — giúp giống mẫu nhất)
+                </label>
+                <input
+                  type="text"
+                  placeholder="Để trống nếu muốn ChaoStudio AI tự nhận diện..."
+                  value={newProfileTranscript}
+                  onChange={(e) => setNewProfileTranscript(e.target.value)}
+                  className="control-input"
+                  style={{ fontSize: '0.83rem' }}
+                />
+              </div>
 
-          <label
-            className="toggle-row"
-            style={{
-              justifyContent: 'flex-start',
-              alignItems: 'flex-start',
-              gap: '0.55rem',
-              padding: '0.55rem 0.72rem',
-              background: voiceConsent ? 'var(--cs-success-surface)' : 'var(--cs-well-bg)',
-              borderColor: voiceConsent ? 'var(--cs-success)' : 'var(--cs-border-control)',
-            }}
-          >
-            <input
-              type="checkbox"
-              checked={Boolean(voiceConsent)}
-              onChange={(e) => setVoiceConsent?.(e.target.checked)}
-              style={{ width: '16px', height: '16px', accentColor: 'var(--cs-success)', flexShrink: 0, marginTop: '2px' }}
-            />
-            <span style={{ fontSize: '0.75rem', color: 'var(--cs-text-muted)', lineHeight: 1.45 }}>
-              Tôi xác nhận có quyền sử dụng hợp pháp giọng mẫu này (theo Nghị định 13/2023/NĐ-CP) và chịu trách nhiệm trước pháp luật.
-            </span>
-          </label>
+              <label
+                className="toggle-row"
+                style={{
+                  justifyContent: 'flex-start',
+                  alignItems: 'flex-start',
+                  gap: '0.55rem',
+                  padding: '0.55rem 0.72rem',
+                  background: voiceConsent ? 'var(--cs-success-surface)' : 'var(--cs-well-bg)',
+                  borderColor: voiceConsent ? 'var(--cs-success)' : 'var(--cs-border-control)',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={Boolean(voiceConsent)}
+                  onChange={(e) => setVoiceConsent?.(e.target.checked)}
+                  style={{ width: '16px', height: '16px', accentColor: 'var(--cs-success)', flexShrink: 0, marginTop: '2px' }}
+                />
+                <span style={{ fontSize: '0.75rem', color: 'var(--cs-text-muted)', lineHeight: 1.45 }}>
+                  Tôi xác nhận có quyền sử dụng hợp pháp giọng mẫu này (theo Nghị định 13/2023/NĐ-CP) và chịu trách nhiệm trước pháp luật.
+                </span>
+              </label>
 
-          {file && (
-            <button
-              type="button"
-              onClick={onSaveNewProfile}
-              disabled={isSavingSample || !voiceConsent}
-              className="btn-generate"
-              style={{ minHeight: '44px', fontSize: '0.88rem' }}
-              title={!voiceConsent ? 'Vui lòng tích xác nhận quyền sử dụng giọng mẫu ở trên' : undefined}
-            >
-              {isSavingSample ? <Loader2 size={15} className="loader" /> : <Save size={15} />}
-              <span>Lưu mẫu vào Kho Giọng &ldquo;{newProfileName || 'Mới'}&rdquo;</span>
-            </button>
+              {file && (
+                <button
+                  type="button"
+                  onClick={onSaveNewProfile}
+                  disabled={isSavingSample || !voiceConsent}
+                  className="btn-generate"
+                  style={{ minHeight: '44px', fontSize: '0.88rem' }}
+                  title={!voiceConsent ? 'Vui lòng tích xác nhận quyền sử dụng giọng mẫu ở trên' : undefined}
+                >
+                  {isSavingSample ? <Loader2 size={15} className="loader" /> : <Save size={15} />}
+                  <span>Lưu mẫu vào Kho Giọng &ldquo;{newProfileName || 'Mới'}&rdquo;</span>
+                </button>
+              )}
+            </>
           )}
         </div>
       )}

@@ -34,6 +34,9 @@ import {
   Film,
   StopCircle,
   Keyboard,
+  Save,
+  FolderOpen,
+  ShieldAlert,
 } from 'lucide-react';
 
 import { ChaoMascot, ChaoIcon } from '../components/brand';
@@ -143,6 +146,15 @@ export default function VoiceStudio() {
   const [isTranscribingAudio, setIsTranscribingAudio] = useState(false);
   const [transcribeError, setTranscribeError] = useState('');
   const [transcribedResult, setTranscribedResult] = useState(null);
+  const [showDraftsDrawer, setShowDraftsDrawer] = useState(false);
+  const [draftsList, setDraftsList] = useState([]);
+  const [draftTitleInput, setDraftTitleInput] = useState('');
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [scanReport, setScanReport] = useState(null);
+  const [isScanningText, setIsScanningText] = useState(false);
+  const [singleTakesSession, setSingleTakesSession] = useState(null);
+  const [isGeneratingSingleTakes, setIsGeneratingSingleTakes] = useState(false);
+  const [applyingSingleTakeIdx, setApplyingSingleTakeIdx] = useState(-1);
   const [currentJob, setCurrentJob] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
@@ -864,23 +876,185 @@ export default function VoiceStudio() {
     const chosen = e.target.files?.[0];
     e.target.value = '';
     if (!chosen) return;
+    setStudioNotice('');
     try {
-      const content = (await chosen.text()).replace(/^\uFEFF/, '');
-      if (!content.trim()) return;
-      const isSrt =
-        chosen.name.toLowerCase().endsWith('.srt') ||
-        /\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}\s*-->\s*\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}/.test(content);
-      setText(content);
-      if (isSrt) {
-        setScriptMode('srt');
-      } else if (/^\s*\[[^[\]]+\]\s*[:：]/m.test(content)) {
-        setScriptMode('dialogue');
-      } else if (content.split(/\r?\n/).filter((l) => l.trim()).length > 1) {
-        setScriptMode('batch');
+      const fd = new FormData();
+      fd.append('file', chosen);
+      const res = await apiFetch('/api/text/import-document', {
+        method: 'POST',
+        body: fd,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || 'Không thể đọc tệp kịch bản vừa chọn.');
+      }
+      if (data.script_text) {
+        setText(data.script_text);
+        if (data.suggested_mode) {
+          setScriptMode(data.suggested_mode);
+        }
+        setScanReport(null);
+      }
+    } catch (err) {
+      setStudioNotice(err.message || 'Không thể đọc nội dung tệp kịch bản vừa chọn.');
+    }
+  };
+
+  const handleToggleDraftsDrawer = async () => {
+    const nextOpen = !showDraftsDrawer;
+    setShowDraftsDrawer(nextOpen);
+    if (nextOpen) {
+      try {
+        const res = await apiFetch('/api/drafts');
+        if (res.ok) {
+          const data = await res.json();
+          setDraftsList(Array.isArray(data.drafts) ? data.drafts : []);
+        }
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const handleSaveCurrentDraft = async () => {
+    if (!text.trim() || savingDraft) return;
+    setSavingDraft(true);
+    try {
+      const res = await apiFetch('/api/drafts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: draftTitleInput.trim(),
+          script_text: text,
+          script_mode: scriptMode,
+          selected_profile: selectedProfile,
+          selected_emotion: selectedEmotion,
+          speed,
+          voice_fx: voiceFx,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Lưu nháp thất bại');
+      setDraftsList(Array.isArray(data.drafts) ? data.drafts : []);
+      setDraftTitleInput('');
+    } catch (err) {
+      setStudioNotice(err.message || 'Không thể lưu bản nháp.');
+    } finally {
+      setSavingDraft(false);
+    }
+  };
+
+  const handleLoadSavedDraft = (draft) => {
+    if (!draft) return;
+    setText(draft.script_text || '');
+    if (draft.script_mode) setScriptMode(draft.script_mode);
+    if (draft.selected_profile && profiles[draft.selected_profile]) {
+      setSelectedProfile(draft.selected_profile);
+    }
+    if (draft.selected_emotion) setSelectedEmotion(draft.selected_emotion);
+    if (typeof draft.speed === 'number') setSpeed(draft.speed);
+    if (draft.voice_fx) setVoiceFx(draft.voice_fx);
+    setShowDraftsDrawer(false);
+    setScanReport(null);
+  };
+
+  const handleDeleteSavedDraft = async (draftId) => {
+    try {
+      const res = await apiFetch(`/api/drafts/${encodeURIComponent(draftId)}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && Array.isArray(data.drafts)) {
+        setDraftsList(data.drafts);
       }
     } catch {
-      setStudioNotice('Không thể đọc nội dung tệp văn bản vừa chọn.');
+      // ignore
     }
+  };
+
+  const handleScanScriptSafety = async () => {
+    if (!text.trim() || isScanningText) return;
+    setIsScanningText(true);
+    setStudioNotice('');
+    try {
+      const res = await apiFetch('/api/content-filters/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Không thể quét nội dung kịch bản.');
+      setScanReport(data);
+    } catch (err) {
+      setStudioNotice(err.message || 'Lỗi khi quét từ nhạy cảm.');
+    } finally {
+      setIsScanningText(false);
+    }
+  };
+
+  const handleGenerateSingleThreeTakes = async () => {
+    const targetTxt = (currentDisplay?.textLine || text || '').trim();
+    const sp = selectedProfile || profileKeys[0] || '';
+    if (!targetTxt || !sp || isGeneratingSingleTakes || isJobRunning) return;
+    setIsGeneratingSingleTakes(true);
+    setStudioNotice('');
+    try {
+      const res = await apiFetch('/api/takes/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: targetTxt,
+          sample_name: sp,
+          emotion: selectedEmotion || 'normal',
+          speed,
+          voice_fx: voiceFx,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Không thể tạo 3 biến thể diễn xuất.');
+      setSingleTakesSession(data);
+    } catch (err) {
+      setStudioNotice(err.message || 'Lỗi khi tạo 3 biến thể.');
+    } finally {
+      setIsGeneratingSingleTakes(false);
+    }
+  };
+
+  const handleApplySingleTake = async (takeIdx) => {
+    if (!currentDisplay?.jobId || !singleTakesSession?.session_id || applyingSingleTakeIdx >= 0) return;
+    setApplyingSingleTakeIdx(takeIdx);
+    try {
+      for (const k of Array.from(analyzedCacheRef.current.keys())) {
+        if (k.includes(currentDisplay.jobId)) {
+          analyzedCacheRef.current.delete(k);
+        }
+      }
+      const res = await apiFetch(`/api/jobs/${currentDisplay.jobId}/items/0/apply-take`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          session_id: singleTakesSession.session_id,
+          take_index: takeIdx,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Không thể áp dụng biến thể đã chọn.');
+      setSingleTakesSession(null);
+      if (data.job) {
+        await hydrateFromJob(data.job);
+      }
+    } catch (err) {
+      setStudioNotice(err.message || 'Lỗi áp dụng biến thể.');
+    } finally {
+      setApplyingSingleTakeIdx(-1);
+    }
+  };
+
+  const handleBatchTakeApplied = async (updatedJob, itemIndex) => {
+    for (const k of Array.from(analyzedCacheRef.current.keys())) {
+      if (k.includes(`/items/${itemIndex}/audio`) || k.includes('/master-audio')) {
+        analyzedCacheRef.current.delete(k);
+      }
+    }
+    await hydrateFromJob(updatedJob);
   };
 
   const handleAutoSplitLongStory = async () => {
@@ -1299,19 +1473,57 @@ export default function VoiceStudio() {
                   disabled={isJobRunning}
                   className="btn-secondary"
                   style={{ padding: '0.3rem 0.65rem', minHeight: '34px', fontSize: '0.76rem' }}
-                  title="Tải file phụ đề .SRT hoặc file văn bản .TXT"
+                  title="Tải kịch bản trực tiếp từ file Word (.DOCX), bảng Excel (.XLSX/.CSV), phụ đề .SRT hoặc .TXT"
                 >
                   <ChaoIcon name="text-import" width={15} decorative />
-                  <span>Nhập .SRT / .TXT</span>
+                  <span>Nhập Word / Excel / SRT</span>
                 </button>
 
                 <input
                   ref={scriptFileInputRef}
                   type="file"
-                  accept=".srt,.txt,.vtt"
+                  accept=".docx,.xlsx,.csv,.tsv,.srt,.txt,.vtt"
                   style={{ display: 'none' }}
                   onChange={handleImportScriptFile}
                 />
+
+                <button
+                  type="button"
+                  onClick={handleToggleDraftsDrawer}
+                  disabled={isJobRunning}
+                  className="btn-secondary"
+                  style={{
+                    padding: '0.3rem 0.65rem',
+                    minHeight: '34px',
+                    fontSize: '0.76rem',
+                    borderColor: showDraftsDrawer ? 'var(--cs-primary)' : undefined,
+                    background: showDraftsDrawer ? 'var(--cs-primary-soft)' : undefined,
+                    color: showDraftsDrawer ? 'var(--cs-primary-ink)' : undefined,
+                  }}
+                  title="Lưu kịch bản đang làm dở hoặc mở lại các bản nháp dự án trước đó"
+                >
+                  <FolderOpen size={14} />
+                  <span>Nháp dự án</span>
+                </button>
+
+                {text.trim().length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleScanScriptSafety}
+                    disabled={isScanningText || isJobRunning}
+                    className="btn-secondary"
+                    style={{
+                      padding: '0.3rem 0.65rem',
+                      minHeight: '34px',
+                      fontSize: '0.76rem',
+                      color: 'var(--cs-primary-ink)',
+                    }}
+                    title="Quét nhanh các từ dễ bị bóp tương tác TikTok/YouTube/FB và kiểm tra chống lừa đảo"
+                  >
+                    {isScanningText ? <Loader2 size={13} className="loader" /> : <ShieldAlert size={14} />}
+                    <span>Quét Từ Nhạy Cảm</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -1435,6 +1647,190 @@ export default function VoiceStudio() {
                 )}
               </div>
             </div>
+
+            {/* Ngăn Quản lý Nháp Dự Án Kịch Bản */}
+            {showDraftsDrawer && (
+              <div
+                className="sub-drawer"
+                style={{
+                  marginBottom: '0.65rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.52rem',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                  <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--cs-text)' }}>
+                    Kho Bản Nháp Dự Án ({draftsList.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowDraftsDrawer(false)}
+                    className="tag-pill"
+                    style={{ padding: '0.16rem 0.42rem' }}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+
+                <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  <input
+                    type="text"
+                    value={draftTitleInput}
+                    onChange={(e) => setDraftTitleInput(e.target.value)}
+                    placeholder="Đặt tên bản nháp (VD: Tập 5 Review Phim Cổ Trang)..."
+                    className="control-input"
+                    style={{ flex: '1 1 210px', minHeight: '36px', fontSize: '0.8rem', background: 'var(--cs-card-bg)' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveCurrentDraft}
+                    disabled={savingDraft || !text.trim()}
+                    className="btn-generate"
+                    style={{ width: 'auto', minHeight: '36px', padding: '0 0.9rem', fontSize: '0.78rem' }}
+                  >
+                    {savingDraft ? <Loader2 size={13} className="loader" /> : <Save size={13} />}
+                    <span>Lưu nháp hiện tại</span>
+                  </button>
+                </div>
+
+                {draftsList.length === 0 ? (
+                  <span style={{ fontSize: '0.76rem', color: 'var(--cs-text-muted)' }}>
+                    Chưa có bản nháp nào được lưu. Nhập kịch bản rồi bấm &ldquo;Lưu nháp hiện tại&rdquo; để hôm sau mở làm tiếp ngay.
+                  </span>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.38rem', maxHeight: '175px', overflowY: 'auto' }}>
+                    {draftsList.map((dr) => (
+                      <div
+                        key={dr.id}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          flexWrap: 'wrap',
+                          gap: '0.45rem',
+                          padding: '0.44rem 0.65rem',
+                          borderRadius: '9px',
+                          background: 'var(--cs-card-bg)',
+                          border: '1px solid var(--cs-border)',
+                        }}
+                      >
+                        <div style={{ minWidth: 0, flex: '1 1 200px' }}>
+                          <strong style={{ fontSize: '0.79rem', color: 'var(--cs-text)', display: 'block' }}>
+                            {dr.title}
+                          </strong>
+                          <span style={{ fontSize: '0.71rem', color: 'var(--cs-text-muted)' }}>
+                            {dr.line_count} dòng • {dr.char_count} ký tự • {dr.updated_date_vn}
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', gap: '0.35rem' }}>
+                          <button
+                            type="button"
+                            onClick={() => handleLoadSavedDraft(dr)}
+                            className="btn-secondary"
+                            style={{ minHeight: '29px', padding: '0 0.58rem', fontSize: '0.73rem', borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
+                          >
+                            Mở lại
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSavedDraft(dr.id)}
+                            className="btn-secondary"
+                            style={{ minHeight: '29px', padding: '0 0.42rem', color: 'var(--cs-error)' }}
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Kết quả Quét Từ Nhạy Cảm Nền Tảng & Kiểm Tra Lừa Đảo */}
+            {scanReport && (
+              <div
+                className="sub-drawer"
+                style={{
+                  marginBottom: '0.65rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.48rem',
+                  background: scanReport.anti_scam_blocked
+                    ? 'var(--cs-error-surface, var(--cs-well-bg))'
+                    : scanReport.total_safe_word_hits > 0
+                      ? 'var(--cs-warning-surface)'
+                      : 'var(--cs-success-surface)',
+                  borderColor: scanReport.anti_scam_blocked
+                    ? 'var(--cs-error)'
+                    : scanReport.total_safe_word_hits > 0
+                      ? 'color-mix(in srgb, var(--cs-warning) 48%, var(--cs-border))'
+                      : 'color-mix(in srgb, var(--cs-success) 45%, var(--cs-border))',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  <strong
+                    style={{
+                      fontSize: '0.79rem',
+                      color: scanReport.anti_scam_blocked
+                        ? 'var(--cs-error)'
+                        : scanReport.total_safe_word_hits > 0
+                          ? 'var(--cs-warning)'
+                          : 'var(--cs-success)',
+                    }}
+                  >
+                    {scanReport.anti_scam_blocked
+                      ? `⛔ Phát hiện dấu hiệu kịch bản Lừa đảo / Giả mạo (${scanReport.scam_matches.join(', ')})`
+                      : scanReport.total_safe_word_hits > 0
+                        ? `⚠ Phát hiện ${scanReport.total_safe_word_hits} từ nhạy cảm dễ bị bóp tương tác TikTok / YouTube / FB`
+                        : '✓ Kịch bản an toàn! Không phát hiện từ nhạy cảm nền tảng hay dấu hiệu lừa đảo.'}
+                  </strong>
+                  <button
+                    type="button"
+                    onClick={() => setScanReport(null)}
+                    className="tag-pill"
+                    style={{ padding: '0.14rem 0.38rem' }}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+
+                {scanReport.safe_word_matches?.length > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.32rem' }}>
+                      {scanReport.safe_word_matches.map((m) => (
+                        <span
+                          key={`${m.group}-${m.term}`}
+                          className="tag-pill"
+                          style={{ cursor: 'default', background: 'var(--cs-card-bg)', fontSize: '0.72rem' }}
+                        >
+                          <strong style={{ color: 'var(--cs-warning)' }}>{m.term}</strong>
+                          <span>&rarr;</span>
+                          <strong style={{ color: 'var(--cs-success)' }}>{m.replacement}</strong>
+                          <span>({m.count})</span>
+                        </span>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (scanReport.suggested_clean_text) {
+                          setText(scanReport.suggested_clean_text);
+                        }
+                        setScanReport(null);
+                      }}
+                      className="btn-generate"
+                      style={{ width: 'auto', minHeight: '32px', padding: '0 0.8rem', fontSize: '0.75rem' }}
+                    >
+                      <Check size={12} />
+                      <span>Đổi sang từ nói giảm an toàn (1 chạm)</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Ngăn Tách Lời Từ Audio / Video (Thu gọn mặc định, mở khi bấm nút) */}
             {showAudioTranscriber && (
@@ -2013,10 +2409,25 @@ export default function VoiceStudio() {
                         href={buildApiUrl(`/api/jobs/${currentJob.job_id}/srt`)}
                         className="btn-secondary"
                         style={{ padding: '0.32rem 0.65rem', minHeight: '34px', fontSize: '0.75rem' }}
-                        title="Tải file phụ đề chuẩn .SRT cho Premiere / CapCut"
+                        title="Tải file phụ đề chuẩn .SRT từng câu cho Premiere / CapCut"
                       >
                         <FileText size={13} />
                         <span>.SRT</span>
+                      </a>
+
+                      <a
+                        href={buildApiUrl(`/api/jobs/${currentJob.job_id}/srt?style=short`)}
+                        className="btn-secondary"
+                        style={{
+                          padding: '0.32rem 0.65rem',
+                          minHeight: '34px',
+                          fontSize: '0.75rem',
+                          color: 'var(--cs-primary-ink)',
+                        }}
+                        title="Tải phụ đề .SRT nhịp ngắn 3–5 chữ/dòng nhảy chữ đẹp chuẩn video dọc TikTok / Reels / Shorts"
+                      >
+                        <FileText size={13} />
+                        <span>.SRT TikTok</span>
                       </a>
 
                       <a
@@ -2029,11 +2440,23 @@ export default function VoiceStudio() {
                           borderColor: 'var(--cs-primary)',
                           color: 'var(--cs-primary-ink)',
                         }}
-                        title="Tải gói ZIP gồm File Master + Phụ đề .SRT + Toàn bộ file .WAV"
+                        title="Tải gói ZIP gồm File Master + Phụ đề chuẩn & TikTok .SRT + Toàn bộ file .WAV"
                       >
                         <DownloadCloud size={14} />
                         <span>ZIP (WAV)</span>
                       </a>
+
+                      {isDialogueJob && (
+                        <a
+                          href={buildApiUrl(`/api/jobs/${currentJob.job_id}/zip?format=wav&by_speaker=true`)}
+                          className="btn-secondary"
+                          style={{ padding: '0.32rem 0.68rem', minHeight: '34px', fontSize: '0.75rem' }}
+                          title="Tải gói ZIP phân chia thư mục riêng cho từng Nhân vật để kéo tách Track trong Premiere / CapCut PC"
+                        >
+                          <Users size={13} />
+                          <span>ZIP Tách Vai</span>
+                        </a>
+                      )}
 
                       <a
                         href={buildApiUrl(`/api/jobs/${currentJob.job_id}/zip?format=mp3`)}
@@ -2141,11 +2564,13 @@ export default function VoiceStudio() {
                     index={idx}
                     item={item}
                     availableSpeakers={profileKeys}
+                    defaultSpeaker={selectedProfile}
                     showSpeakerBadge={Boolean(isDialogueJob || item.has_speaker_tag)}
                     isSelected={activeTab === 'cloned' && clonedInspect?.sourceKey === item.sourceKey}
                     playTrigger={autoPlayBatchIdx === idx ? playSeqTick : 0}
                     isJobBusy={isJobRunning}
                     onRetrySingle={handleRetrySingleItem}
+                    onTakeApplied={handleBatchTakeApplied}
                     onProgressUpdate={(ratio) => setPlayProgress(ratio)}
                     onAudioEnded={() => handleBatchItemEnded(idx)}
                     onSelectInspect={(chosen) => {
@@ -2349,11 +2774,32 @@ export default function VoiceStudio() {
                             <a
                               href={buildApiUrl(`/api/jobs/${currentDisplay.jobId}/srt`)}
                               className="btn-secondary"
-                              title="Tải phụ đề .SRT"
+                              title="Tải phụ đề .SRT chuẩn"
                             >
                               <FileText size={14} />
                               <span>.SRT</span>
                             </a>
+
+                            <a
+                              href={buildApiUrl(`/api/jobs/${currentDisplay.jobId}/srt?style=short`)}
+                              className="btn-secondary"
+                              title="Tải phụ đề .SRT nhịp ngắn 3–5 từ cho TikTok / Shorts"
+                            >
+                              <FileText size={14} />
+                              <span>.SRT TikTok</span>
+                            </a>
+
+                            <button
+                              type="button"
+                              onClick={handleGenerateSingleThreeTakes}
+                              disabled={isGeneratingSingleTakes || isJobRunning}
+                              className="btn-secondary"
+                              style={{ color: 'var(--cs-primary-ink)', borderColor: 'var(--cs-primary)' }}
+                              title="Đạo diễn chọn Take: Tạo 3 biến thể nhấn nhá tự nhiên khác nhau để chọn bản ưng nhất"
+                            >
+                              {isGeneratingSingleTakes ? <Loader2 size={14} className="loader" /> : <Sparkles size={14} />}
+                              <span>3 Biến thể</span>
+                            </button>
                           </>
                         )}
                       </div>
@@ -2365,6 +2811,57 @@ export default function VoiceStudio() {
                       onProgress={(ratio) => setPlayProgress(ratio)}
                       onEnded={() => setPlayProgress(0)}
                     />
+
+                    {activeTab === 'cloned' && singleTakesSession?.takes?.length > 0 && (
+                      <div className="sub-drawer" style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <strong style={{ fontSize: '0.78rem', color: 'var(--cs-primary-ink)' }}>
+                            Đạo Diễn Chọn Take — Nghe & chốt biến thể hay nhất:
+                          </strong>
+                          <button
+                            type="button"
+                            onClick={() => setSingleTakesSession(null)}
+                            className="tag-pill"
+                            style={{ padding: '0.14rem 0.38rem' }}
+                          >
+                            <X size={12} />
+                          </button>
+                        </div>
+                        {singleTakesSession.takes.map((tk) => (
+                          <div
+                            key={tk.take_index}
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              flexWrap: 'wrap',
+                              gap: '0.45rem',
+                              padding: '0.42rem 0.62rem',
+                              borderRadius: '9px',
+                              background: 'var(--cs-card-bg)',
+                              border: '1px solid var(--cs-border)',
+                            }}
+                          >
+                            <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+                              <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--cs-text)', marginBottom: '0.2rem' }}>
+                                {tk.label} ({tk.duration_sec}s)
+                              </div>
+                              <OceanAudioPlayer src={buildApiUrl(tk.audio_url)} compact />
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleApplySingleTake(tk.take_index)}
+                              disabled={applyingSingleTakeIdx >= 0}
+                              className="btn-generate"
+                              style={{ width: 'auto', minHeight: '32px', padding: '0 0.75rem', fontSize: '0.75rem' }}
+                            >
+                              {applyingSingleTakeIdx === tk.take_index ? <Loader2 size={12} className="loader" /> : <Check size={12} />}
+                              <span>Chốt bản này</span>
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
 

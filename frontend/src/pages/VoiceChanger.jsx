@@ -1174,6 +1174,15 @@ export default function VoiceChanger() {
                         <span>.SRT</span>
                       </a>
 
+                      <a
+                        href={buildApiUrl(`/api/jobs/${activeJob.job_id}/srt?style=short`)}
+                        className="btn-secondary"
+                        title="Tải phụ đề .SRT nhịp ngắn 3–5 chữ cho video dọc TikTok / Shorts"
+                      >
+                        <FileText size={14} />
+                        <span>.SRT TikTok</span>
+                      </a>
+
                       {totalCount > 1 && (
                         <a
                           href={buildApiUrl(`/api/jobs/${activeJob.job_id}/zip?format=wav`)}

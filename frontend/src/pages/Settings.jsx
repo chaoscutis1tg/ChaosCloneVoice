@@ -29,6 +29,8 @@ import {
   Upload,
   Archive,
   Loader2,
+  ShieldAlert,
+  Filter,
 } from 'lucide-react';
 import { ChaoIcon } from '../components/brand';
 import { chaoAsset } from '../components/brand/assetPaths';
@@ -71,6 +73,26 @@ export default function Settings() {
   const [backupFeedback, setBackupFeedback] = useState('');
   const backupFileInputRef = useRef(null);
 
+  const [filterCfg, setFilterCfg] = useState({
+    anti_scam_enabled: true,
+    anti_scam_locked_by_key: false,
+    safe_word_mode: 'warn_suggest',
+    groups: {
+      tiktok_youtube: true,
+      violence_blood: true,
+      gambling_finance: true,
+      custom: true,
+    },
+    rules: [],
+    group_labels: {},
+  });
+  const [filterLoading, setFilterLoading] = useState(true);
+  const [filterSaving, setFilterSaving] = useState(false);
+  const [filterSavedDone, setFilterSavedDone] = useState(false);
+  const [newRuleGroup, setNewRuleGroup] = useState('custom');
+  const [newRuleTerm, setNewRuleTerm] = useState('');
+  const [newRuleRep, setNewRuleRep] = useState('');
+
   const fetchStatusData = useCallback(async () => {
     try {
       const res = await apiFetch('/api/status');
@@ -112,6 +134,20 @@ export default function Settings() {
     };
     poll();
     loadDict();
+    const loadContentFilters = async () => {
+      try {
+        const res = await apiFetch('/api/content-filters');
+        if (active && res.ok) {
+          const cf = await res.json();
+          setFilterCfg((prev) => ({ ...prev, ...cf }));
+        }
+      } catch {
+        // ignore
+      } finally {
+        if (active) setFilterLoading(false);
+      }
+    };
+    loadContentFilters();
     const loadUpdateState = async () => {
       try {
         const res = await apiFetch('/api/system/update/check');
@@ -247,6 +283,71 @@ export default function Settings() {
     await persistPronunciationEntries(nextList);
   };
 
+  const persistContentFilters = async (patchPayload) => {
+    setFilterSaving(true);
+    setNoticeMsg('');
+    try {
+      const res = await apiFetch('/api/content-filters', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patchPayload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Lưu cấu hình bộ lọc thất bại');
+      setFilterCfg((prev) => ({ ...prev, ...data }));
+      setFilterSavedDone(true);
+      setTimeout(() => setFilterSavedDone(false), 2200);
+    } catch (err) {
+      setNoticeMsg(err.message || 'Không thể lưu cấu hình Bộ lọc nội dung.');
+    } finally {
+      setFilterSaving(false);
+    }
+  };
+
+  const handleAddFilterRule = async () => {
+    const term = newRuleTerm.trim();
+    const rep = newRuleGroup === 'anti_scam' ? '' : newRuleRep.trim();
+    if (!term || (newRuleGroup !== 'anti_scam' && !rep)) return;
+    const existing = Array.isArray(filterCfg.rules) ? filterCfg.rules : [];
+    const others = existing.filter(
+      (r) => !(r.group === newRuleGroup && String(r.term || '').toLowerCase() === term.toLowerCase())
+    );
+    const nextRules = [
+      { term, replacement: rep, group: newRuleGroup, enabled: true },
+      ...others,
+    ];
+    setNewRuleTerm('');
+    setNewRuleRep('');
+    await persistContentFilters({ rules: nextRules });
+  };
+
+  const handleToggleFilterRule = async (idx) => {
+    const existing = Array.isArray(filterCfg.rules) ? filterCfg.rules : [];
+    const nextRules = existing.map((r, i) => (i === idx ? { ...r, enabled: !r.enabled } : r));
+    await persistContentFilters({ rules: nextRules });
+  };
+
+  const handleDeleteFilterRule = async (idx) => {
+    const existing = Array.isArray(filterCfg.rules) ? filterCfg.rules : [];
+    const nextRules = existing.filter((_, i) => i !== idx);
+    await persistContentFilters({ rules: nextRules });
+  };
+
+  const handleResetContentFilters = async () => {
+    setFilterSaving(true);
+    try {
+      const res = await apiFetch('/api/content-filters/reset', { method: 'POST' });
+      if (res.ok) {
+        const data = await res.json();
+        setFilterCfg((prev) => ({ ...prev, ...data }));
+        setFilterSavedDone(true);
+        setTimeout(() => setFilterSavedDone(false), 2200);
+      }
+    } finally {
+      setFilterSaving(false);
+    }
+  };
+
   const handleRestoreBackupZip = async (e) => {
     const chosen = e.target.files?.[0];
     e.target.value = '';
@@ -275,6 +376,11 @@ export default function Settings() {
           const dData = await dRes.json();
           setDictEntries(Array.isArray(dData.entries) ? dData.entries : []);
         }
+        const cfRes = await apiFetch('/api/content-filters');
+        if (cfRes.ok) {
+          const cfData = await cfRes.json();
+          setFilterCfg((prev) => ({ ...prev, ...cfData }));
+        }
       } catch {
         // ignore
       }
@@ -299,7 +405,7 @@ export default function Settings() {
     status?.has_desktop_app && previewEdition !== 'web_lan' && (isDesktopSinglePc || status?.edition === 'publisher')
   );
   const dictStepNum = isDesktopSinglePc ? 2 : 3;
-  const prefsStepNum = isDesktopSinglePc ? 3 : 4;
+  const prefsStepNum = isDesktopSinglePc ? 4 : 5;
   const deviceLabel = status
     ? status.hardware_accelerated || status.acceleration_mode === 'gpu'
       ? `Card đồ họa rời: ${status.hardware_name || 'Đã bật tăng tốc'}`
@@ -834,6 +940,262 @@ export default function Settings() {
                     </button>
                   </div>
                 ))}
+              </div>
+            )}
+          </div>
+          {/* KHỐI CÀI ĐẶT BỘ LỌC TỪ NHẠY CẢM & CHẾ ĐỘ CHỐNG LỪA ĐẢO */}
+          <div className="studio-card">
+            <div className="section-header">
+              <div className="section-title">
+                <Filter size={17} style={{ color: 'var(--cs-primary-ink)' }} />
+                <span>{dictStepNum + 1}. Bộ Lọc Từ Nhạy Cảm & Chống Lừa Đảo</span>
+              </div>
+              {filterSavedDone && (
+                <span className="readonly-badge" style={{ textTransform: 'none', color: 'var(--cs-success)' }}>
+                  <Check size={11} />
+                  <span>Đã lưu bộ lọc</span>
+                </span>
+              )}
+            </div>
+
+            {filterLoading ? (
+              <div className="skeleton-shimmer" style={{ height: '90px' }} />
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.72rem' }}>
+                {/* Công tắc Chế độ Lọc Lừa Đảo / Giả Mạo */}
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: '0.6rem',
+                    padding: '0.68rem 0.85rem',
+                    borderRadius: '11px',
+                    background: filterCfg.anti_scam_enabled ? 'var(--cs-success-surface)' : 'var(--cs-warning-surface)',
+                    border: `1px solid ${
+                      filterCfg.anti_scam_enabled
+                        ? 'color-mix(in srgb, var(--cs-success) 42%, var(--cs-border))'
+                        : 'color-mix(in srgb, var(--cs-warning) 42%, var(--cs-border))'
+                    }`,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.55rem', flex: '1 1 230px', minWidth: 0 }}>
+                    <ShieldAlert
+                      size={18}
+                      style={{
+                        color: filterCfg.anti_scam_enabled ? 'var(--cs-success)' : 'var(--cs-warning)',
+                        flexShrink: 0,
+                        marginTop: '2px',
+                      }}
+                    />
+                    <div style={{ minWidth: 0 }}>
+                      <strong style={{ display: 'block', fontSize: '0.83rem', color: 'var(--cs-text)' }}>
+                        Chế độ Lọc Lừa Đảo & Giả Mạo ({filterCfg.anti_scam_enabled ? 'ĐANG BẬT' : 'ĐANG TẮT'})
+                      </strong>
+                      <span style={{ fontSize: '0.74rem', color: 'var(--cs-text-muted)', lineHeight: 1.45, display: 'block' }}>
+                        {filterCfg.anti_scam_locked_by_key
+                          ? 'Đã được khóa BẬT bắt buộc theo chính sách an toàn của License Key hiện tại.'
+                          : 'Tự động chặn tạo giọng khi kịch bản giả danh Công an, Tòa án, Ngân hàng ép chuyển tiền / đọc mã OTP. (Có thể tạm tắt khi lồng tiếng phim hình sự).'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.42rem', cursor: filterCfg.anti_scam_locked_by_key ? 'not-allowed' : 'pointer', fontSize: '0.78rem', fontWeight: 700 }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(filterCfg.anti_scam_enabled)}
+                      disabled={Boolean(filterCfg.anti_scam_locked_by_key) || filterSaving}
+                      onChange={(e) =>
+                        persistContentFilters({ anti_scam_enabled: e.target.checked })
+                      }
+                      style={{ width: '17px', height: '17px', accentColor: 'var(--cs-success)' }}
+                    />
+                    <span>{filterCfg.anti_scam_locked_by_key ? 'Khóa Bật' : filterCfg.anti_scam_enabled ? 'Bật chặn' : 'Tạm tắt'}</span>
+                  </label>
+                </div>
+
+                {/* Chế độ xử lý Từ Nhạy Cảm Nền Tảng */}
+                <div>
+                  <label className="field-label">Cách xử lý Từ nhạy cảm nền tảng (TikTok / YouTube / Facebook)</label>
+                  <select
+                    value={filterCfg.safe_word_mode || 'warn_suggest'}
+                    disabled={filterSaving}
+                    onChange={(e) => persistContentFilters({ safe_word_mode: e.target.value })}
+                    className="control-select"
+                  >
+                    <option value="warn_suggest">
+                      Cảnh báo & Gợi ý sửa 1 chạm khi bấm &ldquo;Quét Từ Nhạy Cảm&rdquo; (Khuyên dùng)
+                    </option>
+                    <option value="auto_replace">
+                      Tự động đổi sang từ nói giảm an toàn ngay khi bấm Tạo Giọng
+                    </option>
+                  </select>
+                </div>
+
+                {/* Bật / Tắt từng nhóm bộ lọc */}
+                <div className="responsive-2col" style={{ gap: '0.45rem' }}>
+                  {[
+                    { key: 'tiktok_youtube', label: 'TikTok / YouTube / FB' },
+                    { key: 'violence_blood', label: 'Bạo lực & Máu me' },
+                    { key: 'gambling_finance', label: 'Cờ bạc & Cá độ' },
+                    { key: 'custom', label: 'Từ nhạy cảm tự thêm' },
+                  ].map((grp) => (
+                    <label key={grp.key} className="toggle-row" style={{ padding: '0.46rem 0.68rem', fontSize: '0.78rem' }}>
+                      <span>{grp.label}</span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(filterCfg.groups?.[grp.key] ?? true)}
+                        disabled={filterSaving}
+                        onChange={(e) =>
+                          persistContentFilters({
+                            groups: { ...(filterCfg.groups || {}), [grp.key]: e.target.checked },
+                          })
+                        }
+                        style={{ width: '15px', height: '15px', accentColor: 'var(--cs-primary)' }}
+                      />
+                    </label>
+                  ))}
+                </div>
+
+                {/* Thêm từ lọc / từ nói giảm mới */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))',
+                    gap: '0.48rem',
+                    alignItems: 'end',
+                  }}
+                >
+                  <div>
+                    <label className="field-label">Loại bộ lọc</label>
+                    <select
+                      value={newRuleGroup}
+                      onChange={(e) => setNewRuleGroup(e.target.value)}
+                      className="control-select"
+                    >
+                      <option value="custom">Từ riêng tự thêm</option>
+                      <option value="tiktok_youtube">TikTok / YouTube</option>
+                      <option value="violence_blood">Bạo lực / Máu me</option>
+                      <option value="gambling_finance">Cờ bạc / Cá độ</option>
+                      <option value="anti_scam">Cụm từ Lừa đảo (Chặn)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="field-label">Từ / Cụm từ cần lọc</label>
+                    <input
+                      type="text"
+                      value={newRuleTerm}
+                      onChange={(e) => setNewRuleTerm(e.target.value)}
+                      placeholder={newRuleGroup === 'anti_scam' ? 'VD: đọc mã otp...' : 'VD: tự sát...'}
+                      className="control-input"
+                    />
+                  </div>
+
+                  {newRuleGroup !== 'anti_scam' && (
+                    <div>
+                      <label className="field-label">Từ nói giảm thay thế</label>
+                      <input
+                        type="text"
+                        value={newRuleRep}
+                        onChange={(e) => setNewRuleRep(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleAddFilterRule();
+                        }}
+                        placeholder="VD: tự vẫn..."
+                        className="control-input"
+                      />
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleAddFilterRule}
+                    disabled={
+                      filterSaving ||
+                      !newRuleTerm.trim() ||
+                      (newRuleGroup !== 'anti_scam' && !newRuleRep.trim())
+                    }
+                    className="btn-generate"
+                    style={{ minHeight: '40px', fontSize: '0.8rem' }}
+                  >
+                    <Plus size={14} />
+                    <span>Thêm vào bộ lọc</span>
+                  </button>
+                </div>
+
+                {/* Danh sách luật lọc hiện có */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.38rem', maxHeight: '215px', overflowY: 'auto' }}>
+                  {(filterCfg.rules || []).map((rule, rIdx) => {
+                    const isScamRule = rule.group === 'anti_scam';
+                    return (
+                      <div
+                        key={`${rule.group}-${rule.term}-${rIdx}`}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          flexWrap: 'wrap',
+                          gap: '0.45rem',
+                          padding: '0.42rem 0.68rem',
+                          borderRadius: '9px',
+                          background: rule.enabled ? 'var(--cs-well-bg)' : 'var(--cs-card-bg)',
+                          border: '1px solid var(--cs-border)',
+                          opacity: rule.enabled ? 1 : 0.62,
+                        }}
+                      >
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '0.48rem', cursor: 'pointer', flex: 1, minWidth: '170px', fontSize: '0.79rem' }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(rule.enabled)}
+                            onChange={() => handleToggleFilterRule(rIdx)}
+                            style={{ width: '14px', height: '14px', accentColor: 'var(--cs-primary)' }}
+                          />
+                          <strong style={{ color: isScamRule ? 'var(--cs-error)' : 'var(--cs-text)' }}>
+                            {rule.term}
+                          </strong>
+                          {isScamRule ? (
+                            <span className="readonly-badge" style={{ fontSize: '0.64rem', color: 'var(--cs-error)' }}>
+                              CHẶN LỪA ĐẢO
+                            </span>
+                          ) : (
+                            <>
+                              <span style={{ color: 'var(--cs-text-subtle)' }}>&rarr;</span>
+                              <span style={{ color: 'var(--cs-success)', fontWeight: 700 }}>
+                                &ldquo;{rule.replacement}&rdquo;
+                              </span>
+                            </>
+                          )}
+                        </label>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteFilterRule(rIdx)}
+                          disabled={filterSaving}
+                          className="btn-secondary"
+                          style={{ padding: '0.2rem 0.42rem', minHeight: '28px', color: 'var(--cs-error)' }}
+                          title="Xóa từ lọc này"
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    onClick={handleResetContentFilters}
+                    disabled={filterSaving}
+                    className="btn-secondary"
+                    style={{ fontSize: '0.75rem', minHeight: '34px' }}
+                  >
+                    <RotateCcw size={13} />
+                    <span>Khôi phục danh sách lọc mặc định</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>

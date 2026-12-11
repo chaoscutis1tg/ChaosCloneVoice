@@ -66,6 +66,7 @@ SIGNATURE_DOMAIN = b"ChaoStudio-Commercial-License-RSA2048-SHA256:"
 LEGAL_TERMS_VERSION = "2026.2"
 
 PLAN_LABELS = {
+    "demo": "Key Demo Chốt Khách (24 giờ)",
     "days_3": "Gói 3 Ngày",
     "trial": "Gói Dùng thử (7 ngày)",
     "monthly": "Gói 1 Tháng",
@@ -75,6 +76,7 @@ PLAN_LABELS = {
 }
 
 PLAN_DEFAULT_DAYS = {
+    "demo": 1,
     "days_3": 3,
     "trial": 7,
     "monthly": 30,
@@ -84,6 +86,7 @@ PLAN_DEFAULT_DAYS = {
 }
 
 PLAN_ALIASES = {
+    "demo_24h": "demo",
     "3d": "days_3",
     "3days": "days_3",
     "trial_3d": "days_3",
@@ -188,10 +191,11 @@ def _load_license_ledger_unlocked() -> Dict:
                 return {
                     "highest_seen_ts": float(data.get("highest_seen_ts") or 0.0),
                     "retired_keys": dict(data.get("retired_keys") or {}),
+                    "usage_counts": dict(data.get("usage_counts") or {}),
                 }
         except Exception:
             pass
-    return {"highest_seen_ts": 0.0, "retired_keys": {}}
+    return {"highest_seen_ts": 0.0, "retired_keys": {}, "usage_counts": {}}
 
 
 def _save_license_ledger_unlocked(ledger: Dict) -> None:
@@ -334,6 +338,9 @@ def issue_license_key(
     duration_days: Optional[int] = None,
     duration_seconds: Optional[int] = None,
     allowed_voices: Optional[List[str]] = None,
+    max_chars_per_job: Optional[int] = None,
+    max_renders: Optional[int] = None,
+    force_anti_scam: bool = False,
 ) -> Dict:
     """
     Cấp Mã Bản Quyền (`CHAO1...`) ký bằng Khóa Bí Mật RSA-2048.
@@ -403,6 +410,16 @@ def issue_license_key(
                     clean_voices.append(item_v[:80])
             voices_mode = "selected"
 
+    if max_chars_per_job is not None:
+        resolved_max_chars = max(0, min(50000, int(max_chars_per_job)))
+    else:
+        resolved_max_chars = 250 if plan_key == "demo" else 0
+
+    if max_renders is not None:
+        resolved_max_renders = max(0, min(100000, int(max_renders)))
+    else:
+        resolved_max_renders = 15 if plan_key == "demo" else 0
+
     payload_obj = {
         "h": norm_hwid,
         "c": clean_customer,
@@ -412,6 +429,13 @@ def issue_license_key(
         "e": exp_ts,
         "v": clean_voices,
     }
+    if resolved_max_chars > 0:
+        payload_obj["mc"] = resolved_max_chars
+    if resolved_max_renders > 0:
+        payload_obj["mr"] = resolved_max_renders
+    if force_anti_scam:
+        payload_obj["fas"] = 1
+
     raw_json_bytes = json.dumps(payload_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     payload_bytes = zlib.compress(raw_json_bytes, level=9) if len(raw_json_bytes) > 320 else raw_json_bytes
     block_int = int.from_bytes(_build_pkcs1_digest_block(payload_bytes), "big")
@@ -431,6 +455,9 @@ def issue_license_key(
         "scope_label": SCOPE_LABELS[scope_key],
         "allowed_voices_mode": voices_mode,
         "allowed_voices": [] if voices_mode == "all" else clean_voices,
+        "max_chars_per_job": resolved_max_chars,
+        "max_renders": resolved_max_renders,
+        "force_anti_scam": bool(force_anti_scam),
         "issued_at": now_ts,
         "expires_at": exp_ts,
         "duration_days": days,
@@ -567,6 +594,7 @@ def verify_license_key(
         ledger = _load_license_ledger_unlocked()
         highest_seen = float(ledger.get("highest_seen_ts") or 0.0)
         retired_entry = (ledger.get("retired_keys") or {}).get(full_hash)
+        renders_used = int((ledger.get("usage_counts") or {}).get(full_hash) or 0)
 
     # Bảo vệ chống lùi đồng hồ hệ thống (so sánh với cả mốc issued_ts, last_seen_ts và highest_seen_ts)
     ref_floor = max(issued_ts, float(last_seen_ts or 0.0), highest_seen)
@@ -657,6 +685,11 @@ def verify_license_key(
         allowed_voices_mode = "all"
         allowed_voices_list = []
 
+    max_chars_val = max(0, int(payload.get("mc") or 0))
+    max_renders_val = max(0, int(payload.get("mr") or 0))
+    force_anti_scam_val = bool(payload.get("fas"))
+    renders_rem = max(0, max_renders_val - renders_used) if max_renders_val > 0 else -1
+
     return {
         "valid": True,
         "state": "active",
@@ -673,6 +706,11 @@ def verify_license_key(
         "scope_label": SCOPE_LABELS[scope_key],
         "allowed_voices_mode": allowed_voices_mode,
         "allowed_voices": allowed_voices_list,
+        "max_chars_per_job": max_chars_val,
+        "max_renders": max_renders_val,
+        "renders_used": renders_used,
+        "renders_remaining": renders_rem,
+        "force_anti_scam": force_anti_scam_val,
         "issued_at": int(issued_ts),
         "expires_at": exp_ts,
         "expires_date_vn": exp_date_vn,
@@ -1077,6 +1115,80 @@ def require_commercial_access() -> None:
             status_code=403,
             detail=f"Vui lòng xác nhận đồng ý Điều khoản Pháp lý & Quy định sử dụng giọng nói của {BRAND_NAME}.",
         )
+
+
+def _measure_spoken_characters(raw_text: str) -> int:
+    """Đếm số ký tự lời thoại thực tế (bỏ qua dòng mốc giờ .SRT và thẻ tên nhân vật `[Vai]:`)."""
+    lines = []
+    for ln in str(raw_text or "").splitlines():
+        s = ln.strip()
+        if not s or re.fullmatch(r"\d+", s):
+            continue
+        if "-->" in s and re.search(r"\d{1,2}:\d{2}:\d{2}", s):
+            continue
+        s = re.sub(r"^\s*\[[^\[\]\n]{1,70}\]\s*[:：]\s*", "", s)
+        if s:
+            lines.append(s)
+    return len(" ".join(lines).strip())
+
+
+def check_and_consume_license_quota(raw_text: str, consume_renders: int = 1) -> Dict:
+    """
+    Kiểm tra và trừ hạn mức của gói Key Demo (nếu Key có giới hạn `max_chars_per_job` hoặc `max_renders`).
+    Các gói thương mại chính thức (`max_chars_per_job == 0` và `max_renders == 0`) đi qua tức thì không giới hạn.
+    """
+    with _LICENSE_LOCK:
+        lic = get_license_status()
+        max_chars = int(lic.get("max_chars_per_job") or 0)
+        max_renders = int(lic.get("max_renders") or 0)
+        if max_chars <= 0 and max_renders <= 0:
+            return lic
+
+        contact = get_vendor_contact()
+        contact_hint = (
+            f" Liên hệ {contact.get('admin_name') or 'Admin'} ({contact.get('phone_zalo') or contact.get('contact_link') or ''})"
+            " để nâng cấp bản quyền chính thức không giới hạn!"
+        )
+
+        if max_chars > 0:
+            spoken_len = _measure_spoken_characters(raw_text)
+            if spoken_len > max_chars:
+                raise HTTPException(
+                    status_code=403,
+                    detail=(
+                        f"Key Demo dùng thử hiện tại giới hạn tối đa {max_chars} ký tự/lần tạo "
+                        f"(nội dung bạn nhập đang dài {spoken_len} ký tự). Hãy rút gọn câu thử hoặc{contact_hint}"
+                    ),
+                )
+
+        if max_renders > 0:
+            _, lic_path, _ = _resolve_edition_storage_unlocked()
+            raw_key = ""
+            if os.path.isfile(lic_path):
+                try:
+                    with open(lic_path, "r", encoding="utf-8") as f:
+                        raw_key = str((json.load(f) or {}).get("license_key") or "")
+                except Exception:
+                    raw_key = ""
+            full_hash, _ = _compute_key_hashes(raw_key)
+            if full_hash:
+                ledger = _load_license_ledger_unlocked()
+                usage_map = dict(ledger.get("usage_counts") or {})
+                used = int(usage_map.get(full_hash) or 0)
+                if used >= max_renders:
+                    raise HTTPException(
+                        status_code=403,
+                        detail=(
+                            f"Key Demo dùng thử đã hết lượt tạo miễn phí ({used}/{max_renders} lượt)."
+                            f"{contact_hint}"
+                        ),
+                    )
+                usage_map[full_hash] = used + max(1, int(consume_renders))
+                ledger["usage_counts"] = usage_map
+                _save_license_ledger_unlocked(ledger)
+                lic["renders_used"] = usage_map[full_hash]
+                lic["renders_remaining"] = max(0, max_renders - usage_map[full_hash])
+        return lic
 
 
 if __name__ == "__main__":

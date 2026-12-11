@@ -48,6 +48,8 @@ samples/.license*.json
 samples/.legal_consent*.json
 samples/.production_manifest.json
 samples/.seller_*.json
+samples/.studio_drafts.json
+samples/content_filters.json
 samples/vendor_contact.json
 backend/app/edition_mode.json
 production/
