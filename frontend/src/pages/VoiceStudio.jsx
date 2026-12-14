@@ -49,7 +49,7 @@ import {
   apiFetch,
   buildApiUrl,
   decodeMetricsHeader,
-  EMOTION_OPTIONS,
+  buildProfileEmotionOptions,
   LANGUAGE_OPTIONS,
   loadStudioPreferences,
 } from '../services/api';
@@ -829,10 +829,11 @@ export default function VoiceStudio() {
 
   const handleInsertDialogueRole = () => {
     if (!activeRoleSpeaker) return;
-    const emoObj = EMOTION_OPTIONS.find((e) => e.id === roleEmotion);
+    const roleOptions = buildProfileEmotionOptions(profiles[activeRoleSpeaker]);
+    const emoObj = roleOptions.find((e) => e.id === roleEmotion);
     const emoSuffix =
       roleEmotion && roleEmotion !== 'normal' && emoObj
-        ? ` | ${emoObj.shortLabel.toLowerCase()}`
+        ? ` | ${emoObj.shortLabel}`
         : '';
     const prefix = `[${activeRoleSpeaker}${emoSuffix}]: `;
 
@@ -2772,12 +2773,12 @@ export default function VoiceStudio() {
                   value={roleEmotion}
                   onChange={(e) => setRoleEmotion(e.target.value)}
                   className="control-select"
-                  style={{ flex: '0 1 122px', minHeight: '34px', fontSize: '0.79rem', padding: '0 0.5rem', background: 'var(--cs-card-bg)' }}
-                  title="Chọn cảm xúc cho dòng thoại này"
+                  style={{ flex: '0 1 142px', minHeight: '34px', fontSize: '0.79rem', padding: '0 0.5rem', background: 'var(--cs-card-bg)' }}
+                  title="Chọn cảm xúc (bao gồm cả Tag cảm xúc riêng đã lưu) cho dòng thoại này"
                 >
-                  {EMOTION_OPTIONS.map((em) => (
+                  {buildProfileEmotionOptions(profiles[activeRoleSpeaker]).map((em) => (
                     <option key={em.id} value={em.id}>
-                      {em.shortLabel}
+                      {em.shortLabel}{em.hasDedicatedFile && em.id !== 'normal' ? ' ✓' : ''}
                     </option>
                   ))}
                 </select>

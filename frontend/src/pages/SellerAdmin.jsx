@@ -133,6 +133,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
   const [myHwid, setMyHwid] = useState(licenseInfo?.hwid || '');
   const [serverDeploymentMode, setServerDeploymentMode] = useState('web_lan');
   const [allVoices, setAllVoices] = useState([]);
+  const [voiceEmotionCounts, setVoiceEmotionCounts] = useState({});
   const [royaltyFreeVoices, setRoyaltyFreeVoices] = useState([]);
 
   // Form cấp Key (Tab 1)
@@ -232,6 +233,9 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         const voicesList = Array.isArray(data.voices) ? data.voices : [];
         const rfList = Array.isArray(data.royalty_free_voices) ? data.royalty_free_voices : [];
         setAllVoices(voicesList);
+        if (data.voice_emotion_counts && typeof data.voice_emotion_counts === 'object') {
+          setVoiceEmotionCounts(data.voice_emotion_counts);
+        }
         setRoyaltyFreeVoices(rfList);
         const defaultVoices = rfList.length > 0 ? rfList : voicesList.slice(0, 5);
         setKeyAllowedVoices((prev) => (prev.length > 0 ? prev : defaultVoices));
@@ -1570,6 +1574,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
               >
                 {filteredVoices.map((vName) => {
                   const picked = keyAllowedVoices.includes(vName);
+                  const emoCnt = voiceEmotionCounts[vName] || 1;
                   return (
                     <button
                       key={vName}
@@ -1585,9 +1590,15 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                         color: picked ? 'var(--cs-success)' : 'var(--cs-text-muted)',
                         fontWeight: picked ? 700 : 500,
                       }}
+                      title={
+                        emoCnt > 1
+                          ? `${vName} — Đã nhúng sẵn ${emoCnt} sắc thái cảm xúc đi kèm khi cấp Key`
+                          : vName
+                      }
                     >
                       {picked ? '✓ ' : ''}
                       {vName}
+                      {emoCnt > 1 ? ` (${emoCnt} sắc thái)` : ''}
                     </button>
                   );
                 })}

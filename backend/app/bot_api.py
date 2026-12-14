@@ -67,6 +67,7 @@ from .licensing import (
     require_feature_access,
 )
 from .network import get_lan_ipv4_list
+from .text_processor import resolve_profile_emotion_key
 from .updater import get_running_build_info
 
 bot_router = APIRouter(prefix="/api/v1", tags=["ChaoStudio Bot Integration API v1"])
@@ -634,11 +635,23 @@ def bot_api_list_voices(request: Request):
         if not isinstance(vdata, dict):
             continue
         emo_dict = vdata.get("emotions") or {}
+        raw_labels = vdata.get("emotion_labels") or {}
+        emo_labels_clean = {}
+        if isinstance(emo_dict, dict):
+            for ek in emo_dict.keys():
+                meta = raw_labels.get(ek) if isinstance(raw_labels, dict) else None
+                if isinstance(meta, dict) and meta.get("label"):
+                    emo_labels_clean[ek] = str(meta["label"])
+                elif ek in EMOTION_PROFILES:
+                    emo_labels_clean[ek] = str(EMOTION_PROFILES[ek]["label"])
+                else:
+                    emo_labels_clean[ek] = str(ek)
         voices_out.append(
             {
                 "name": vname,
                 "category": vdata.get("category") or "general",
                 "emotions": list(emo_dict.keys()) if isinstance(emo_dict, dict) else ["normal"],
+                "emotion_labels": emo_labels_clean,
                 "royalty_free": bool(vdata.get("royalty_free")),
                 "user_created": bool(vdata.get("user_created")),
             }
@@ -702,9 +715,11 @@ def bot_api_synthesize_direct_tts(payload: BotTtsRequestPayload, request: Reques
     filtered_text = enforce_and_filter_script_before_synthesis(clean_text, lic_status=lic)
     check_and_consume_license_quota(filtered_text, consume_renders=1)
 
-    emo_key = (payload.emotion or "normal").strip().lower()
-    if emo_key not in EMOTION_PROFILES:
-        emo_key = "normal"
+    emo_key = resolve_profile_emotion_key(
+        payload.emotion,
+        profile_entry=permitted.get(chosen_voice),
+        default_emotion="normal",
+    )
 
     fx_key = (payload.voice_fx or "clean").strip().lower()
     if fx_key not in VOICE_FX_PRESETS:
@@ -933,7 +948,11 @@ def bot_api_create_script_job(payload: BotJobCreatePayload, request: Request):
         is_batch=resolved_mode in ("batch", "dialogue", "srt"),
         script_mode=resolved_mode,
         sample_name=chosen_voice,
-        emotion=(payload.emotion or "normal").strip().lower(),
+        emotion=resolve_profile_emotion_key(
+            payload.emotion,
+            profile_entry=permitted.get(chosen_voice),
+            default_emotion="normal",
+        ),
         speed=float(payload.speed),
         temperature=float(payload.temperature),
         denoise=bool(payload.denoise),

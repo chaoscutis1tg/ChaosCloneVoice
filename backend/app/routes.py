@@ -49,6 +49,7 @@ from .config import (
     DEFAULT_APP_PORT,
     DEFAULT_SAMPLE_RATE,
     DESKTOP_EXE_FILE,
+    EMOTION_PROFILES,
     EXPORTS_DIR,
     FRONTEND_DIST_DIR,
     MAX_TRANSCRIBE_UPLOAD_BYTES,
@@ -559,6 +560,11 @@ def seller_management_info(request: Request):
         "hwid": get_machine_hwid(),
         "deployment_mode": get_deployment_mode(),
         "voices": list(profs.keys()),
+        "voice_emotion_counts": {
+            k: len((v.get("emotions") or {}))
+            for k, v in profs.items()
+            if isinstance(v, dict)
+        },
         "royalty_free_voices": [
             k for k, v in profs.items() if isinstance(v, dict) and v.get("royalty_free")
         ],
@@ -1121,6 +1127,7 @@ def export_user_studio_backup():
         export_profiles[pname] = {
             "emotions": clean_emos,
             "transcripts": dict(pdata.get("transcripts") or {}),
+            "emotion_labels": dict(pdata.get("emotion_labels") or {}),
             "category": str(pdata.get("category") or ""),
             "user_created": True,
         }
@@ -1285,9 +1292,15 @@ def restore_user_studio_backup(file: UploadFile = File(...)):
                             if tv and str(tv).strip():
                                 merged_tx[str(tk)] = str(tv).strip()
 
+                        merged_labels = dict(prev_entry.get("emotion_labels") or {})
+                        for lk, lv in (pdata.get("emotion_labels") or {}).items():
+                            if lk in merged_emos and isinstance(lv, dict):
+                                merged_labels[str(lk)] = dict(lv)
+
                         current_profs[target_name] = {
                             "emotions": merged_emos,
                             "transcripts": merged_tx,
+                            "emotion_labels": merged_labels,
                             "category": str(pdata.get("category") or prev_entry.get("category") or ""),
                             "user_created": True,
                             "consent_verified_at": int(time.time()),
@@ -2545,3 +2558,180 @@ def clone_voice_endpoint(
                 os.remove(ref_path)
             except OSError:
                 pass
+
+
+class EmotionForgeSavePayload(BaseModel):
+    take_id: str
+    save_mode: str = "attach_emotion"  # "attach_emotion" | "new_profile"
+    target_profile_name: str = ""
+    tag_label: str = ""
+    slot_mode: str = "auto_new"        # "auto_new" | "overwrite"
+    new_profile_name: str = ""
+    category: Optional[str] = None
+
+
+@router.get("/emotions/catalog")
+def get_emotion_forge_catalog_endpoint():
+    """Trả về 10 nhóm sắc thái cảm xúc chuẩn kèm công thức mặc định & bộ câu mẫu gợi ý theo từng cảm xúc."""
+    require_commercial_access()
+    catalog = []
+    for ek, cfg in EMOTION_PROFILES.items():
+        catalog.append(
+            {
+                "id": ek,
+                "label": cfg.get("label", ek),
+                "default_recipe": {
+                    "pitch_semitones": float(cfg.get("forge_pitch_st", 0.0)),
+                    "warmth_breath": float(cfg.get("forge_warmth", 0.0)),
+                    "tremor_intensity": float(cfg.get("forge_tremor", 0.0)),
+                    "speed": float(cfg.get("speed_mul", 1.0)),
+                },
+                "sample_prompts": list(cfg.get("sample_prompts") or []),
+            }
+        )
+    return {"emotions": catalog}
+
+
+@router.post("/emotions/forge")
+def forge_emotion_voice_options_endpoint(
+    request: Request,
+    base_emotion: str = Form("gentle"),
+    sample_name: Optional[str] = Form(None),
+    source_emotion: Optional[str] = Form("normal"),
+    file: Optional[UploadFile] = File(None),
+    voice_consent: Optional[bool] = Form(False),
+    preview_text: Optional[str] = Form(None),
+    option_count: Optional[int] = Form(3),
+    round_index: Optional[int] = Form(0),
+    auto_tune: Optional[bool] = Form(True),
+    pitch_semitones: Optional[float] = Form(None),
+    warmth_breath: Optional[float] = Form(None),
+    tremor_intensity: Optional[float] = Form(None),
+    speed: Optional[float] = Form(None),
+    language: Optional[str] = Form("vi"),
+    render_device: Optional[str] = Form("auto"),
+):
+    """
+    Sinh 3 phương án biến thể cảm xúc khác nhau trên mỗi lượt bấm từ 1 giọng gốc (từ Kho Giọng hoặc file tải lên / thu Micro).
+    """
+    require_commercial_access()
+    lic_active = get_license_status(is_local_request=_is_loopback_request(request))
+
+    clean_lang = (language or "vi").strip().lower()
+    if clean_lang not in SUPPORTED_LANGUAGES:
+        clean_lang = "vi"
+    if clean_lang != "vi":
+        require_feature_access("multilingual", lic_active)
+
+    clean_sample = (sample_name or "").strip() or None
+    tmp_ref_path: Optional[str] = None
+
+    try:
+        if file is not None:
+            if not voice_consent:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Vui lòng tích xác nhận quyền sử dụng hợp pháp đối với giọng mẫu gốc tải lên.",
+                )
+            raw_bytes = file.file.read(MAX_UPLOAD_BYTES + 1)
+            if not raw_bytes:
+                raise HTTPException(status_code=400, detail="File giọng mẫu gốc tải lên đang trống.")
+            if len(raw_bytes) > MAX_UPLOAD_BYTES:
+                raise HTTPException(status_code=413, detail="File giọng mẫu gốc vượt quá giới hạn 30 MB.")
+            ext = os.path.splitext(file.filename or ".wav")[1] or ".wav"
+            with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp_f:
+                tmp_f.write(raw_bytes)
+                tmp_ref_path = tmp_f.name
+        elif clean_sample:
+            voice_engine.sync_licensed_voices_from_vault(lic_active)
+            if not is_voice_permitted_by_license(clean_sample, voice_engine.load_profiles(), lic_active):
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Mã Bản Quyền hiện tại không bao gồm quyền sử dụng giọng gốc '{clean_sample}'.",
+                )
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail="Vui lòng chọn Nhân vật gốc trong Kho Giọng hoặc tải lên file mẫu giọng gốc.",
+            )
+
+        raw_txt = (preview_text or "").strip()
+        if raw_txt:
+            raw_txt = enforce_and_filter_script_before_synthesis(raw_txt[:420], lic_status=lic_active)
+            check_and_consume_license_quota(raw_txt, consume_renders=1)
+        else:
+            check_and_consume_license_quota("Câu mẫu thử sắc thái cảm xúc.", consume_renders=1)
+
+        return voice_engine.forge_emotion_options(
+            base_emotion=base_emotion,
+            sample_name=clean_sample,
+            source_emotion=(source_emotion or "normal").strip(),
+            temp_ref_path=tmp_ref_path,
+            preview_text=raw_txt or None,
+            option_count=int(option_count or 3),
+            round_index=int(round_index or 0),
+            auto_tune=True if auto_tune is None else bool(auto_tune),
+            pitch_semitones=pitch_semitones,
+            warmth_breath=warmth_breath,
+            tremor_intensity=tremor_intensity,
+            speed=speed,
+            language=clean_lang,
+            render_device=render_device or "auto",
+        )
+    finally:
+        if tmp_ref_path and os.path.exists(tmp_ref_path):
+            try:
+                os.remove(tmp_ref_path)
+            except OSError:
+                pass
+
+
+@router.get("/emotions/forge/{take_id}/audio")
+def stream_forged_emotion_option_audio(
+    take_id: str,
+    format: str = Query("wav"),
+    download: bool = Query(False),
+):
+    """Phát hoặc tải về phương án giọng cảm xúc vừa sinh thử (`.WAV` 48kHz hoặc `.MP3`)."""
+    require_commercial_access()
+    wav_path = voice_engine.get_forged_take_audio_path(take_id, kind="play")
+    return _serve_audio_file_or_mp3(
+        wav_path=wav_path,
+        metrics={},
+        stem_name=f"ChaoStudio_EmotionOption_{take_id[:8]}",
+        fmt=format,
+        download=download,
+    )
+
+
+@router.post("/emotions/forge/save")
+def save_forged_emotion_option_endpoint(payload: EmotionForgeSavePayload, request: Request):
+    """Gắn Tag cảm xúc (hỗ trợ đa biến thể Nhẹ nhàng 1, Nhẹ nhàng 2...) và lưu vào Nhân vật gốc hoặc tách Nhân vật mới."""
+    require_commercial_access()
+    lic_now = get_license_status(is_local_request=_is_loopback_request(request))
+    voice_engine.sync_licensed_voices_from_vault(lic_now)
+
+    all_profs = voice_engine.load_profiles()
+    if payload.save_mode != "new_profile" and payload.target_profile_name:
+        matched = voice_engine._match_profile_key(all_profs, payload.target_profile_name)
+        if matched and not is_voice_permitted_by_license(matched, all_profs, lic_now):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Mã Bản Quyền hiện tại không bao gồm quyền chỉnh sửa nhân vật '{matched}'.",
+            )
+
+    saved = voice_engine.save_forged_emotion_variant(
+        take_id=payload.take_id,
+        save_mode=payload.save_mode,
+        target_profile_name=payload.target_profile_name,
+        tag_label=payload.tag_label,
+        slot_mode=payload.slot_mode,
+        new_profile_name=payload.new_profile_name,
+        category=payload.category,
+    )
+    updated_permitted = filter_profiles_by_license(voice_engine.load_profiles(), lic_now)
+    return {
+        "success": True,
+        "saved": saved,
+        "profiles": updated_permitted,
+    }

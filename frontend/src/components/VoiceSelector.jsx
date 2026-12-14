@@ -32,6 +32,8 @@ import {
   apiFetch,
   EMOTION_OPTIONS,
   VOICE_CATEGORY_OPTIONS,
+  buildProfileEmotionOptions,
+  getProfileEmotionLabel,
   loadFavoriteVoices,
   toggleFavoriteVoice,
   sortWithFavoritesFirst,
@@ -39,6 +41,7 @@ import {
 import { useChaoTheme } from '../utils/theme';
 import VoiceMicRecorder from './VoiceMicRecorder';
 import OceanAudioPlayer from './OceanAudioPlayer';
+import EmotionVariantForger from './EmotionVariantForger';
 
 export default function VoiceSelector({
   profiles,
@@ -121,6 +124,7 @@ export default function VoiceSelector({
   const [transcriptError, setTranscriptError] = useState('');
 
   const [showManageDrawer, setShowManageDrawer] = useState(false);
+  const [showEmotionForgerModal, setShowEmotionForgerModal] = useState(false);
   const [renameInput, setRenameInput] = useState('');
   const [categoryInput, setCategoryInput] = useState('');
   const [isMutatingProfile, setIsMutatingProfile] = useState(false);
@@ -762,14 +766,11 @@ export default function VoiceSelector({
                 className="control-select"
                 disabled={!selectedProfile}
               >
-                {EMOTION_OPTIONS.map((em) => {
-                  const hasFile = profiles[selectedProfile]?.emotions?.[em.id];
-                  return (
-                    <option key={em.id} value={em.id}>
-                      {em.label} {hasFile ? '✓' : '(Giữ giọng gốc)'}
-                    </option>
-                  );
-                })}
+                {buildProfileEmotionOptions(profiles[selectedProfile]).map((em) => (
+                  <option key={em.id} value={em.id}>
+                    {em.label} {em.hasDedicatedFile ? '✓' : '(Giữ giọng gốc)'}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -869,19 +870,43 @@ export default function VoiceSelector({
           )}
 
           {selectedProfile && filteredProfileKeys.length > 0 && (
-            <div className="voice-actions-bar">
+            <div
+              className="voice-actions-bar"
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(115px, 1fr))',
+                gap: '0.42rem',
+              }}
+            >
               <button
                 type="button"
                 onClick={onInspectReference}
                 disabled={isLoadingRef}
                 className="btn-secondary"
-                style={{ justifyContent: 'center', minWidth: 0, padding: '0.42rem 0.6rem' }}
+                style={{ justifyContent: 'center', minWidth: 0, padding: '0.42rem 0.58rem' }}
                 title="Nghe thử và xem biểu đồ sóng âm của giọng mẫu gốc"
               >
                 {isLoadingRef ? <Loader2 size={14} className="loader" /> : <Eye size={14} />}
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  Nghe mẫu gốc
+                  Nghe mẫu
                 </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowEmotionForgerModal(true)}
+                className="btn-secondary"
+                style={{
+                  padding: '0.42rem 0.62rem',
+                  borderColor: 'color-mix(in srgb, var(--cs-primary) 50%, var(--cs-border))',
+                  background: 'var(--cs-primary-soft)',
+                  color: 'var(--cs-primary-ink)',
+                  fontWeight: 650,
+                }}
+                title="Tạo 3 phương án sắc thái cảm xúc khác nhau (Nhẹ nhàng 1, Nhẹ nhàng 2, Xúc động, Buồn, Vui, Hào hứng...) từ giọng gốc này để nghe chọn và gắn Tag"
+              >
+                <Sparkles size={14} />
+                <span>+ Tạo cảm xúc</span>
               </button>
 
               <button
@@ -896,7 +921,7 @@ export default function VoiceSelector({
                 }}
                 className="btn-secondary"
                 style={{
-                  padding: '0.42rem 0.65rem',
+                  padding: '0.42rem 0.6rem',
                   borderColor: showTranscriptEditor
                     ? 'var(--cs-primary)'
                     : hasSavedTranscript
@@ -927,12 +952,12 @@ export default function VoiceSelector({
                 }}
                 className="btn-secondary"
                 style={{
-                  padding: '0.42rem 0.65rem',
+                  padding: '0.42rem 0.6rem',
                   borderColor: showManageDrawer ? 'var(--cs-primary)' : undefined,
                   background: showManageDrawer ? 'var(--cs-primary-soft)' : undefined,
                   color: showManageDrawer ? 'var(--cs-primary-ink)' : undefined,
                 }}
-                title="Đổi tên nhân vật, gắn nhóm thẻ hoặc xóa giọng"
+                title="Đổi tên nhân vật, gắn nhóm thẻ hoặc xóa giọng / sắc thái"
               >
                 <Settings2 size={14} />
                 <span>Quản lý</span>
@@ -1083,7 +1108,9 @@ export default function VoiceSelector({
                         }}
                       >
                         <Trash2 size={12} />
-                        <span>Xóa sắc thái &ldquo;{selectedEmotion}&rdquo;</span>
+                        <span>
+                          Xóa sắc thái &ldquo;{getProfileEmotionLabel(profiles[selectedProfile], selectedEmotion)}&rdquo;
+                        </span>
                       </button>
                     )}
 
@@ -1109,7 +1136,7 @@ export default function VoiceSelector({
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
                     <span style={{ fontSize: '0.74rem', color: 'var(--cs-error)', fontWeight: 700 }}>
                       {confirmDeleteScope === 'emotion'
-                        ? `Xóa riêng mẫu "${selectedEmotion}"?`
+                        ? `Xóa riêng mẫu "${getProfileEmotionLabel(profiles[selectedProfile], selectedEmotion)}"?`
                         : `Xóa vĩnh viễn "${selectedProfile}"?`}
                     </span>
                     <button
@@ -1687,6 +1714,21 @@ export default function VoiceSelector({
             </>
           )}
         </div>
+      )}
+      {showEmotionForgerModal && (
+        <EmotionVariantForger
+          isModal
+          profiles={profiles}
+          initialProfile={selectedProfile}
+          onClose={() => setShowEmotionForgerModal(false)}
+          onVariantSaved={async (saved) => {
+            await onProfilesMutated?.();
+            if (saved?.profile_name) {
+              setSelectedProfile(saved.profile_name);
+              setSelectedEmotion(saved.emotion_key || 'normal');
+            }
+          }}
+        />
       )}
     </div>
   );

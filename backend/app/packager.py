@@ -2053,6 +2053,13 @@ def _compute_current_catalog_snapshot() -> Tuple[List[str], str]:
                     "royalty_free": bool(pdata.get("royalty_free")),
                     "emotions": emo_entries,
                     "transcripts": sorted((pdata.get("transcripts") or {}).items()),
+                    "emotion_labels": sorted(
+                        (
+                            str(k),
+                            str(v.get("label") if isinstance(v, dict) else v),
+                        )
+                        for k, v in (pdata.get("emotion_labels") or {}).items()
+                    ),
                 }
             )
 
@@ -2275,9 +2282,16 @@ def build_commercial_package_zip(
                     if wav_fn not in catalog_wav_bytes_map:
                         catalog_wav_bytes_map[wav_fn] = _build_compact_demo_wav_bytes(full_wav_p)
             if clean_emotions:
+                raw_emo_labels = pdata.get("emotion_labels") or {}
+                clean_emo_labels = {
+                    str(ek): dict(meta)
+                    for ek, meta in raw_emo_labels.items()
+                    if str(ek) in clean_emotions and isinstance(meta, dict)
+                } if isinstance(raw_emo_labels, dict) else {}
                 prof_item = {
                     "emotions": clean_emotions,
                     "transcripts": dict(pdata.get("transcripts") or {}),
+                    "emotion_labels": clean_emo_labels,
                     "category": pdata.get("category", ""),
                     "royalty_free": bool(pdata.get("royalty_free")),
                     "bundled_demo": True,

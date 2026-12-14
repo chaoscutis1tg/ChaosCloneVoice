@@ -59,14 +59,162 @@ export const PAUSE_SCALE_OPTIONS = [
 ];
 
 export const EMOTION_OPTIONS = [
-  { id: 'normal', label: 'Bình thường', shortLabel: 'Bình thường' },
-  { id: 'happy', label: 'Vui vẻ • Hào hứng', shortLabel: 'Vui vẻ' },
-  { id: 'angry', label: 'Tức giận • Đanh thép', shortLabel: 'Tức giận' },
-  { id: 'sad', label: 'Buồn trầm • Tâm sự', shortLabel: 'Buồn trầm' },
-  { id: 'crying', label: 'Khóc nghẹn • Sụt sịt', shortLabel: 'Khóc sụt sịt' },
-  { id: 'surprised', label: 'Ngạc nhiên • Thảng thốt', shortLabel: 'Ngạc nhiên' },
-  { id: 'whisper', label: 'Thì thầm • Tâm tình', shortLabel: 'Thì thầm' },
+  {
+    id: 'normal',
+    label: 'Bình thường',
+    shortLabel: 'Bình thường',
+    defaultRecipe: { pitch: 0.0, warmth: 0.0, tremor: 0.0, speed: 1.0 },
+    prompts: [
+      'Xin chào các bạn, hôm nay chúng ta sẽ cùng khám phá một câu chuyện rất thú vị và ý nghĩa.',
+      'Cảm ơn mọi người đã dành thời gian lắng nghe chia sẻ hôm nay, chúc các bạn một ngày làm việc hiệu quả.',
+    ],
+  },
+  {
+    id: 'gentle',
+    label: 'Nhẹ nhàng • Êm dịu',
+    shortLabel: 'Nhẹ nhàng',
+    defaultRecipe: { pitch: -0.25, warmth: 0.58, tremor: 0.0, speed: 0.93 },
+    prompts: [
+      'Bạn cứ thong thả nghỉ ngơi một chút nhé, ngoài kia gió chiều đang rất êm và mọi chuyện rồi sẽ ổn cả thôi.',
+      'Đêm đã khuya rồi, hãy nhắm mắt lại và để lòng mình thật bình yên sau một ngày dài vất vả nhé.',
+      'Có những điều bình dị quanh ta nhưng khi chậm lại một nhịp, ta mới thấy lòng mình ấm áp đến lạ.',
+    ],
+  },
+  {
+    id: 'emotional',
+    label: 'Xúc động • Lắng đọng',
+    shortLabel: 'Xúc động',
+    defaultRecipe: { pitch: -0.42, warmth: 0.44, tremor: 0.46, speed: 0.91 },
+    prompts: [
+      'Thật lòng cảm ơn bạn đã luôn ở lại bên mình trong những ngày khó khăn nhất... mình thực sự không biết phải nói sao cho hết.',
+      'Nhìn lại chặng đường đã đi qua, có những khoảnh khắc tưởng chừng không vượt nổi, vậy mà hôm nay chúng ta đã làm được rồi.',
+      'Bao nhiêu năm xa quê, hôm nay nghe lại tiếng gọi thân thương ấy mà sống mũi cứ cay cay lúc nào chẳng hay.',
+    ],
+  },
+  {
+    id: 'sad',
+    label: 'Buồn trầm • Tâm sự',
+    shortLabel: 'Buồn trầm',
+    defaultRecipe: { pitch: -0.85, warmth: 0.50, tremor: 0.18, speed: 0.91 },
+    prompts: [
+      'Chiều nay phố cũ vắng lặng quá... người từng hứa đi cùng nhau đến cuối con đường, giờ cũng chỉ còn lại trong ký ức.',
+      'Hóa ra có những cuộc chia tay chẳng một lời trách móc, chỉ là hai người lặng lẽ rời xa nhau mãi mãi.',
+      'Mưa ngoài hiên vẫn rơi đều như thế, chỉ có lòng người là chẳng còn nguyên vẹn như những ngày đầu tiên.',
+    ],
+  },
+  {
+    id: 'happy',
+    label: 'Vui vẻ • Tươi sáng',
+    shortLabel: 'Vui vẻ',
+    defaultRecipe: { pitch: 0.72, warmth: -0.28, tremor: 0.0, speed: 1.05 },
+    prompts: [
+      'Chào buổi sáng cả nhà ơi! Hôm nay thời tiết tuyệt đẹp luôn, chúc mọi người một ngày tràn đầy niềm vui và may mắn nhé!',
+      'Tin vui tới rồi bạn ơi, kế hoạch của tụi mình đã thành công tốt đẹp, tối nay nhất định phải gặp nhau ăn mừng thôi!',
+    ],
+  },
+  {
+    id: 'excited',
+    label: 'Hào hứng • Sôi nổi',
+    shortLabel: 'Hào hứng',
+    defaultRecipe: { pitch: 1.32, warmth: -0.48, tremor: 0.0, speed: 1.11 },
+    prompts: [
+      'Không thể tin nổi các bạn ơi! Giây phút chúng ta chờ đợi suốt bao lâu nay cuối cùng đã bùng nổ ngay tại đây rồi!',
+      'Tuyệt vời quá anh em ơi! Chuẩn bị sẵn sàng chưa nào, hành trình hấp dẫn nhất năm chính thức bắt đầu ngay bây giờ!',
+      'Cơ hội có một không hai đã mở ra ngay trước mắt rồi, hãy cùng bứt phá hết mình ngay hôm nay nhé!',
+    ],
+  },
+  {
+    id: 'angry',
+    label: 'Tức giận • Đanh thép',
+    shortLabel: 'Tức giận',
+    defaultRecipe: { pitch: 0.38, warmth: -0.55, tremor: 0.0, speed: 1.06 },
+    prompts: [
+      'Tôi đã nhắc đi nhắc lại chuyện này quá nhiều lần rồi! Tại sao đến giờ phút này mọi thứ vẫn chưa đâu vào đâu hả?',
+      'Đủ rồi, đừng tìm thêm bất kỳ lý do nào nữa! Hãy nhìn thẳng vào sự thật và chịu trách nhiệm về việc mình làm đi!',
+    ],
+  },
+  {
+    id: 'crying',
+    label: 'Khóc nghẹn • Sụt sịt',
+    shortLabel: 'Khóc sụt sịt',
+    defaultRecipe: { pitch: -0.32, warmth: 0.35, tremor: 0.85, speed: 0.89 },
+    prompts: [
+      '[sụt sịt] Mình đã cố gắng kìm nén suốt cả quãng đường về... [nghẹn giọng] nhưng sao nước mắt cứ rơi mãi không dừng được.',
+      '[sụt sịt] Xin lỗi vì đã không giữ được bình tĩnh, mình thương mọi người nhiều lắm mà chẳng giúp được gì hơn.',
+    ],
+  },
+  {
+    id: 'surprised',
+    label: 'Ngạc nhiên • Thảng thốt',
+    shortLabel: 'Ngạc nhiên',
+    defaultRecipe: { pitch: 1.02, warmth: -0.22, tremor: 0.0, speed: 1.04 },
+    prompts: [
+      '[ngạc nhiên] Ủa thật vậy luôn hả? Chuyện lớn như thế này mà bạn giấu kín đến tận hôm nay mới chịu bật mí sao!',
+      'Trời ơi bất ngờ quá, mình hoàn toàn không nghĩ kết quả lại xoay chuyển ngoạn mục đến mức này luôn!',
+    ],
+  },
+  {
+    id: 'whisper',
+    label: 'Thì thầm • Tâm tình',
+    shortLabel: 'Thì thầm',
+    defaultRecipe: { pitch: -0.18, warmth: 0.75, tremor: 0.0, speed: 0.93 },
+    prompts: [
+      'Suỵt, nói khẽ thôi nhé, đừng để ai nghe thấy câu chuyện bí mật mà mình sắp kể cho bạn ngay sau đây.',
+      'Bước thật nhẹ thôi bạn ơi, cả căn phòng đang chìm trong yên tĩnh, chỉ một tiếng động nhỏ cũng làm họ thức giấc đấy.',
+    ],
+  },
 ];
+
+export function getProfileEmotionLabel(profileEntry, emoKey) {
+  const key = String(emoKey || 'normal').trim();
+  const customMeta = profileEntry?.emotion_labels?.[key];
+  if (customMeta && typeof customMeta === 'object' && customMeta.label) {
+    return String(customMeta.label);
+  }
+  if (typeof customMeta === 'string' && customMeta.trim()) {
+    return customMeta.trim();
+  }
+  const std = EMOTION_OPTIONS.find((e) => e.id === key);
+  if (std) return std.shortLabel;
+  return key;
+}
+
+export function buildProfileEmotionOptions(profileEntry) {
+  const savedEmos = profileEntry?.emotions && typeof profileEntry.emotions === 'object'
+    ? Object.keys(profileEntry.emotions)
+    : [];
+  const savedSet = new Set(savedEmos);
+  const out = [];
+
+  // 1. Đưa các sắc thái đã có mẫu riêng (bao gồm cả Nhẹ nhàng 1, Nhẹ nhàng 2, Tag tự đặt...) lên đầu
+  for (const ek of savedEmos) {
+    const std = EMOTION_OPTIONS.find((e) => e.id === ek);
+    const customLbl = profileEntry?.emotion_labels?.[ek]?.label;
+    const shortLbl = customLbl || std?.shortLabel || ek;
+    const fullLbl = customLbl || std?.label || ek;
+    out.push({
+      id: ek,
+      label: fullLbl,
+      shortLabel: shortLbl,
+      hasDedicatedFile: true,
+      isCustomVariant: !std || Boolean(customLbl),
+    });
+  }
+
+  // 2. Nối tiếp các sắc thái chuẩn còn lại (biến đổi nhịp tự động trên giọng gốc)
+  for (const std of EMOTION_OPTIONS) {
+    if (!savedSet.has(std.id)) {
+      out.push({
+        id: std.id,
+        label: std.label,
+        shortLabel: std.shortLabel,
+        hasDedicatedFile: false,
+        isCustomVariant: false,
+      });
+    }
+  }
+  return out;
+}
 
 export const LANGUAGE_OPTIONS = [
   { id: 'vi', label: 'Tiếng Việt', shortLabel: 'Tiếng Việt', tag: 'VN' },
@@ -311,7 +459,7 @@ function parseSemverParts(tag) {
   return nums ? nums.slice(0, 4).map((n) => Number(n) || 0) : [0, 0, 0];
 }
 
-export function resolveDisplayBuildVersion(updateObj, localBuildVer, fallback = 'v3.5.0') {
+export function resolveDisplayBuildVersion(updateObj, localBuildVer, fallback = 'v3.6.0') {
   const cur = String(localBuildVer || updateObj?.current_version || '').trim();
   if (updateObj?.is_standalone_exe || updateObj?.update_available) {
     return cur || String(updateObj?.latest_version || '').trim() || fallback;

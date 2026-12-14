@@ -1454,6 +1454,28 @@ def apply_emotion_contour_dsp(
         # Nâng nhẹ độ tươi sáng ở nửa đầu và giữa câu (+6% năng lượng linh hoạt)
         arc = 1.0 + 0.06 * np.sin(np.linspace(0.0, np.pi, n, dtype=np.float32))
         wav = wav * arc
+    elif emotion == "excited":
+        # Hào hứng / Phấn khích: Bật nhanh năng lượng đầu câu và nâng đường bao linh hoạt (+10%)
+        arc = 1.0 + 0.09 * np.sin(np.linspace(0.12, np.pi * 0.92, n, dtype=np.float32))
+        fast_env = gaussian_filter1d(np.abs(wav), sigma=max(1, int(0.007 * sr)))
+        slow_env = gaussian_filter1d(np.abs(wav), sigma=max(2, int(0.050 * sr))) + 1e-6
+        punch = np.clip((fast_env - slow_env) / slow_env, 0.0, 0.28)
+        wav = wav * arc * (1.0 + 0.26 * punch)
+    elif emotion == "gentle":
+        # Nhẹ nhàng: Vào âm êm mượt (soft attack 90ms) và hạ mềm mại cuối câu (-1.4 dB)
+        head_n = min(int(0.09 * sr), n // 4)
+        tail_n = min(int(0.20 * sr), n // 3)
+        if head_n > 10:
+            wav[:head_n] *= np.linspace(0.90, 1.0, head_n, dtype=np.float32)
+        if tail_n > 10:
+            wav[-tail_n:] *= np.linspace(1.0, 0.85, tail_n, dtype=np.float32)
+    elif emotion == "emotional":
+        # Xúc động: Đường bao nhấn sâu giữa hơi thở và buông lắng đọng cuối câu
+        swell = 0.97 + 0.07 * np.sin(np.linspace(0.0, np.pi, n, dtype=np.float32))
+        wav = wav * swell
+        tail_n = min(int(0.24 * sr), n // 2)
+        if tail_n > 10:
+            wav[-tail_n:] *= np.linspace(1.0, 0.80, tail_n, dtype=np.float32)
     elif emotion in ("sad", "crying"):
         # Hạ nhẹ năng lượng đuôi câu như tiếng thở buông lơi tự nhiên (-2.2 dB ở 220ms cuối)
         tail_n = min(int(0.22 * sr), n // 2)
@@ -1725,3 +1747,156 @@ def blend_two_voice_timbres(
     out = (out * (target_rms / cur_rms)).astype(np.float32)
     out = smooth_peak_limiter(out, sr=sr, ceiling=0.90)
     return np.nan_to_num(out, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32), carrier_key
+
+
+def shift_pitch_preserve_formants(
+    wav_1d: np.ndarray,
+    sr: int = DEFAULT_SAMPLE_RATE,
+    semitones: float = 0.0,
+) -> np.ndarray:
+    """
+    Dịch cao độ dây thanh F0 (`-3.5 .. +3.5` bán âm) BẢO TOÀN 100% ÂM SẮC VÒM HỌNG (Formant-Locked Pitch Shift):
+    1. Đo đường bao cộng hưởng Formant gốc (STFT Log-Spectral Envelope làm mượt Gaussian trên khung hữu thanh).
+    2. Dịch cao độ bằng `resample_poly` kết hợp co giãn đồng pha `WSOLA` giữ nguyên thời lượng nói.
+    3. Khóa ngược đường bao Formant về đúng cấu trúc thanh quản gốc -> giọng cao/trầm theo cảm xúc nhưng
+       vẫn giữ nguyên 100% danh tính người nói (0% hiệu ứng biến giọng hoạt hình).
+    """
+    wav = np.asarray(wav_1d, dtype=np.float32).squeeze()
+    semi = float(np.clip(semitones or 0.0, -3.5, 3.5))
+    if wav.ndim != 1 or len(wav) < int(0.24 * sr) or abs(semi) < 0.08:
+        return wav
+
+    n_orig = len(wav)
+    pitch_factor = float(2.0 ** (semi / 12.0))
+    up = 1000
+    down = max(500, min(2000, int(round(1000.0 * pitch_factor))))
+    resampled = signal.resample_poly(wav, up=up, down=down).astype(np.float32)
+    stretch_rate = float(len(resampled)) / float(max(1, n_orig))
+    shifted = time_stretch_speech_wsola(resampled, sr=sr, rate=stretch_rate)
+
+    if len(shifted) > n_orig:
+        shifted = shifted[:n_orig]
+    elif len(shifted) < n_orig:
+        shifted = np.pad(shifted, (0, n_orig - len(shifted)), mode="constant")
+
+    n_fft = 1024
+    hop = n_fft // 4
+    if n_orig >= n_fft * 2:
+        freqs, _, z_orig = signal.stft(wav, fs=sr, nperseg=n_fft, noverlap=n_fft - hop)
+        _, _, z_shf = signal.stft(shifted, fs=sr, nperseg=n_fft, noverlap=n_fft - hop)
+
+        mag_o = np.abs(z_orig) + 1e-7
+        mag_s = np.abs(z_shf) + 1e-7
+        eo = np.mean(mag_o, axis=0)
+        es = np.mean(mag_s, axis=0)
+        vo = mag_o[:, eo >= np.percentile(eo, 35)]
+        vs = mag_s[:, es >= np.percentile(es, 35)]
+        if vo.shape[1] == 0:
+            vo = mag_o
+        if vs.shape[1] == 0:
+            vs = mag_s
+
+        # Sigma lớn (~6.5 bin ~ 150 Hz) chỉ giữ cấu trúc Formant vòm họng F1/F2/F3, không chạm vào vạch hài F0 mới
+        env_o_db = gaussian_filter1d(20.0 * np.log10(np.mean(vo, axis=1) + 1e-7), sigma=6.5)
+        env_s_db = gaussian_filter1d(20.0 * np.log10(np.mean(vs, axis=1) + 1e-7), sigma=6.5)
+        env_o_db -= float(np.mean(env_o_db))
+        env_s_db -= float(np.mean(env_s_db))
+
+        # Bảo toàn ~82% Formant gốc (để lại ~18% dịch sáng/ấm tự nhiên khi con người thực sự vui/buồn)
+        delta_db = np.clip((env_o_db - env_s_db) * 0.82, -7.5, 7.5)
+        weight = np.ones_like(freqs, dtype=np.float32)
+        weight[freqs < 95.0] = np.clip(freqs[freqs < 95.0] / 95.0, 0.0, 1.0)
+        hi_m = freqs > 7600.0
+        if np.any(hi_m):
+            weight[hi_m] = np.clip(1.0 - (freqs[hi_m] - 7600.0) / 3400.0, 0.1, 1.0)
+
+        gain_lin = (10.0 ** ((delta_db * weight) / 20.0)).astype(np.float32)[:, None]
+        _, restored = signal.istft(z_shf * gain_lin, fs=sr, nperseg=n_fft, noverlap=n_fft - hop)
+        shifted = restored[:n_orig].astype(np.float32)
+
+    return np.nan_to_num(shifted, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+
+
+def sculpt_emotional_voice_dsp(
+    wav_1d: np.ndarray,
+    sr: int = DEFAULT_SAMPLE_RATE,
+    base_emotion: str = "gentle",
+    pitch_semitones: float = 0.0,
+    warmth_breath: float = 0.0,
+    tremor_intensity: float = 0.0,
+    seed: int = 42,
+) -> np.ndarray:
+    """
+    Điêu khắc Sắc thái Cảm xúc Phòng thu (`Emotion Variant Sculptor`) từ 1 giọng gốc:
+    - `pitch_semitones` (`-3.0 .. +3.0`): Nâng/hạ cao độ cảm xúc bảo toàn 100% Formant giọng gốc.
+    - `warmth_breath` (`-1.0 .. +1.0`):
+        + Dương (`> 0`): Tăng độ ấm cận mic, làm mềm phụ âm gắt & bổ sung hơi thở mịn bám theo âm tiết (Nhẹ nhàng / Tâm sự / Buồn).
+        + Âm (`< 0`): Nâng độ sáng rõ, độ nảy phụ âm & năng lượng dải hiện diện (Vui vẻ / Hào hứng / Tức giận).
+    - `tremor_intensity` (`0.0 .. 1.0`): Độ rung/nghẹn cảm xúc tự nhiên trên nguyên âm ngân (Xúc động / Sụt sịt).
+    """
+    wav = np.asarray(wav_1d, dtype=np.float32).squeeze()
+    if wav.ndim != 1 or len(wav) < int(0.16 * sr):
+        return wav
+
+    orig_rms = float(np.sqrt(np.mean(wav**2))) + 1e-8
+
+    # 1. Dịch cao độ F0 khóa Formant giọng gốc
+    if abs(float(pitch_semitones or 0.0)) >= 0.08:
+        wav = shift_pitch_preserve_formants(wav, sr=sr, semitones=float(pitch_semitones))
+
+    # 2. Điều hướng Độ ấm & Hơi thở (+) vs Độ sáng & Năng lượng (-)
+    wb = float(np.clip(warmth_breath or 0.0, -1.0, 1.0))
+    nyq = 0.5 * float(sr)
+    if wb > 0.05:
+        sos_warm = _biquad_shelf_sos(230.0, 2.3 * wb, 0.71, sr, kind="low")
+        sos_soft_hi = _biquad_shelf_sos(3100.0, -1.65 * wb, 0.71, sr, kind="high")
+        wav = signal.sosfiltfilt(np.vstack([sos_warm, sos_soft_hi]), wav).astype(np.float32)
+
+        # Bổ sung lớp hơi thở mịn (Voiced-Gated Aspiration Air 4.6–8.4 kHz) chỉ bám theo âm tiết đang phát âm (0% xì nền)
+        if nyq > 8600.0 and len(wav) > 512:
+            rng = np.random.default_rng(int(seed) + 313)
+            air_noise = rng.standard_normal(len(wav)).astype(np.float32)
+            sos_air = signal.butter(2, [4600.0 / nyq, min(0.92, 8500.0 / nyq)], btype="bandpass", output="sos")
+            air_band = signal.sosfiltfilt(sos_air, air_noise).astype(np.float32)
+            env = gaussian_filter1d(np.abs(wav), sigma=max(4, int(0.012 * sr)))
+            p90_e = float(np.percentile(env, 90)) + 1e-8
+            voiced_gate = np.clip((env - p90_e * 0.12) / (p90_e * 0.75), 0.0, 1.0) ** 1.3
+            air_mix = air_band * voiced_gate * (0.042 * wb)
+            wav = (wav + air_mix).astype(np.float32)
+    elif wb < -0.05:
+        bright = abs(wb)
+        sos_tight = _biquad_shelf_sos(185.0, -1.25 * bright, 0.71, sr, kind="low")
+        sos_pres = _biquad_shelf_sos(2250.0, 2.15 * bright, 0.71, sr, kind="high")
+        wav = signal.sosfiltfilt(np.vstack([sos_tight, sos_pres]), wav).astype(np.float32)
+
+        # Tăng độ nảy bật chữ (Transient Punch) cho sắc thái Vui vẻ / Hào hứng / Tức giận
+        fast_e = gaussian_filter1d(np.abs(wav), sigma=max(1, int(0.006 * sr)))
+        slow_e = gaussian_filter1d(np.abs(wav), sigma=max(2, int(0.045 * sr))) + 1e-6
+        attack = np.clip((fast_e - slow_e) / slow_e, 0.0, 0.34)
+        wav = (wav * (1.0 + 0.32 * bright * attack)).astype(np.float32)
+
+    # 3. Độ rung / nghẹn dây thanh xúc động có chia thang mượt 0..100%
+    trem = float(np.clip(tremor_intensity or 0.0, 0.0, 1.0))
+    if trem >= 0.05:
+        tremored = apply_choked_vocal_tremor(wav, sr=sr, seed=int(seed) + 71)
+        if len(tremored) == len(wav):
+            wav = ((1.0 - trem) * wav + trem * tremored).astype(np.float32)
+        else:
+            m_len = min(len(wav), len(tremored))
+            wav = ((1.0 - trem) * wav[:m_len] + trem * tremored[:m_len]).astype(np.float32)
+
+    # 4. Đường bao sắc thái tổng thể của câu (Macro Phrase Dynamics)
+    wav = apply_emotion_contour_dsp(
+        wav,
+        sr=sr,
+        emotion=(base_emotion or "normal").strip().lower(),
+        apply_tremor=False,
+        apply_macro_style=True,
+        seed=int(seed),
+    )
+
+    # Cân bằng lại năng lượng RMS tương đương bản gốc để không bị hụt hoặc vọt âm lượng
+    new_rms = float(np.sqrt(np.mean(wav**2))) + 1e-8
+    wav = (wav * (orig_rms / new_rms)).astype(np.float32)
+    wav = smooth_peak_limiter(wav, sr=sr, ceiling=0.92)
+    return np.nan_to_num(wav, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)

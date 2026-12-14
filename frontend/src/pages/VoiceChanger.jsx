@@ -43,6 +43,7 @@ import {
 import { useChaoTheme } from '../utils/theme';
 import VoiceMicRecorder from '../components/VoiceMicRecorder';
 import OceanAudioPlayer from '../components/OceanAudioPlayer';
+import EmotionVariantForger from '../components/EmotionVariantForger';
 
 const LAST_JOB_STORAGE_KEY = 'chaos_active_job_id';
 
@@ -53,6 +54,7 @@ export default function VoiceChanger() {
 
   // Danh sách nhân vật được cấp quyền theo License Key hiện tại
   const [profiles, setProfiles] = useState({});
+  const [changerTab, setChangerTab] = useState('voice_to_voice'); // 'voice_to_voice' | 'emotion_forger'
   const [targetMode, setTargetMode] = useState('library'); // 'library' | 'upload'
   const [targetProfile, setTargetProfile] = useState('');
   const [voiceCategory, setVoiceCategory] = useState('all');
@@ -493,6 +495,67 @@ export default function VoiceChanger() {
         </div>
       )}
 
+      {/* Thanh chuyển đổi 2 công cụ: Đổi Giọng File Audio/Video vs Thiết Kế Sắc Thái Cảm Xúc Từ Giọng Gốc */}
+      <div
+        className="studio-card"
+        style={{
+          padding: '0.45rem',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+          gap: '0.45rem',
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => setChangerTab('voice_to_voice')}
+          className={changerTab === 'voice_to_voice' ? 'btn-secondary' : 'tag-pill'}
+          style={{
+            justifyContent: 'center',
+            minHeight: '40px',
+            borderRadius: '10px',
+            fontSize: '0.83rem',
+            fontWeight: changerTab === 'voice_to_voice' ? 750 : 600,
+            borderColor: changerTab === 'voice_to_voice' ? 'var(--cs-primary)' : 'transparent',
+            background: changerTab === 'voice_to_voice' ? 'var(--cs-primary-soft)' : 'transparent',
+            color: changerTab === 'voice_to_voice' ? 'var(--cs-primary-ink)' : 'var(--cs-text-muted)',
+          }}
+        >
+          <Waves size={15} />
+          <span>Đổi giọng từ File Audio / Video</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setChangerTab('emotion_forger')}
+          className={changerTab === 'emotion_forger' ? 'btn-secondary' : 'tag-pill'}
+          style={{
+            justifyContent: 'center',
+            minHeight: '40px',
+            borderRadius: '10px',
+            fontSize: '0.83rem',
+            fontWeight: changerTab === 'emotion_forger' ? 750 : 600,
+            borderColor: changerTab === 'emotion_forger' ? 'var(--cs-primary)' : 'transparent',
+            background: changerTab === 'emotion_forger' ? 'var(--cs-primary-soft)' : 'transparent',
+            color: changerTab === 'emotion_forger' ? 'var(--cs-primary-ink)' : 'var(--cs-text-muted)',
+          }}
+        >
+          <Sparkles size={15} />
+          <span>Tạo Sắc thái Cảm xúc từ Giọng gốc (Đa phương án & Gắn Tag)</span>
+        </button>
+      </div>
+
+      {changerTab === 'emotion_forger' ? (
+        <EmotionVariantForger
+          profiles={profiles}
+          initialProfile={targetProfile}
+          onVariantSaved={async (saved) => {
+            await fetchProfiles();
+            if (saved?.profile_name) {
+              setTargetProfile(saved.profile_name);
+            }
+          }}
+        />
+      ) : (
       <div className="studio-grid">
         {/* ==================== CỘT TRÁI: 01 NGUỒN GIỌNG GỐC -> 02 GIỌNG ĐÍCH & STYLE ==================== */}
         <div className="studio-left-panel">
@@ -1372,6 +1435,7 @@ export default function VoiceChanger() {
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 }

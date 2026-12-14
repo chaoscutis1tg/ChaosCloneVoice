@@ -28,8 +28,8 @@ PROJECT_ROOT = os.path.abspath(os.environ.get("CHAOS_APP_ROOT") or _DEFAULT_ROOT
 
 # Thương hiệu sản phẩm thương mại thống nhất
 BRAND_NAME = "ChaoStudio"
-APP_VERSION = "3.5 Commercial"
-APP_BUILD_TAG = "v3.5.0"
+APP_VERSION = "3.6 Commercial"
+APP_BUILD_TAG = "v3.6.0"
 GITHUB_RELEASE_REPO = os.environ.get("CHAOS_UPDATE_REPO", "chaoscutis1tg/ChaosCloneVoice").strip()
 
 # Đường dẫn kho mẫu giọng (.wav), file cấu hình nhân vật, bản quyền, pháp lý & cập nhật tự động
@@ -40,6 +40,7 @@ BOT_API_CONFIG_FILE = os.path.join(SAMPLES_DIR, ".bot_api_config.json")
 JOBS_DIR = os.path.join(SAMPLES_DIR, ".jobs")
 LOGS_DIR = os.path.join(SAMPLES_DIR, ".logs")
 EXPORTS_DIR = os.path.join(SAMPLES_DIR, ".exports")
+EMOTION_FORGE_DIR = os.path.join(EXPORTS_DIR, "emotion_forge")
 UPDATES_DIR = os.path.join(SAMPLES_DIR, ".updates")
 PRODUCTION_DIR = os.path.join(PROJECT_ROOT, "production")
 PRODUCTION_DESKTOP_DIR = os.path.join(PRODUCTION_DIR, "Ban_Ung_Dung_1_May")
@@ -178,7 +179,7 @@ VIETNAMESE_NONVERBAL_ALIASES = {
     "hỏi nhẹ": "question-ah",
 }
 
-# Bảng thông số nhịp điệu, khoảng ngắt nghỉ (giây) & sắc thái âm học cho 7 chế độ Cảm xúc
+# Bảng thông số nhịp điệu, khoảng ngắt nghỉ (giây), công thức điêu khắc cảm xúc & câu mẫu gợi ý cho 10 sắc thái chuẩn
 # (Thiết kế ưu tiên giữ nguyên 100% âm sắc giọng mẫu gốc - Formant-Preserving Prosody)
 EMOTION_PROFILES = {
     "normal": {
@@ -191,10 +192,74 @@ EMOTION_PROFILES = {
         "instruct": None,
         "tremor": False,
         "auto_sniffle": False,
+        "forge_pitch_st": 0.0,
+        "forge_warmth": 0.0,
+        "forge_tremor": 0.0,
+        "sample_prompts": [
+            "Xin chào các bạn, hôm nay chúng ta sẽ cùng khám phá một câu chuyện rất thú vị và ý nghĩa.",
+            "Cảm ơn mọi người đã dành thời gian lắng nghe chia sẻ hôm nay, chúc các bạn một ngày làm việc hiệu quả.",
+        ],
+    },
+    "gentle": {
+        "label": "Nhẹ nhàng",
+        "speed_mul": 0.93,
+        "comma_pause": 0.24,
+        "period_pause": 0.44,
+        "ellipsis_pause": 0.72,
+        "exclaim_pause": 0.38,
+        "instruct": None,
+        "tremor": False,
+        "auto_sniffle": False,
+        "forge_pitch_st": -0.25,
+        "forge_warmth": 0.58,
+        "forge_tremor": 0.0,
+        "sample_prompts": [
+            "Bạn cứ thong thả nghỉ ngơi một chút nhé, ngoài kia gió chiều đang rất êm và mọi chuyện rồi sẽ ổn cả thôi.",
+            "Đêm đã khuya rồi, hãy nhắm mắt lại và để lòng mình thật bình yên sau một ngày dài vất vả nhé.",
+            "Có những điều bình dị quanh ta nhưng khi chậm lại một nhịp, ta mới thấy lòng mình ấm áp đến lạ.",
+        ],
+    },
+    "emotional": {
+        "label": "Xúc động",
+        "speed_mul": 0.91,
+        "comma_pause": 0.28,
+        "period_pause": 0.52,
+        "ellipsis_pause": 0.80,
+        "exclaim_pause": 0.44,
+        "instruct": None,
+        "tremor": False,
+        "auto_sniffle": False,
+        "forge_pitch_st": -0.42,
+        "forge_warmth": 0.44,
+        "forge_tremor": 0.46,
+        "sample_prompts": [
+            "Thật lòng cảm ơn bạn đã luôn ở lại bên mình trong những ngày khó khăn nhất... mình thực sự không biết phải nói sao cho hết.",
+            "Nhìn lại chặng đường đã đi qua, có những khoảnh khắc tưởng chừng không vượt nổi, vậy mà hôm nay chúng ta đã làm được rồi.",
+            "Bao nhiêu năm xa quê, hôm nay nghe lại tiếng gọi thân thương ấy mà sống mũi cứ cay cay lúc nào chẳng hay.",
+        ],
+    },
+    "sad": {
+        "label": "Buồn trầm",
+        "speed_mul": 0.91,
+        "comma_pause": 0.27,
+        "period_pause": 0.52,
+        "ellipsis_pause": 0.80,
+        "exclaim_pause": 0.45,
+        "instruct": None,
+        "tremor": False,
+        "auto_sniffle": False,
+        "forge_pitch_st": -0.85,
+        "forge_warmth": 0.50,
+        "forge_tremor": 0.18,
+        "sample_prompts": [
+            "Chiều nay phố cũ vắng lặng quá... người từng hứa đi cùng nhau đến cuối con đường, giờ cũng chỉ còn lại trong ký ức.",
+            "Hóa ra có những cuộc chia tay chẳng một lời trách móc, chỉ là hai người lặng lẽ rời xa nhau mãi mãi.",
+            "Mưa ngoài hiên vẫn rơi đều như thế, chỉ có lòng người là chẳng còn nguyên vẹn như những ngày đầu tiên.",
+        ],
     },
     "happy": {
         "label": "Vui vẻ",
-        "speed_mul": 1.04,
+        "speed_mul": 1.05,
         "comma_pause": 0.14,
         "period_pause": 0.25,
         "ellipsis_pause": 0.44,
@@ -202,6 +267,33 @@ EMOTION_PROFILES = {
         "instruct": None,
         "tremor": False,
         "auto_sniffle": False,
+        "forge_pitch_st": 0.72,
+        "forge_warmth": -0.28,
+        "forge_tremor": 0.0,
+        "sample_prompts": [
+            "Chào buổi sáng cả nhà ơi! Hôm nay thời tiết tuyệt đẹp luôn, chúc mọi người một ngày tràn đầy niềm vui và may mắn nhé!",
+            "Tin vui tới rồi bạn ơi, kế hoạch của tụi mình đã thành công tốt đẹp, tối nay nhất định phải gặp nhau ăn mừng thôi!",
+            "Nghe câu chuyện của bạn mà mình vui lây luôn ấy, đúng là một khởi đầu không thể tuyệt vời hơn!",
+        ],
+    },
+    "excited": {
+        "label": "Hào hứng",
+        "speed_mul": 1.11,
+        "comma_pause": 0.12,
+        "period_pause": 0.21,
+        "ellipsis_pause": 0.38,
+        "exclaim_pause": 0.18,
+        "instruct": None,
+        "tremor": False,
+        "auto_sniffle": False,
+        "forge_pitch_st": 1.32,
+        "forge_warmth": -0.48,
+        "forge_tremor": 0.0,
+        "sample_prompts": [
+            "Không thể tin nổi các bạn ơi! Giây phút chúng ta chờ đợi suốt bao lâu nay cuối cùng đã bùng nổ ngay tại đây rồi!",
+            "Tuyệt vời quá anh em ơi! Chuẩn bị sẵn sàng chưa nào, hành trình hấp dẫn nhất năm chính thức bắt đầu ngay bây giờ!",
+            "Cơ hội có một không hai đã mở ra ngay trước mắt rồi, hãy cùng bứt phá hết mình ngay hôm nay nhé!",
+        ],
     },
     "angry": {
         "label": "Tức giận",
@@ -213,21 +305,17 @@ EMOTION_PROFILES = {
         "instruct": None,
         "tremor": False,
         "auto_sniffle": False,
-    },
-    "sad": {
-        "label": "Buồn trầm",
-        "speed_mul": 0.93,
-        "comma_pause": 0.26,
-        "period_pause": 0.50,
-        "ellipsis_pause": 0.78,
-        "exclaim_pause": 0.45,
-        "instruct": None,
-        "tremor": False,
-        "auto_sniffle": False,
+        "forge_pitch_st": 0.38,
+        "forge_warmth": -0.55,
+        "forge_tremor": 0.0,
+        "sample_prompts": [
+            "Tôi đã nhắc đi nhắc lại chuyện này quá nhiều lần rồi! Tại sao đến giờ phút này mọi thứ vẫn chưa đâu vào đâu hả?",
+            "Đủ rồi, đừng tìm thêm bất kỳ lý do nào nữa! Hãy nhìn thẳng vào sự thật và chịu trách nhiệm về việc mình làm đi!",
+        ],
     },
     "crying": {
         "label": "Khóc sụt sịt",
-        "speed_mul": 0.90,
+        "speed_mul": 0.89,
         "comma_pause": 0.30,
         "period_pause": 0.58,
         "ellipsis_pause": 0.86,
@@ -235,10 +323,17 @@ EMOTION_PROFILES = {
         "instruct": None,
         "tremor": True,
         "auto_sniffle": True,
+        "forge_pitch_st": -0.32,
+        "forge_warmth": 0.35,
+        "forge_tremor": 0.85,
+        "sample_prompts": [
+            "[sụt sịt] Mình đã cố gắng kìm nén suốt cả quãng đường về... [nghẹn giọng] nhưng sao nước mắt cứ rơi mãi không dừng được.",
+            "[sụt sịt] Xin lỗi vì đã không giữ được bình tĩnh, mình thương mọi người nhiều lắm mà chẳng giúp được gì hơn.",
+        ],
     },
     "surprised": {
         "label": "Ngạc nhiên",
-        "speed_mul": 1.03,
+        "speed_mul": 1.04,
         "comma_pause": 0.15,
         "period_pause": 0.27,
         "ellipsis_pause": 0.48,
@@ -246,10 +341,17 @@ EMOTION_PROFILES = {
         "instruct": None,
         "tremor": False,
         "auto_sniffle": False,
+        "forge_pitch_st": 1.02,
+        "forge_warmth": -0.22,
+        "forge_tremor": 0.0,
+        "sample_prompts": [
+            "[ngạc nhiên] Ủa thật vậy luôn hả? Chuyện lớn như thế này mà bạn giấu kín đến tận hôm nay mới chịu bật mí sao!",
+            "Trời ơi bất ngờ quá, mình hoàn toàn không nghĩ kết quả lại xoay chuyển ngoạn mục đến mức này luôn!",
+        ],
     },
     "whisper": {
         "label": "Thì thầm",
-        "speed_mul": 0.94,
+        "speed_mul": 0.93,
         "comma_pause": 0.24,
         "period_pause": 0.42,
         "ellipsis_pause": 0.68,
@@ -257,6 +359,13 @@ EMOTION_PROFILES = {
         "instruct": "whisper",
         "tremor": False,
         "auto_sniffle": False,
+        "forge_pitch_st": -0.18,
+        "forge_warmth": 0.75,
+        "forge_tremor": 0.0,
+        "sample_prompts": [
+            "Suỵt, nói khẽ thôi nhé, đừng để ai nghe thấy câu chuyện bí mật mà mình sắp kể cho bạn ngay sau đây.",
+            "Bước thật nhẹ thôi bạn ơi, cả căn phòng đang chìm trong yên tĩnh, chỉ một tiếng động nhỏ cũng làm họ thức giấc đấy.",
+        ],
     },
 }
 

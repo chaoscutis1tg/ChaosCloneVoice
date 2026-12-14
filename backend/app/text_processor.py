@@ -48,11 +48,34 @@ _DIALOGUE_EMOTION_ALIASES: Dict[str, str] = {
     "binh thuong": "normal",
     "chuẩn": "normal",
     "mặc định": "normal",
+    "gentle": "gentle",
+    "nhẹ nhàng": "gentle",
+    "nhe nhang": "gentle",
+    "êm dịu": "gentle",
+    "em diu": "gentle",
+    "dịu dàng": "gentle",
+    "ấm áp": "gentle",
+    "tâm tình": "gentle",
+    "emotional": "emotional",
+    "xúc động": "emotional",
+    "xuc dong": "emotional",
+    "cảm động": "emotional",
+    "cam dong": "emotional",
+    "tâm sự": "emotional",
+    "lắng đọng": "emotional",
     "happy": "happy",
     "vui": "happy",
     "vui vẻ": "happy",
     "vui ve": "happy",
-    "hào hứng": "happy",
+    "tươi vui": "happy",
+    "excited": "excited",
+    "hào hứng": "excited",
+    "hao hung": "excited",
+    "phấn khích": "excited",
+    "phan khich": "excited",
+    "sôi nổi": "excited",
+    "soi noi": "excited",
+    "nhiệt huyết": "excited",
     "angry": "angry",
     "giận": "angry",
     "tức giận": "angry",
@@ -70,6 +93,7 @@ _DIALOGUE_EMOTION_ALIASES: Dict[str, str] = {
     "khóc sụt sịt": "crying",
     "khoc": "crying",
     "nghẹn ngào": "crying",
+    "sụt sịt": "crying",
     "surprised": "surprised",
     "ngạc nhiên": "surprised",
     "ngac nhien": "surprised",
@@ -79,6 +103,121 @@ _DIALOGUE_EMOTION_ALIASES: Dict[str, str] = {
     "thi tham": "whisper",
     "nói nhỏ": "whisper",
 }
+
+
+def _strip_vn_accents_lower(txt: str) -> str:
+    if not txt:
+        return ""
+    norm = unicodedata.normalize("NFD", str(txt).replace("đ", "d").replace("Đ", "D"))
+    ascii_only = "".join(ch for ch in norm if unicodedata.category(ch) != "Mn")
+    return re.sub(r"[\s_]+", " ", ascii_only).strip().lower()
+
+
+def slugify_emotion_tag_key(raw_label: str, base_emotion: str = "gentle") -> str:
+    """Chuyển tên Tag cảm xúc Tiếng Việt (VD: 'Nhẹ nhàng 2', 'Kể chuyện đêm') sang mã khóa file an toàn."""
+    clean_raw = re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(raw_label or "")).strip())
+    low_raw = clean_raw.lower()
+    if low_raw in _DIALOGUE_EMOTION_ALIASES:
+        return _DIALOGUE_EMOTION_ALIASES[low_raw]
+
+    # Hỗ trợ dạng '<Tên cảm xúc chuẩn> <Số>' -> '<base_key>_<Số>' (VD: 'Nhẹ nhàng 2' -> 'gentle_2', 'Nhẹ nhàng 1' -> 'gentle_1')
+    m_num = re.fullmatch(r"(.+?)\s*#?(\d{1,2})", low_raw)
+    if m_num:
+        prefix_part = m_num.group(1).strip(" -_.")
+        idx_num = int(m_num.group(2))
+        if prefix_part in _DIALOGUE_EMOTION_ALIASES:
+            mapped_base = _DIALOGUE_EMOTION_ALIASES[prefix_part]
+            return mapped_base if idx_num <= 0 else f"{mapped_base}_{idx_num}"
+        plain_pref = _strip_vn_accents_lower(prefix_part)
+        if plain_pref in _DIALOGUE_EMOTION_ALIASES:
+            mapped_base = _DIALOGUE_EMOTION_ALIASES[plain_pref]
+            return mapped_base if idx_num <= 0 else f"{mapped_base}_{idx_num}"
+
+    plain = _strip_vn_accents_lower(clean_raw)
+    if plain in _DIALOGUE_EMOTION_ALIASES:
+        return _DIALOGUE_EMOTION_ALIASES[plain]
+
+    slug = re.sub(r"[^a-z0-9]+", "_", plain).strip("_")[:40]
+    if slug:
+        return slug
+    fallback_base = (base_emotion or "gentle").strip().lower()
+    return fallback_base if fallback_base in EMOTION_PROFILES else "gentle"
+
+
+def resolve_base_emotion_key(emo_key: Optional[str], profile_entry: Optional[Dict] = None) -> str:
+    """Truy xuất sắc thái gốc chuẩn trong `EMOTION_PROFILES` cho cả Tag mở rộng / đa biến thể (VD: `gentle_2` -> `gentle`)."""
+    clean = (emo_key or "normal").strip().lower()
+    if clean in EMOTION_PROFILES:
+        return clean
+    if isinstance(profile_entry, dict):
+        meta = (profile_entry.get("emotion_labels") or {}).get(clean)
+        if isinstance(meta, dict):
+            b_emo = str(meta.get("base_emotion") or "").strip().lower()
+            if b_emo in EMOTION_PROFILES:
+                return b_emo
+    for known_k in EMOTION_PROFILES.keys():
+        if clean.startswith(f"{known_k}_"):
+            return known_k
+    if clean in _DIALOGUE_EMOTION_ALIASES:
+        return _DIALOGUE_EMOTION_ALIASES[clean]
+    return "normal"
+
+
+def resolve_profile_emotion_key(
+    requested_emo: Optional[str],
+    profile_entry: Optional[Dict] = None,
+    default_emotion: str = "normal",
+) -> str:
+    """
+    Đối chiếu tên hoặc mã cảm xúc người dùng nhập (trong ô chọn, Đa Vai `[Vai | Nhẹ nhàng 2]` hoặc Bot API)
+    với đúng slot cảm xúc đã lưu của nhân vật (hỗ trợ cả có dấu, không dấu và đánh số).
+    """
+    if not requested_emo or not str(requested_emo).strip():
+        return (default_emotion or "normal").strip().lower()
+
+    raw_clean = re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(requested_emo)).strip())
+    low = raw_clean.lower()
+    plain = _strip_vn_accents_lower(raw_clean)
+
+    emotions_map = (profile_entry.get("emotions") or {}) if isinstance(profile_entry, dict) else {}
+    labels_map = (profile_entry.get("emotion_labels") or {}) if isinstance(profile_entry, dict) else {}
+
+    # 1. Khớp trực tiếp khóa slot trong nhân vật
+    if low in emotions_map:
+        return low
+    for ek in emotions_map.keys():
+        if str(ek).lower() == low:
+            return str(ek)
+
+    # 2. Khớp theo tên hiển thị Tag riêng đã gắn trên nhân vật (VD: 'Nhẹ nhàng 2', 'Kể chuyện đêm')
+    if isinstance(labels_map, dict):
+        for ek, meta in labels_map.items():
+            if ek not in emotions_map:
+                continue
+            lbl = meta.get("label") if isinstance(meta, dict) else str(meta or "")
+            if not lbl:
+                continue
+            if re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(lbl)).strip()).lower() == low:
+                return str(ek)
+            if _strip_vn_accents_lower(str(lbl)) == plain and plain:
+                return str(ek)
+
+    # 3. Khớp dạng đánh số '<Cảm xúc> <N>' (VD: 'nhẹ nhàng 2' -> 'gentle_2', 'nhẹ nhàng 1' -> 'gentle_1' hoặc 'gentle')
+    cand_slug = slugify_emotion_tag_key(raw_clean)
+    if cand_slug in emotions_map:
+        return cand_slug
+    if cand_slug.endswith("_1") and cand_slug[:-2] in emotions_map:
+        return cand_slug[:-2]
+
+    # 4. Khớp từ điển bí danh cảm xúc chuẩn
+    if low in _DIALOGUE_EMOTION_ALIASES:
+        return _DIALOGUE_EMOTION_ALIASES[low]
+    if plain in _DIALOGUE_EMOTION_ALIASES:
+        return _DIALOGUE_EMOTION_ALIASES[plain]
+    if cand_slug in EMOTION_PROFILES:
+        return cand_slug
+
+    return (default_emotion or "normal").strip().lower()
 
 
 def load_pronunciation_dict() -> List[Dict]:
@@ -871,20 +1010,22 @@ def _resolve_profile_key(candidate: str, available_profiles: Optional[Dict]) -> 
     return None
 
 
-def _resolve_dialogue_emotion(raw_emo: Optional[str], default_emotion: str = "normal") -> str:
-    if not raw_emo or not raw_emo.strip():
-        return default_emotion or "normal"
-    clean = re.sub(r"\s+", " ", raw_emo.strip()).lower()
-    return _DIALOGUE_EMOTION_ALIASES.get(clean, default_emotion or "normal")
+def _resolve_dialogue_emotion(
+    raw_emo: Optional[str],
+    default_emotion: str = "normal",
+    speaker_profile: Optional[Dict] = None,
+) -> str:
+    return resolve_profile_emotion_key(raw_emo, profile_entry=speaker_profile, default_emotion=default_emotion)
 
 
 def _parse_dialogue_modifiers(
     raw_mods: Optional[str],
     default_emotion: str = "normal",
+    speaker_profile: Optional[Dict] = None,
 ) -> tuple[str, Optional[float], float]:
     """
-    Trích xuất Cảm xúc + Tốc độ riêng (`1.15x`) + Âm lượng riêng (`+2dB`, `-1.5dB`)
-    từ chuỗi tùy chọn trong thẻ `[Nhân vật | vui vẻ | 1.15x | +2dB]`.
+    Trích xuất Cảm xúc (bao gồm cả Tag cảm xúc riêng như `Nhẹ nhàng 2`, `Hào hứng`, `Kể chuyện đêm`)
+    + Tốc độ riêng (`1.15x`) + Âm lượng riêng (`+2dB`, `-1.5dB`) từ `[Nhân vật | nhẹ nhàng 2 | 1.05x | +1dB]`.
     """
     resolved_emo = (default_emotion or "normal").strip().lower()
     speed_override: Optional[float] = None
@@ -893,7 +1034,8 @@ def _parse_dialogue_modifiers(
         return resolved_emo, speed_override, gain_db
 
     for part in raw_mods.split("|"):
-        tok = re.sub(r"\s+", " ", part.strip()).lower()
+        raw_part = part.strip()
+        tok = re.sub(r"\s+", " ", raw_part).lower()
         if not tok:
             continue
         m_spd = re.fullmatch(r"(?:tốc độ\s*|speed\s*)?([0-9]+(?:[.,][0-9]+)?)\s*x", tok)
@@ -912,8 +1054,9 @@ def _parse_dialogue_modifiers(
                 continue
             except ValueError:
                 pass
-        if tok in _DIALOGUE_EMOTION_ALIASES:
-            resolved_emo = _DIALOGUE_EMOTION_ALIASES[tok]
+        cand_emo = resolve_profile_emotion_key(raw_part, profile_entry=speaker_profile, default_emotion="")
+        if cand_emo:
+            resolved_emo = cand_emo
 
     return resolved_emo, speed_override, gain_db
 
@@ -959,9 +1102,13 @@ def parse_dialogue_line(
         if not (cand_mods is None and _is_reserved_acting_or_pause_tag(cand_speaker)):
             matched_prof = _resolve_profile_key(cand_speaker, available_profiles)
             if matched_prof or sep_char or cand_mods is not None:
-                resolved_emo, spd_ov, gain_ov = _parse_dialogue_modifiers(cand_mods, fallback_emo)
+                eff_speaker = matched_prof or default_speaker
+                spk_entry = (available_profiles or {}).get(eff_speaker) if eff_speaker else None
+                resolved_emo, spd_ov, gain_ov = _parse_dialogue_modifiers(
+                    cand_mods, fallback_emo, speaker_profile=spk_entry
+                )
                 return {
-                    "speaker": matched_prof or default_speaker,
+                    "speaker": eff_speaker,
                     "speaker_label": matched_prof or cand_speaker,
                     "emotion": resolved_emo,
                     "item_speed": spd_ov,
@@ -972,7 +1119,7 @@ def parse_dialogue_line(
 
     # 2. Dạng tên trực tiếp trước dấu hai chấm: `Lạc Long Quân (tức giận): ...` hoặc `Âu Cơ: ...`
     m_colon = re.match(
-        r"^([^:\[\]()]{1,42}?)(?:\s*\(([^()]{1,25})\))?\s*[:：]\s*(.+)$",
+        r"^([^:\[\]()]{1,42}?)(?:\s*\(([^()]{1,36})\))?\s*[:：]\s*(.+)$",
         line,
     )
     if m_colon:
@@ -981,7 +1128,10 @@ def parse_dialogue_line(
         body_text = m_colon.group(3).strip()
         matched_prof = _resolve_profile_key(cand_speaker, available_profiles)
         if matched_prof:
-            resolved_emo, spd_ov, gain_ov = _parse_dialogue_modifiers(cand_mods, fallback_emo)
+            spk_entry = (available_profiles or {}).get(matched_prof)
+            resolved_emo, spd_ov, gain_ov = _parse_dialogue_modifiers(
+                cand_mods, fallback_emo, speaker_profile=spk_entry
+            )
             return {
                 "speaker": matched_prof,
                 "speaker_label": matched_prof,

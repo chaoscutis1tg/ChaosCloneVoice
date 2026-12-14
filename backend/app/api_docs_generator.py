@@ -18,12 +18,12 @@ API_INTEGRATION_MD_FILENAME = "API_INTEGRATION.md"
 
 
 def build_api_integration_markdown(
-    version_tag: str = "v3.5.0",
+    version_tag: str = "v3.6.0",
     base_url: str = "http://<IP_LAN_MAY_CHU>:5173",
     sample_voice: str = "Thanh Lương",
 ) -> str:
     """Sinh nội dung đầy đủ của tệp tài liệu `API_INTEGRATION.md` cho Bản Web Mạng LAN."""
-    clean_ver = (version_tag or "v3.5.0").strip()
+    clean_ver = (version_tag or "v3.6.0").strip()
     clean_base = (base_url or "http://<IP_LAN_MAY_CHU>:5173").rstrip("/")
     clean_voice = (sample_voice or "Thanh Lương").strip()
     updated_date = datetime.now(timezone.utc).strftime("%d/%m/%Y")
