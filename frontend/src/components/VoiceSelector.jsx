@@ -25,6 +25,7 @@ import {
   Headphones,
   Scissors,
   RotateCcw,
+  FileAudio,
 } from 'lucide-react';
 import { ChaoIcon } from './brand';
 import { chaoAsset } from './brand/assetPaths';
@@ -125,6 +126,16 @@ export default function VoiceSelector({
 
   const [showManageDrawer, setShowManageDrawer] = useState(false);
   const [showEmotionForgerModal, setShowEmotionForgerModal] = useState(false);
+  const [emotionForgerStartMode, setEmotionForgerStartMode] = useState('ai_forge');
+  const [addTargetMode, setAddTargetMode] = useState('new_character'); // 'new_character' | 'existing_emotion'
+  const [targetExistingChar, setTargetExistingChar] = useState('');
+  const [existingBaseEmotion, setExistingBaseEmotion] = useState('gentle');
+  const [existingCustomTag, setExistingCustomTag] = useState('');
+  const [existingTagEdited, setExistingTagEdited] = useState(false);
+  const [existingSlotMode, setExistingSlotMode] = useState('auto_new');
+  const [existingAutoTrim, setExistingAutoTrim] = useState(true);
+  const [isAttachingExistingEmo, setIsAttachingExistingEmo] = useState(false);
+  const [attachExistingErr, setAttachExistingErr] = useState('');
   const [renameInput, setRenameInput] = useState('');
   const [categoryInput, setCategoryInput] = useState('');
   const [isMutatingProfile, setIsMutatingProfile] = useState(false);
@@ -501,6 +512,97 @@ export default function VoiceSelector({
     ? Object.keys(profiles[selectedProfile]?.emotions || {}).length
     : 0;
 
+  const resolvedExistingTargetChar =
+    targetExistingChar && profileKeys.includes(targetExistingChar)
+      ? targetExistingChar
+      : selectedProfile && profileKeys.includes(selectedProfile)
+        ? selectedProfile
+        : profileKeys[0] || '';
+
+  const autoExistingEmotionTag = (() => {
+    const emoObj = EMOTION_OPTIONS.find((e) => e.id === existingBaseEmotion) || EMOTION_OPTIONS[1];
+    const baseShort = emoObj?.shortLabel || emoObj?.label || 'Nhẹ nhàng';
+    const entry = resolvedExistingTargetChar ? profiles[resolvedExistingTargetChar] : null;
+    if (!entry?.emotions) return baseShort;
+    const labelsMap = entry.emotion_labels || {};
+    let count = 0;
+    for (const ek of Object.keys(entry.emotions)) {
+      if (ek === existingBaseEmotion || ek.startsWith(`${existingBaseEmotion}_`)) {
+        count += 1;
+      } else if (labelsMap[ek]?.base_emotion === existingBaseEmotion) {
+        count += 1;
+      }
+    }
+    return count === 0 ? baseShort : `${baseShort} ${count + 1}`;
+  })();
+
+  const resolvedExistingTagLabel = existingTagEdited ? existingCustomTag : autoExistingEmotionTag;
+
+  const handleAttachEmotionToExistingCharacter = async () => {
+    if (isAttachingExistingEmo) return;
+    setAttachExistingErr('');
+    if (!resolvedExistingTargetChar) {
+      setAttachExistingErr('Vui lòng chọn nhân vật cần thêm file cảm xúc.');
+      return;
+    }
+    if (!file) {
+      setAttachExistingErr('Vui lòng chọn file âm thanh (.WAV, .MP3...) hoặc thu Micro.');
+      return;
+    }
+    if (!resolvedExistingTagLabel.trim()) {
+      setAttachExistingErr('Vui lòng nhập Tên Tag cảm xúc hiển thị (VD: Nhẹ nhàng, Nhẹ nhàng 2...).');
+      return;
+    }
+    if (!voiceConsent) {
+      setAttachExistingErr('Vui lòng tích xác nhận quyền sử dụng hợp pháp giọng mẫu này.');
+      return;
+    }
+
+    setIsAttachingExistingEmo(true);
+    try {
+      const fd = new FormData();
+      fd.append('target_profile_name', resolvedExistingTargetChar);
+      fd.append('base_emotion', existingBaseEmotion);
+      fd.append('tag_label', resolvedExistingTagLabel.trim());
+      fd.append('slot_mode', existingSlotMode);
+      fd.append('auto_trim_golden', existingAutoTrim && !optSummary ? 'true' : 'false');
+      fd.append('clean_bgm', 'false');
+      if (newProfileTranscript?.trim()) {
+        fd.append('ref_transcript', newProfileTranscript.trim());
+      }
+      fd.append('voice_consent', 'true');
+      fd.append('file', file);
+
+      const res = await apiFetch('/api/profiles/attach-emotion-file', {
+        method: 'POST',
+        body: fd,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || 'Không thể gắn file âm thanh vào cảm xúc nhân vật.');
+      }
+
+      const saved = data.saved || {};
+      setFile(null);
+      setSampleReport(null);
+      setRawBackupFile(null);
+      setOptSummary(null);
+      setNewProfileTranscript('');
+      setVoiceConsent?.(false);
+      setExistingTagEdited(false);
+      setIsCreatingProfile(false);
+      await onProfilesMutated?.(saved.profile_name || resolvedExistingTargetChar);
+      if (saved.profile_name) {
+        setSelectedProfile(saved.profile_name);
+        setSelectedEmotion(saved.emotion_key || 'normal');
+      }
+    } catch (err) {
+      setAttachExistingErr(err.message || 'Lỗi khi gắn file cảm xúc vào nhân vật.');
+    } finally {
+      setIsAttachingExistingEmo(false);
+    }
+  };
+
   return (
     <div className="studio-card">
       <div className="section-header" style={{ marginBottom: '0.75rem' }}>
@@ -753,25 +855,52 @@ export default function VoiceSelector({
 
             <div>
               <label className="field-label">Sắc thái diễn xuất</label>
-              <select
-                value={selectedEmotion}
-                onChange={(e) => {
-                  const nextEmo = e.target.value;
-                  setSelectedEmotion(nextEmo);
-                  setConfirmDeleteScope('');
-                  if (showTranscriptEditor && selectedProfile) {
-                    loadTranscriptForCurrent(selectedProfile, nextEmo);
-                  }
-                }}
-                className="control-select"
-                disabled={!selectedProfile}
-              >
-                {buildProfileEmotionOptions(profiles[selectedProfile]).map((em) => (
-                  <option key={em.id} value={em.id}>
-                    {em.label} {em.hasDedicatedFile ? '✓' : '(Giữ giọng gốc)'}
-                  </option>
-                ))}
-              </select>
+              <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'stretch' }}>
+                <select
+                  value={selectedEmotion}
+                  onChange={(e) => {
+                    const nextEmo = e.target.value;
+                    setSelectedEmotion(nextEmo);
+                    setConfirmDeleteScope('');
+                    if (showTranscriptEditor && selectedProfile) {
+                      loadTranscriptForCurrent(selectedProfile, nextEmo);
+                    }
+                  }}
+                  className="control-select"
+                  style={{ flex: 1, minWidth: 0 }}
+                  disabled={!selectedProfile}
+                >
+                  {buildProfileEmotionOptions(profiles[selectedProfile]).map((em) => (
+                    <option key={em.id} value={em.id}>
+                      {em.label} {em.hasDedicatedFile ? '✓' : '(Giữ giọng gốc)'}
+                    </option>
+                  ))}
+                </select>
+
+                {selectedProfile && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmotionForgerStartMode('direct_file');
+                      setShowEmotionForgerModal(true);
+                    }}
+                    className="btn-secondary"
+                    style={{
+                      minHeight: '40px',
+                      padding: '0 0.56rem',
+                      flexShrink: 0,
+                      borderColor: 'color-mix(in srgb, var(--cs-primary) 45%, var(--cs-border))',
+                      color: 'var(--cs-primary-ink)',
+                      fontSize: '0.73rem',
+                      fontWeight: 650,
+                    }}
+                    title={`Thêm trực tiếp file .WAV / .MP3 cảm xúc có sẵn vào "${selectedProfile}" mà không cần tạo lại`}
+                  >
+                    <FileAudio size={14} />
+                    <span>+ File</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -874,8 +1003,8 @@ export default function VoiceSelector({
               className="voice-actions-bar"
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(115px, 1fr))',
-                gap: '0.42rem',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(96px, 1fr))',
+                gap: '0.38rem',
               }}
             >
               <button
@@ -894,7 +1023,31 @@ export default function VoiceSelector({
 
               <button
                 type="button"
-                onClick={() => setShowEmotionForgerModal(true)}
+                onClick={() => {
+                  setEmotionForgerStartMode('direct_file');
+                  setShowEmotionForgerModal(true);
+                }}
+                className="btn-secondary"
+                style={{
+                  padding: '0.42rem 0.52rem',
+                  borderColor: 'color-mix(in srgb, var(--cs-success) 45%, var(--cs-border))',
+                  color: 'var(--cs-text)',
+                  fontWeight: 600,
+                }}
+                title="Tải trực tiếp file .WAV hoặc .MP3 có sẵn gắn thẳng vào phần cảm xúc của nhân vật (không cần tạo lại)"
+              >
+                <FileAudio size={14} style={{ color: 'var(--cs-success)', flexShrink: 0 }} />
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  + Gắn file
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setEmotionForgerStartMode('ai_forge');
+                  setShowEmotionForgerModal(true);
+                }}
                 className="btn-secondary"
                 style={{
                   padding: '0.42rem 0.62rem',
@@ -906,7 +1059,9 @@ export default function VoiceSelector({
                 title="Tạo 3 phương án sắc thái cảm xúc khác nhau (Nhẹ nhàng 1, Nhẹ nhàng 2, Xúc động, Buồn, Vui, Hào hứng...) từ giọng gốc này để nghe chọn và gắn Tag"
               >
                 <Sparkles size={14} />
-                <span>+ Tạo cảm xúc</span>
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  + Tạo cảm xúc
+                </span>
               </button>
 
               <button
@@ -1182,14 +1337,56 @@ export default function VoiceSelector({
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.68rem' }}>
+          {profileKeys.length > 0 && (
+            <div>
+              <label className="field-label">Mục tiêu lưu mẫu âm thanh</label>
+              <div
+                className="segmented-tabs"
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                  width: '100%',
+                }}
+              >
+                <button
+                  type="button"
+                  className={`segmented-btn ${addTargetMode === 'new_character' ? 'active' : ''}`}
+                  onClick={() => {
+                    setAddTargetMode('new_character');
+                    setAttachExistingErr('');
+                  }}
+                >
+                  <UploadCloud size={13} />
+                  <span>Tạo nhân vật mới</span>
+                </button>
+                <button
+                  type="button"
+                  className={`segmented-btn ${addTargetMode === 'existing_emotion' ? 'active' : ''}`}
+                  onClick={() => {
+                    setAddTargetMode('existing_emotion');
+                    if (addSourceMode === 'blend') setAddSourceMode('upload');
+                    setAttachExistingErr('');
+                  }}
+                >
+                  <FileAudio size={13} />
+                  <span>Gắn cảm xúc vào nhân vật có sẵn</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           <div>
-            <label className="field-label">Phương thức tạo giọng mới</label>
+            <label className="field-label">
+              {addTargetMode === 'existing_emotion'
+                ? 'Nguồn file âm thanh cảm xúc (.WAV / .MP3)'
+                : 'Phương thức tạo giọng mới'}
+            </label>
             <div
               className="segmented-tabs"
               style={{
                 display: 'grid',
                 gridTemplateColumns:
-                  profileKeys.length >= 2
+                  addTargetMode !== 'existing_emotion' && profileKeys.length >= 2
                     ? 'repeat(3, minmax(0, 1fr))'
                     : 'repeat(2, minmax(0, 1fr))',
                 width: '100%',
@@ -1205,7 +1402,7 @@ export default function VoiceSelector({
                 }}
               >
                 <UploadCloud size={13} />
-                <span>Tải file</span>
+                <span>Tải file (.WAV/.MP3)</span>
               </button>
               <button
                 type="button"
@@ -1219,7 +1416,7 @@ export default function VoiceSelector({
                 <Mic size={13} />
                 <span>Thu Micro</span>
               </button>
-              {profileKeys.length >= 2 && (
+              {addTargetMode !== 'existing_emotion' && profileKeys.length >= 2 && (
                 <button
                   type="button"
                   disabled={isBlendLocked}
@@ -1244,48 +1441,142 @@ export default function VoiceSelector({
             </div>
           </div>
 
-          <div className="responsive-2col" style={{ gap: '0.55rem' }}>
-            <div>
-              <label className="field-label">Tên nhân vật</label>
-              <input
-                type="text"
-                placeholder="VD: Thuyết minh viên..."
-                value={newProfileName}
-                onChange={(e) => setNewProfileName(e.target.value)}
-                className="control-input"
-              />
-            </div>
-            <div>
-              <label className="field-label">Sắc thái mẫu</label>
-              <select
-                value={newProfileEmotion}
-                onChange={(e) => setNewProfileEmotion(e.target.value)}
-                className="control-select"
-              >
-                {EMOTION_OPTIONS.map((em) => (
-                  <option key={em.id} value={em.id}>
-                    {em.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+          {addTargetMode === 'existing_emotion' && profileKeys.length > 0 ? (
+            <div className="sub-drawer" style={{ display: 'flex', flexDirection: 'column', gap: '0.52rem' }}>
+              <div className="responsive-2col" style={{ gap: '0.55rem' }}>
+                <div>
+                  <label className="field-label">Chọn nhân vật có sẵn</label>
+                  <select
+                    value={resolvedExistingTargetChar}
+                    onChange={(e) => {
+                      setTargetExistingChar(e.target.value);
+                      setExistingTagEdited(false);
+                    }}
+                    className="control-select"
+                    style={{ background: 'var(--cs-card-bg)' }}
+                  >
+                    {profileKeys.map((p) => (
+                      <option key={p} value={p}>
+                        {p} ({Object.keys(profiles[p]?.emotions || {}).length} sắc thái)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="field-label">Nhóm cảm xúc gốc</label>
+                  <select
+                    value={existingBaseEmotion}
+                    onChange={(e) => {
+                      setExistingBaseEmotion(e.target.value);
+                      setExistingTagEdited(false);
+                    }}
+                    className="control-select"
+                    style={{ background: 'var(--cs-card-bg)' }}
+                  >
+                    {EMOTION_OPTIONS.map((em) => (
+                      <option key={em.id} value={em.id}>
+                        {em.shortLabel || em.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
 
-          <div>
-            <label className="field-label">Nhóm phân loại</label>
-            <select
-              value={newProfileCategory}
-              onChange={(e) => setNewProfileCategory(e.target.value)}
-              className="control-select"
-            >
-              <option value="">Tự động phân nhóm</option>
-              {VOICE_CATEGORY_OPTIONS.filter((c) => c.id !== 'all').map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.label}
-                </option>
-              ))}
-            </select>
-          </div>
+              <div className="responsive-2col" style={{ gap: '0.55rem' }}>
+                <div>
+                  <label className="field-label">Tên Tag cảm xúc hiển thị</label>
+                  <input
+                    type="text"
+                    placeholder="VD: Nhẹ nhàng, Nhẹ nhàng 2..."
+                    value={resolvedExistingTagLabel}
+                    onChange={(e) => {
+                      setExistingCustomTag(e.target.value);
+                      setExistingTagEdited(true);
+                    }}
+                    className="control-input"
+                    style={{ background: 'var(--cs-card-bg)' }}
+                  />
+                </div>
+                <div>
+                  <label className="field-label">Khi trùng tên Tag đã có</label>
+                  <select
+                    value={existingSlotMode}
+                    onChange={(e) => setExistingSlotMode(e.target.value)}
+                    className="control-select"
+                    style={{ background: 'var(--cs-card-bg)' }}
+                  >
+                    <option value="auto_new">Tự thêm số mới (VD: Nhẹ nhàng 2)</option>
+                    <option value="overwrite">Ghi đè mẫu cảm xúc cùng tên</option>
+                  </select>
+                </div>
+              </div>
+
+              <label
+                className="toggle-row"
+                style={{
+                  justifyContent: 'flex-start',
+                  gap: '0.45rem',
+                  padding: '0.42rem 0.6rem',
+                  background: 'var(--cs-card-bg)',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={existingAutoTrim}
+                  onChange={(e) => setExistingAutoTrim(e.target.checked)}
+                  style={{ width: '15px', height: '15px', accentColor: 'var(--cs-primary)', flexShrink: 0 }}
+                />
+                <span style={{ fontSize: '0.73rem', color: 'var(--cs-text-muted)', lineHeight: 1.4 }}>
+                  Tự cắt đoạn Mẫu Vàng 8–10s rõ nhất nếu file dài trên 12 giây (giữ nguyên 100% giọng gốc, không render lại)
+                </span>
+              </label>
+            </div>
+          ) : (
+            <>
+              <div className="responsive-2col" style={{ gap: '0.55rem' }}>
+                <div>
+                  <label className="field-label">Tên nhân vật</label>
+                  <input
+                    type="text"
+                    placeholder="VD: Thuyết minh viên..."
+                    value={newProfileName}
+                    onChange={(e) => setNewProfileName(e.target.value)}
+                    className="control-input"
+                  />
+                </div>
+                <div>
+                  <label className="field-label">Sắc thái mẫu</label>
+                  <select
+                    value={newProfileEmotion}
+                    onChange={(e) => setNewProfileEmotion(e.target.value)}
+                    className="control-select"
+                  >
+                    {EMOTION_OPTIONS.map((em) => (
+                      <option key={em.id} value={em.id}>
+                        {em.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="field-label">Nhóm phân loại</label>
+                <select
+                  value={newProfileCategory}
+                  onChange={(e) => setNewProfileCategory(e.target.value)}
+                  className="control-select"
+                >
+                  <option value="">Tự động phân nhóm</option>
+                  {VOICE_CATEGORY_OPTIONS.filter((c) => c.id !== 'all').map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </>
+          )}
 
           {addSourceMode === 'blend' ? (
             <div className="sub-drawer" style={{ display: 'flex', flexDirection: 'column', gap: '0.62rem' }}>
@@ -1698,17 +1989,35 @@ export default function VoiceSelector({
                 </span>
               </label>
 
+              {attachExistingErr && addTargetMode === 'existing_emotion' && (
+                <div style={{ fontSize: '0.75rem', color: 'var(--cs-error)', fontWeight: 600 }}>
+                  {attachExistingErr}
+                </div>
+              )}
+
               {file && (
                 <button
                   type="button"
-                  onClick={onSaveNewProfile}
-                  disabled={isSavingSample || !voiceConsent}
+                  onClick={
+                    addTargetMode === 'existing_emotion' && profileKeys.length > 0
+                      ? handleAttachEmotionToExistingCharacter
+                      : onSaveNewProfile
+                  }
+                  disabled={(isSavingSample || isAttachingExistingEmo) || !voiceConsent}
                   className="btn-generate"
-                  style={{ minHeight: '44px', fontSize: '0.88rem' }}
+                  style={{ minHeight: '44px', fontSize: '0.86rem' }}
                   title={!voiceConsent ? 'Vui lòng tích xác nhận quyền sử dụng giọng mẫu ở trên' : undefined}
                 >
-                  {isSavingSample ? <Loader2 size={15} className="loader" /> : <Save size={15} />}
-                  <span>Lưu mẫu vào Kho Giọng &ldquo;{newProfileName || 'Mới'}&rdquo;</span>
+                  {isSavingSample || isAttachingExistingEmo ? (
+                    <Loader2 size={15} className="loader" />
+                  ) : (
+                    <Save size={15} />
+                  )}
+                  <span>
+                    {addTargetMode === 'existing_emotion' && profileKeys.length > 0
+                      ? `Gắn file cảm xúc "${resolvedExistingTagLabel || 'Mới'}" vào "${resolvedExistingTargetChar}"`
+                      : `Lưu mẫu vào Kho Giọng "${newProfileName || 'Mới'}"`}
+                  </span>
                 </button>
               )}
             </>
@@ -1717,9 +2026,11 @@ export default function VoiceSelector({
       )}
       {showEmotionForgerModal && (
         <EmotionVariantForger
+          key={emotionForgerStartMode}
           isModal
           profiles={profiles}
           initialProfile={selectedProfile}
+          initialWorkMode={emotionForgerStartMode}
           onClose={() => setShowEmotionForgerModal(false)}
           onVariantSaved={async (saved) => {
             await onProfilesMutated?.();

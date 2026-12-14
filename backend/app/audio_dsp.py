@@ -390,11 +390,11 @@ def clean_and_trim_reference(
             thresh_e = np.percentile(frame_energy[nonzero], 12)
             noise_frames = mag[:, nonzero & (frame_energy <= thresh_e)]
             noise_db = 20.0 * np.log10(float(np.mean(thresh_e)) + 1e-9)
-            if noise_frames.shape[1] >= 3 and noise_db > -42.0:
-                # Lọc mềm (gain sàn 0.25 thay vì 0.08) để không tạo tiếng chuông nước / robot
-                noise_profile = np.median(noise_frames, axis=1, keepdims=True) * 1.12
+            if noise_frames.shape[1] >= 3 and noise_db > -54.0:
+                # Lọc phổ êm khi phát hiện nhiễu nền / nén MP3 (> -54 dB), giữ sàn 0.18 không gây tiếng nước
+                noise_profile = np.median(noise_frames, axis=1, keepdims=True) * 1.15
                 snr_post = (mag**2) / (noise_profile**2 + 1e-12)
-                gain = np.clip((snr_post - 0.85) / np.maximum(snr_post, 1e-6), 0.25, 1.0)
+                gain = np.clip((snr_post - 0.90) / np.maximum(snr_post, 1e-6), 0.18, 1.0)
                 gain = uniform_filter(gain, size=(3, 5))
                 _, wav_clean = signal.istft(zxx * gain, fs=sr, nperseg=n_fft, noverlap=n_fft - hop)
                 wav = wav_clean[: len(wav)].astype(np.float32)
@@ -1763,7 +1763,7 @@ def shift_pitch_preserve_formants(
     """
     wav = np.asarray(wav_1d, dtype=np.float32).squeeze()
     semi = float(np.clip(semitones or 0.0, -3.5, 3.5))
-    if wav.ndim != 1 or len(wav) < int(0.24 * sr) or abs(semi) < 0.08:
+    if wav.ndim != 1 or len(wav) < int(0.24 * sr) or abs(semi) < 0.14:
         return wav
 
     n_orig = len(wav)
@@ -1796,19 +1796,19 @@ def shift_pitch_preserve_formants(
         if vs.shape[1] == 0:
             vs = mag_s
 
-        # Sigma lớn (~6.5 bin ~ 150 Hz) chỉ giữ cấu trúc Formant vòm họng F1/F2/F3, không chạm vào vạch hài F0 mới
-        env_o_db = gaussian_filter1d(20.0 * np.log10(np.mean(vo, axis=1) + 1e-7), sigma=6.5)
-        env_s_db = gaussian_filter1d(20.0 * np.log10(np.mean(vs, axis=1) + 1e-7), sigma=6.5)
+        # Sigma lớn (~7.0 bin) chỉ giữ cấu trúc Formant vòm họng F1/F2/F3 (120–4200 Hz)
+        env_o_db = gaussian_filter1d(20.0 * np.log10(np.mean(vo, axis=1) + 1e-7), sigma=7.0)
+        env_s_db = gaussian_filter1d(20.0 * np.log10(np.mean(vs, axis=1) + 1e-7), sigma=7.0)
         env_o_db -= float(np.mean(env_o_db))
         env_s_db -= float(np.mean(env_s_db))
 
-        # Bảo toàn ~82% Formant gốc (để lại ~18% dịch sáng/ấm tự nhiên khi con người thực sự vui/buồn)
-        delta_db = np.clip((env_o_db - env_s_db) * 0.82, -7.5, 7.5)
+        # Giới hạn bù Formant êm (±4.0 dB) và hạ hẳn về 0 dB trên 4800 Hz để TUYỆT ĐỐI KHÔNG khuếch đại nhiễu xì cao tần
+        delta_db = np.clip((env_o_db - env_s_db) * 0.76, -4.0, 4.0)
         weight = np.ones_like(freqs, dtype=np.float32)
-        weight[freqs < 95.0] = np.clip(freqs[freqs < 95.0] / 95.0, 0.0, 1.0)
-        hi_m = freqs > 7600.0
+        weight[freqs < 110.0] = np.clip(freqs[freqs < 110.0] / 110.0, 0.0, 1.0)
+        hi_m = freqs > 3400.0
         if np.any(hi_m):
-            weight[hi_m] = np.clip(1.0 - (freqs[hi_m] - 7600.0) / 3400.0, 0.1, 1.0)
+            weight[hi_m] = np.clip(1.0 - (freqs[hi_m] - 3400.0) / 1500.0, 0.0, 1.0)
 
         gain_lin = (10.0 ** ((delta_db * weight) / 20.0)).astype(np.float32)[:, None]
         _, restored = signal.istft(z_shf * gain_lin, fs=sr, nperseg=n_fft, noverlap=n_fft - hop)
@@ -1827,12 +1827,11 @@ def sculpt_emotional_voice_dsp(
     seed: int = 42,
 ) -> np.ndarray:
     """
-    Điêu khắc Sắc thái Cảm xúc Phòng thu (`Emotion Variant Sculptor`) từ 1 giọng gốc:
-    - `pitch_semitones` (`-3.0 .. +3.0`): Nâng/hạ cao độ cảm xúc bảo toàn 100% Formant giọng gốc.
-    - `warmth_breath` (`-1.0 .. +1.0`):
-        + Dương (`> 0`): Tăng độ ấm cận mic, làm mềm phụ âm gắt & bổ sung hơi thở mịn bám theo âm tiết (Nhẹ nhàng / Tâm sự / Buồn).
-        + Âm (`< 0`): Nâng độ sáng rõ, độ nảy phụ âm & năng lượng dải hiện diện (Vui vẻ / Hào hứng / Tức giận).
-    - `tremor_intensity` (`0.0 .. 1.0`): Độ rung/nghẹn cảm xúc tự nhiên trên nguyên âm ngân (Xúc động / Sụt sịt).
+    Điêu khắc Sắc thái Cảm xúc Phòng thu Sạch Nhiễu 100% (`Zero-Noise Emotion Variant Sculptor`):
+    - Tuyệt đối KHÔNG cộng thêm bất kỳ tạp âm trắng/hơi thở giả lập nào (0% nhiễu xì trên tai nghe).
+    - `pitch_semitones`: Dịch cao độ khóa Formant êm mượt, cắt bù phổ > 4.8 kHz chống nổi hạt vocoder.
+    - `warmth_breath`: Cân bằng EQ pha tuyến tính (Ấm dịu êm tai cho Nhẹ nhàng/Buồn ↔ Rõ nét 1.8–4.5 kHz cho Vui/Hào hứng).
+    - Tự động chạy `clean_vocoder_fizz_and_floor` cuối chu trình để nền âm tĩnh sạch tuyệt đối.
     """
     wav = np.asarray(wav_1d, dtype=np.float32).squeeze()
     if wav.ndim != 1 or len(wav) < int(0.16 * sr):
@@ -1840,62 +1839,52 @@ def sculpt_emotional_voice_dsp(
 
     orig_rms = float(np.sqrt(np.mean(wav**2))) + 1e-8
 
-    # 1. Dịch cao độ F0 khóa Formant giọng gốc
-    if abs(float(pitch_semitones or 0.0)) >= 0.08:
+    # 1. Dịch cao độ F0 khóa Formant giọng gốc (chỉ kích hoạt khi độ lệch đủ rõ >= 0.14 bán âm)
+    if abs(float(pitch_semitones or 0.0)) >= 0.14:
         wav = shift_pitch_preserve_formants(wav, sr=sr, semitones=float(pitch_semitones))
 
-    # 2. Điều hướng Độ ấm & Hơi thở (+) vs Độ sáng & Năng lượng (-)
+    # 2. Điều hướng Độ ấm êm dịu (+) vs Độ sáng rõ dải trung (-) hoàn toàn bằng bộ lọc Biquad sạch 0% nhiễu
     wb = float(np.clip(warmth_breath or 0.0, -1.0, 1.0))
-    nyq = 0.5 * float(sr)
     if wb > 0.05:
-        sos_warm = _biquad_shelf_sos(230.0, 2.3 * wb, 0.71, sr, kind="low")
-        sos_soft_hi = _biquad_shelf_sos(3100.0, -1.65 * wb, 0.71, sr, kind="high")
+        sos_warm = _biquad_shelf_sos(220.0, 1.85 * wb, 0.71, sr, kind="low")
+        sos_soft_hi = _biquad_shelf_sos(2950.0, -1.95 * wb, 0.71, sr, kind="high")
         wav = signal.sosfiltfilt(np.vstack([sos_warm, sos_soft_hi]), wav).astype(np.float32)
-
-        # Bổ sung lớp hơi thở mịn (Voiced-Gated Aspiration Air 4.6–8.4 kHz) chỉ bám theo âm tiết đang phát âm (0% xì nền)
-        if nyq > 8600.0 and len(wav) > 512:
-            rng = np.random.default_rng(int(seed) + 313)
-            air_noise = rng.standard_normal(len(wav)).astype(np.float32)
-            sos_air = signal.butter(2, [4600.0 / nyq, min(0.92, 8500.0 / nyq)], btype="bandpass", output="sos")
-            air_band = signal.sosfiltfilt(sos_air, air_noise).astype(np.float32)
-            env = gaussian_filter1d(np.abs(wav), sigma=max(4, int(0.012 * sr)))
-            p90_e = float(np.percentile(env, 90)) + 1e-8
-            voiced_gate = np.clip((env - p90_e * 0.12) / (p90_e * 0.75), 0.0, 1.0) ** 1.3
-            air_mix = air_band * voiced_gate * (0.042 * wb)
-            wav = (wav + air_mix).astype(np.float32)
     elif wb < -0.05:
         bright = abs(wb)
-        sos_tight = _biquad_shelf_sos(185.0, -1.25 * bright, 0.71, sr, kind="low")
-        sos_pres = _biquad_shelf_sos(2250.0, 2.15 * bright, 0.71, sr, kind="high")
-        wav = signal.sosfiltfilt(np.vstack([sos_tight, sos_pres]), wav).astype(np.float32)
+        sos_tight = _biquad_shelf_sos(180.0, -1.05 * bright, 0.71, sr, kind="low")
+        sos_pres = _biquad_shelf_sos(1950.0, 1.55 * bright, 0.71, sr, kind="high")
+        # Kìm dải siêu cao > 5800 Hz để giọng sáng rõ chữ nhưng tuyệt đối không kích tiếng xì sibilance/vocoder
+        sos_de_hiss = _biquad_shelf_sos(5800.0, -1.75 * bright, 0.71, sr, kind="high")
+        wav = signal.sosfiltfilt(np.vstack([sos_tight, sos_pres, sos_de_hiss]), wav).astype(np.float32)
 
-        # Tăng độ nảy bật chữ (Transient Punch) cho sắc thái Vui vẻ / Hào hứng / Tức giận
-        fast_e = gaussian_filter1d(np.abs(wav), sigma=max(1, int(0.006 * sr)))
-        slow_e = gaussian_filter1d(np.abs(wav), sigma=max(2, int(0.045 * sr))) + 1e-6
-        attack = np.clip((fast_e - slow_e) / slow_e, 0.0, 0.34)
-        wav = (wav * (1.0 + 0.32 * bright * attack)).astype(np.float32)
+        fast_e = gaussian_filter1d(np.abs(wav), sigma=max(1, int(0.007 * sr)))
+        slow_e = gaussian_filter1d(np.abs(wav), sigma=max(2, int(0.048 * sr))) + 1e-6
+        attack = np.clip((fast_e - slow_e) / slow_e, 0.0, 0.26)
+        wav = (wav * (1.0 + 0.22 * bright * attack)).astype(np.float32)
 
-    # 3. Độ rung / nghẹn dây thanh xúc động có chia thang mượt 0..100%
+    # 3. Độ rung / nghẹn dây thanh (chỉ kích hoạt rõ trên Xúc động / Khóc sụt sịt hoặc khi kéo tay >= 12%)
+    emo_clean = (base_emotion or "normal").strip().lower()
     trem = float(np.clip(tremor_intensity or 0.0, 0.0, 1.0))
-    if trem >= 0.05:
+    if emo_clean == "gentle" and trem < 0.15:
+        trem = 0.0
+    if trem >= 0.10:
         tremored = apply_choked_vocal_tremor(wav, sr=sr, seed=int(seed) + 71)
-        if len(tremored) == len(wav):
-            wav = ((1.0 - trem) * wav + trem * tremored).astype(np.float32)
-        else:
-            m_len = min(len(wav), len(tremored))
-            wav = ((1.0 - trem) * wav[:m_len] + trem * tremored[:m_len]).astype(np.float32)
+        m_len = min(len(wav), len(tremored))
+        wav = ((1.0 - trem) * wav[:m_len] + trem * tremored[:m_len]).astype(np.float32)
 
     # 4. Đường bao sắc thái tổng thể của câu (Macro Phrase Dynamics)
     wav = apply_emotion_contour_dsp(
         wav,
         sr=sr,
-        emotion=(base_emotion or "normal").strip().lower(),
+        emotion=emo_clean,
         apply_tremor=False,
         apply_macro_style=True,
         seed=int(seed),
     )
 
-    # Cân bằng lại năng lượng RMS tương đương bản gốc để không bị hụt hoặc vọt âm lượng
+    # 5. Lọc sạch hoàn toàn rìa cao tần > 9.6 kHz & hạ êm khoảng nghỉ giữa các chữ chống xì nền
+    wav = clean_vocoder_fizz_and_floor(wav, sr=sr)
+
     new_rms = float(np.sqrt(np.mean(wav**2))) + 1e-8
     wav = (wav * (orig_rms / new_rms)).astype(np.float32)
     wav = smooth_peak_limiter(wav, sr=sr, ceiling=0.92)

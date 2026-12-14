@@ -11,6 +11,7 @@ MODULE: main.py (Khởi tạo Ứng dụng FastAPI & Máy chủ Thương mại C
 ================================================================================
 """
 
+import asyncio
 import logging
 from logging.handlers import RotatingFileHandler
 import mimetypes
@@ -130,7 +131,28 @@ def create_app() -> FastAPI:
         )
 
     @application.on_event("startup")
-    def _on_startup() -> None:
+    async def _on_startup() -> None:
+        # Khử sạch cảnh báo thừa WinError 10054 của Python 3.10 ProactorEventLoop trên Windows
+        # khi trình duyệt ngắt sớm kết nối tải trước (<audio> preload / Range stream)
+        try:
+            loop = asyncio.get_running_loop()
+            prev_handler = loop.get_exception_handler()
+
+            def _quiet_windows_disconnect_handler(ev_loop, context):
+                exc = context.get("exception")
+                if isinstance(exc, ConnectionResetError) and getattr(exc, "winerror", None) == 10054:
+                    return
+                if isinstance(exc, OSError) and getattr(exc, "winerror", None) in (10053, 10054):
+                    return
+                if prev_handler is not None:
+                    prev_handler(ev_loop, context)
+                else:
+                    ev_loop.default_exception_handler(context)
+
+            loop.set_exception_handler(_quiet_windows_disconnect_handler)
+        except Exception:
+            pass
+
         if get_deployment_mode() != "desktop":
             ensure_multisubnet_firewall_rule(DEFAULT_APP_PORT)
         voice_engine.start_background_load()

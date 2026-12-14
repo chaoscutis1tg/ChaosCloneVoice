@@ -2735,3 +2735,76 @@ def save_forged_emotion_option_endpoint(payload: EmotionForgeSavePayload, reques
         "saved": saved,
         "profiles": updated_permitted,
     }
+
+
+@router.post("/profiles/attach-emotion-file")
+def attach_direct_emotion_file_to_profile_endpoint(
+    request: Request,
+    target_profile_name: str = Form(...),
+    base_emotion: str = Form("gentle"),
+    tag_label: Optional[str] = Form(""),
+    slot_mode: Optional[str] = Form("auto_new"),
+    auto_trim_golden: Optional[bool] = Form(True),
+    clean_bgm: Optional[bool] = Form(False),
+    ref_transcript: Optional[str] = Form(None),
+    category: Optional[str] = Form(None),
+    voice_consent: bool = Form(False),
+    file: UploadFile = File(...),
+):
+    """
+    Thêm trực tiếp tệp âm thanh có sẵn (.WAV / .MP3 / .M4A...) vào mục Sắc thái cảm xúc của nhân vật
+    mà KHÔNG cần tạo lại qua AI.
+    """
+    require_commercial_access()
+    if not voice_consent:
+        raise HTTPException(
+            status_code=400,
+            detail="Vui lòng tích xác nhận bạn có quyền sử dụng hợp pháp tệp giọng mẫu này.",
+        )
+
+    lic_now = get_license_status(is_local_request=_is_loopback_request(request))
+    voice_engine.sync_licensed_voices_from_vault(lic_now)
+    all_profs = voice_engine.load_profiles()
+    matched = voice_engine._match_profile_key(all_profs, target_profile_name)
+    if matched and not is_voice_permitted_by_license(matched, all_profs, lic_now):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Mã Bản Quyền hiện tại không bao gồm quyền chỉnh sửa nhân vật '{matched}'.",
+        )
+
+    raw_bytes = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="File âm thanh tải lên đang trống.")
+    if len(raw_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="File âm thanh vượt quá dung lượng tối đa cho phép (30 MB).")
+
+    suffix = os.path.splitext(file.filename or ".wav")[1] or ".wav"
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        tmp.write(raw_bytes)
+        tmp_path = tmp.name
+
+    try:
+        saved = voice_engine.attach_direct_emotion_audio_file(
+            target_profile_name=target_profile_name,
+            temp_upload_path=tmp_path,
+            base_emotion=base_emotion,
+            tag_label=tag_label or "",
+            slot_mode=slot_mode or "auto_new",
+            auto_trim_golden=True if auto_trim_golden is None else bool(auto_trim_golden),
+            clean_bgm=bool(clean_bgm),
+            ref_transcript=ref_transcript,
+            category=category,
+            consent_confirmed=True,
+        )
+        updated_permitted = filter_profiles_by_license(voice_engine.load_profiles(), lic_now)
+        return {
+            "success": True,
+            "saved": saved,
+            "profiles": updated_permitted,
+        }
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass

@@ -36,7 +36,11 @@ import soundfile as sf
 import torch
 from fastapi import HTTPException
 
-from .audio_analyzer import analyze_audio_signal
+from .audio_analyzer import (
+    analyze_audio_signal,
+    evaluate_voice_sample_quality,
+    extract_golden_reference_segment,
+)
 from .audio_dsp import (
     apply_emotion_contour_dsp,
     blend_two_voice_timbres,
@@ -44,6 +48,7 @@ from .audio_dsp import (
     detect_speech_segments_vad,
     isolate_vocal_from_background_music,
     load_mono_waveform,
+    match_reference_timbre,
     postprocess_generated_audio,
     sculpt_emotional_voice_dsp,
     synthesize_acoustic_cue,
@@ -1953,6 +1958,11 @@ class VoiceCloneEngine:
 
         effective_timbre_match = timbre_match and base_emo_key != "whisper"
         if isinstance(emotion_sculpt, dict):
+            # Khớp trước màu âm tự nhiên của mẫu gốc để khử hoàn toàn ánh kim vocoder trước khi điêu khắc cảm xúc
+            if cleaned_ref_wav is not None and base_emo_key != "whisper":
+                assembled_wav = match_reference_timbre(
+                    assembled_wav, reference_wav=cleaned_ref_wav, sr=sr, max_boost_cut_db=2.2
+                )
             assembled_wav = sculpt_emotional_voice_dsp(
                 assembled_wav,
                 sr=sr,
@@ -1962,7 +1972,6 @@ class VoiceCloneEngine:
                 tremor_intensity=float(emotion_sculpt.get("tremor_intensity") or 0.0),
                 seed=dsp_seed,
             )
-            # Giữ nguyên màu âm ấm/sáng vừa điêu khắc và trích xuất sẵn bản mẫu sạch 24kHz không phủ Room-Tone
             effective_timbre_match = False
             emotion_sculpt["_ref24k"] = postprocess_generated_audio(
                 assembled_wav,
@@ -2101,39 +2110,43 @@ class VoiceCloneEngine:
                 "d_warmth": 0.0,
                 "d_tremor": 0.0,
                 "spd_mul": 1.00,
-                "temp": 0.50,
-                "c_temp": 0.06,
-                "cfg": 2.14,
+                "pause_sc": 1.00,
+                "temp": 0.36,
+                "c_temp": 0.01,
+                "cfg": 2.24,
             },
             {
                 "title": f"{emo_label} • Đậm biểu cảm & Nhấn sâu",
-                "d_pitch": 0.42 * pol if pol != 0 else 0.34,
-                "d_warmth": -0.18 * pol if pol != 0 else 0.22,
-                "d_tremor": 0.16 if emo_k in ("emotional", "crying", "sad") else 0.0,
-                "spd_mul": 1.035 if pol > 0 else 0.965,
-                "temp": 0.63,
-                "c_temp": 0.09,
-                "cfg": 1.98,
+                "d_pitch": 0.28 * pol if pol != 0 else 0.24,
+                "d_warmth": -0.14 * pol if pol != 0 else 0.18,
+                "d_tremor": 0.14 if emo_k in ("emotional", "crying") else 0.0,
+                "spd_mul": 1.03 if pol > 0 else 0.96,
+                "pause_sc": 0.88 if pol > 0 else 1.12,
+                "temp": 0.44,
+                "c_temp": 0.03,
+                "cfg": 2.15,
             },
             {
-                "title": f"{emo_label} • Biến tấu màu giọng & Hơi thở",
-                "d_pitch": 0.78 * pol if pol != 0 else -0.38,
-                "d_warmth": -0.28 * pol if pol != 0 else -0.22,
-                "d_tremor": 0.24 if emo_k in ("emotional", "crying") else (0.08 if emo_k in ("sad", "gentle") else 0.0),
-                "spd_mul": 1.065 if pol > 0 else 0.935,
-                "temp": 0.72,
-                "c_temp": 0.12,
-                "cfg": 1.88,
+                "title": f"{emo_label} • Biến tấu nhịp & Màu giọng",
+                "d_pitch": 0.50 * pol if pol != 0 else -0.26,
+                "d_warmth": -0.24 * pol if pol != 0 else -0.18,
+                "d_tremor": 0.22 if emo_k in ("emotional", "crying") else 0.0,
+                "spd_mul": 1.06 if pol > 0 else 0.93,
+                "pause_sc": 0.80 if pol > 0 else 1.24,
+                "temp": 0.50,
+                "c_temp": 0.04,
+                "cfg": 2.08,
             },
             {
-                "title": f"{emo_label} • Phá cách giàu sắc thái",
-                "d_pitch": -0.30 * pol if pol != 0 else 0.55,
-                "d_warmth": 0.22 * pol if pol != 0 else 0.32,
-                "d_tremor": 0.12 if emo_k in ("emotional", "sad", "crying") else 0.0,
+                "title": f"{emo_label} • Tiết tấu sáng tạo",
+                "d_pitch": -0.22 * pol if pol != 0 else 0.38,
+                "d_warmth": 0.16 * pol if pol != 0 else 0.24,
+                "d_tremor": 0.10 if emo_k in ("emotional", "crying") else 0.0,
                 "spd_mul": 0.98 if pol > 0 else 1.02,
-                "temp": 0.76,
-                "c_temp": 0.13,
-                "cfg": 1.92,
+                "pause_sc": 1.06,
+                "temp": 0.52,
+                "c_temp": 0.04,
+                "cfg": 2.12,
             },
         ]
 
@@ -2143,19 +2156,20 @@ class VoiceCloneEngine:
         for opt_i in range(cnt):
             tpl = nuance_templates[opt_i % len(nuance_templates)]
             take_seed = int(round_entropy + opt_i * 7919 + int(rng.integers(17, 4999)))
-            p_st = round(float(np.clip(center_pitch + tpl["d_pitch"] + float(rng.uniform(-0.14, 0.14)), -3.0, 3.0)), 2)
-            w_br = round(float(np.clip(center_warmth + tpl["d_warmth"] + float(rng.uniform(-0.08, 0.08)), -1.0, 1.0)), 2)
+            p_st = round(float(np.clip(center_pitch + tpl["d_pitch"] + float(rng.uniform(-0.08, 0.08)), -2.6, 2.6)), 2)
+            w_br = round(float(np.clip(center_warmth + tpl["d_warmth"] + float(rng.uniform(-0.06, 0.06)), -1.0, 1.0)), 2)
             tr_v = round(
                 float(
                     np.clip(
-                        center_tremor + tpl["d_tremor"] + (float(rng.uniform(-0.04, 0.05)) if center_tremor > 0 else 0.0),
+                        center_tremor + tpl["d_tremor"] + (float(rng.uniform(-0.03, 0.04)) if center_tremor > 0 else 0.0),
                         0.0,
                         1.0,
                     )
                 ),
                 2,
             )
-            spd_v = round(float(np.clip(center_speed * tpl["spd_mul"] * float(rng.uniform(0.985, 1.015)), 0.68, 1.42)), 2)
+            spd_v = round(float(np.clip(center_speed * tpl["spd_mul"] * float(rng.uniform(0.988, 1.012)), 0.68, 1.42)), 2)
+            psc_v = round(float(np.clip(float(tpl.get("pause_sc", 1.0)), 0.65, 1.50)), 2)
 
             sculpt_box: Dict = {
                 "base_emotion": emo_k,
@@ -2182,6 +2196,7 @@ class VoiceCloneEngine:
                 custom_ref_text=custom_ref_tx,
                 normalize_lufs=True,
                 target_lufs=-16.0,
+                pause_scale=psc_v,
                 voice_fx="clean",
                 language=language,
                 emotion_sculpt=sculpt_box,
@@ -2426,6 +2441,148 @@ class VoiceCloneEngine:
                 "tag_label": final_label,
                 "base_emotion": base_emo,
                 "wav_filename": dst_wav_name,
+            }
+
+    def attach_direct_emotion_audio_file(
+        self,
+        target_profile_name: str,
+        temp_upload_path: str,
+        base_emotion: str = "gentle",
+        tag_label: str = "",
+        slot_mode: str = "auto_new",
+        auto_trim_golden: bool = True,
+        clean_bgm: bool = False,
+        ref_transcript: Optional[str] = None,
+        category: Optional[str] = None,
+        consent_confirmed: bool = True,
+    ) -> Dict:
+        """
+        Gắn trực tiếp file âm thanh có sẵn (.WAV / .MP3 / .M4A...) làm một Sắc thái cảm xúc của nhân vật
+        MÀ KHÔNG CẦN tạo lại bằng AI:
+        - Tự chuẩn hóa về 24kHz Mono PCM_16, hỗ trợ tự trích đoạn Mẫu Vàng 6–10.5s nếu file gốc dài (> 12s).
+        - Hỗ trợ gắn nhiều Tag cảm xúc trên cùng nhân vật (VD: 'Nhẹ nhàng', 'Nhẹ nhàng 2', 'Xúc động', 'Hào hứng'...).
+        """
+        raw_target = (target_profile_name or "").strip()[:80]
+        if not raw_target:
+            raise HTTPException(status_code=400, detail="Vui lòng chọn hoặc nhập tên Nhân vật để gắn file cảm xúc.")
+
+        if clean_bgm:
+            mono_24k = isolate_vocal_from_background_music(temp_upload_path, target_sr=DEFAULT_SAMPLE_RATE)
+        else:
+            mono_24k = load_mono_waveform(temp_upload_path, target_sr=DEFAULT_SAMPLE_RATE)
+
+        if len(mono_24k) < int(0.35 * DEFAULT_SAMPLE_RATE):
+            raise HTTPException(status_code=400, detail="File âm thanh quá ngắn (dưới 0.35 giây) hoặc không hợp lệ.")
+
+        orig_dur_sec = round(len(mono_24k) / float(DEFAULT_SAMPLE_RATE), 2)
+        if auto_trim_golden and orig_dur_sec > 12.0:
+            opt = extract_golden_reference_segment(mono_24k, sr=DEFAULT_SAMPLE_RATE)
+            final_24k = np.asarray(opt["trimmed_wav"], dtype=np.float32)
+            trimmed_info = {
+                "auto_trimmed": True,
+                "start_sec": opt["start_sec"],
+                "end_sec": opt["end_sec"],
+                "original_duration_sec": orig_dur_sec,
+            }
+        else:
+            final_24k = clean_and_trim_reference(
+                mono_24k,
+                sr=DEFAULT_SAMPLE_RATE,
+                apply_denoise=True,
+                max_dur=max(15.0, min(orig_dur_sec + 0.5, 22.0)) if not auto_trim_golden else 10.5,
+            )
+            trimmed_info = {
+                "auto_trimmed": False,
+                "start_sec": 0.0,
+                "end_sec": round(len(final_24k) / float(DEFAULT_SAMPLE_RATE), 2),
+                "original_duration_sec": orig_dur_sec,
+            }
+
+        peak = float(np.max(np.abs(final_24k)))
+        if peak > 1e-5:
+            final_24k = (final_24k / peak * 0.88).astype(np.float32)
+
+        quality_rep = evaluate_voice_sample_quality(final_24k, sr=DEFAULT_SAMPLE_RATE)
+        base_emo = resolve_base_emotion_key(base_emotion)
+        default_lbl = str(EMOTION_PROFILES.get(base_emo, {}).get("label") or "Nhẹ nhàng")
+
+        with self.profile_lock:
+            profiles = self.load_profiles()
+            matched_target = self._match_profile_key(profiles, raw_target) or raw_target
+            is_brand_new_char = matched_target not in profiles
+
+            if is_brand_new_char:
+                cat_in = (category or "").strip().lower()
+                profiles[matched_target] = {
+                    "emotions": {},
+                    "transcripts": {},
+                    "emotion_labels": {},
+                    "category": cat_in if cat_in in VOICE_CATEGORIES else self._infer_default_category(matched_target),
+                }
+                if not is_seller_machine():
+                    profiles[matched_target]["user_created"] = True
+            elif category is not None and category.strip():
+                cat_in = category.strip().lower()
+                if cat_in in VOICE_CATEGORIES:
+                    profiles[matched_target]["category"] = "" if cat_in == "all" else cat_in
+
+            prof_entry = profiles[matched_target]
+            prof_entry.setdefault("emotions", {})
+            prof_entry.setdefault("transcripts", {})
+            prof_entry.setdefault("emotion_labels", {})
+            if consent_confirmed:
+                prof_entry["consent_verified_at"] = int(time.time())
+
+            user_label_raw = re.sub(r"\s+", " ", (tag_label or "").strip())[:48]
+            final_label = user_label_raw or default_lbl
+            desired_key = slugify_emotion_tag_key(final_label, base_emotion=base_emo)
+
+            existing_emos = prof_entry["emotions"]
+            is_overwrite = (slot_mode or "auto_new").strip().lower() == "overwrite"
+
+            if not is_overwrite and desired_key in existing_emos:
+                stem_key = re.sub(r"_\d+$", "", desired_key)
+                next_idx = 2
+                while f"{stem_key}_{next_idx}" in existing_emos:
+                    next_idx += 1
+                emo_slot_key = f"{stem_key}_{next_idx}"
+                if not re.search(r"\d+$", final_label):
+                    final_label = f"{final_label} {next_idx}"
+            else:
+                emo_slot_key = desired_key
+
+            safe_char_stem = re.sub(r'[<>:"/\\|?*]+', "_", matched_target.replace(" ", "_"))
+            dst_wav_name = f"{safe_char_stem}_{emo_slot_key}.wav"
+            sf.write(os.path.join(SAMPLES_DIR, dst_wav_name), final_24k, DEFAULT_SAMPLE_RATE, subtype="PCM_16")
+
+            prof_entry["emotions"][emo_slot_key] = dst_wav_name
+            clean_tx = strip_hallucination_clauses(ref_transcript) if ref_transcript else ""
+            if clean_tx:
+                prof_entry["transcripts"][emo_slot_key] = clean_tx
+            else:
+                # Xóa lời mẫu cũ của slot này (nếu ghi đè) để hệ thống nhận diện lại khớp 100% file mới
+                prof_entry["transcripts"].pop(emo_slot_key, None)
+
+            if emo_slot_key != "normal" or final_label.lower() != "bình thường":
+                prof_entry["emotion_labels"][emo_slot_key] = {
+                    "label": final_label,
+                    "base_emotion": base_emo,
+                    "source": "direct_file",
+                    "updated_at": int(time.time()),
+                }
+
+            self.save_profiles(profiles)
+            self.clear_cache()
+            return {
+                "save_mode": "direct_file",
+                "profile_name": matched_target,
+                "emotion_key": emo_slot_key,
+                "tag_label": final_label,
+                "base_emotion": base_emo,
+                "wav_filename": dst_wav_name,
+                "saved_duration_sec": round(len(final_24k) / float(DEFAULT_SAMPLE_RATE), 2),
+                "trimmed_info": trimmed_info,
+                "quality_report": quality_rep,
             }
 
 
