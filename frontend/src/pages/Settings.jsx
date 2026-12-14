@@ -31,6 +31,8 @@ import {
   Loader2,
   ShieldAlert,
   Filter,
+  Code2,
+  FileText,
 } from 'lucide-react';
 import { ChaoIcon } from '../components/brand';
 import { chaoAsset } from '../components/brand/assetPaths';
@@ -92,6 +94,11 @@ export default function Settings() {
   const [newRuleGroup, setNewRuleGroup] = useState('custom');
   const [newRuleTerm, setNewRuleTerm] = useState('');
   const [newRuleRep, setNewRuleRep] = useState('');
+
+  const [botSnippetLang, setBotSnippetLang] = useState('python');
+  const [showApiMdPreview, setShowApiMdPreview] = useState(false);
+  const [apiMdContent, setApiMdContent] = useState('');
+  const [loadingApiMd, setLoadingApiMd] = useState(false);
 
   const fetchStatusData = useCallback(async () => {
     try {
@@ -404,8 +411,82 @@ export default function Settings() {
   const showDesktopShortcutBtn = Boolean(
     status?.has_desktop_app && previewEdition !== 'web_lan' && (isDesktopSinglePc || status?.edition === 'publisher')
   );
-  const dictStepNum = isDesktopSinglePc ? 2 : 3;
-  const prefsStepNum = isDesktopSinglePc ? 4 : 5;
+  const dictStepNum = isDesktopSinglePc ? 2 : 4;
+  const prefsStepNum = isDesktopSinglePc ? 4 : 6;
+
+  const resolvedLanOrigin =
+    status?.lan_urls?.[0] ||
+    (typeof window !== 'undefined' ? window.location.origin : 'http://192.168.1.100:5173');
+  const botApiBaseUrl = `${resolvedLanOrigin.replace(/\/$/, '')}/api/v1`;
+
+  const botCodeSnippets = {
+    python: `import requests
+
+# Tạo giọng nhanh 1 lệnh cho Bot Telegram / AI Agent / Tool Python
+resp = requests.post(
+    "${botApiBaseUrl}/tts",
+    json={
+        "text": "Xin chào! Đây là giọng nói tự động từ ChaoStudio Bot API.",
+        "voice": "Thanh Lương",
+        "emotion": "normal",
+        "format": "mp3",
+    },
+    timeout=120,
+)
+resp.raise_for_status()
+with open("bot_voice.mp3", "wb") as f:
+    f.write(resp.content)
+print("Đã lưu bot_voice.mp3, thời lượng:", resp.headers.get("X-Duration-Sec"), "s")`,
+    js: `import fs from "node:fs/promises";
+
+// Gọi trực tiếp từ Bot Discord / Zalo / Node.js Backend
+const res = await fetch("${botApiBaseUrl}/tts", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    text: "Xin chào từ hệ thống Bot tự động ChaoStudio!",
+    voice: "Thanh Lương",
+    emotion: "normal",
+    format: "mp3",
+  }),
+});
+const buf = Buffer.from(await res.arrayBuffer());
+await fs.writeFile("bot_voice.mp3", buf);`,
+    curl: `curl -X POST "${botApiBaseUrl}/tts" ^
+  -H "Content-Type: application/json" ^
+  -d "{\\"text\\": \\"Xin chào từ ChaoStudio Bot API!\\", \\"voice\\": \\"Thanh Lương\\", \\"format\\": \\"mp3\\"}" ^
+  --output bot_voice.mp3`,
+    n8n: `// Cấu hình Node HTTP Request trong n8n / Make.com:
+// Method: POST | URL: ${botApiBaseUrl}/jobs
+{
+  "text": "[Thanh Lương]: Câu mở đầu tự động.\\n[Thanh Lương | vui vẻ]: Đã khớp sẵn phụ đề TikTok!",
+  "mode": "auto",
+  "voice": "Thanh Lương",
+  "wait": true
+}`,
+  };
+
+  const handleToggleApiMdPreview = async () => {
+    if (showApiMdPreview) {
+      setShowApiMdPreview(false);
+      return;
+    }
+    setShowApiMdPreview(true);
+    if (apiMdContent) return;
+    setLoadingApiMd(true);
+    try {
+      const res = await apiFetch('/api/v1/docs.md');
+      if (res.ok) {
+        setApiMdContent(await res.text());
+      } else {
+        setApiMdContent('Không thể tải xem trước tài liệu. Vui lòng bấm nút "Tải API_INTEGRATION.md".');
+      }
+    } catch {
+      setApiMdContent('Chưa kết nối được máy chủ để đọc tài liệu API_INTEGRATION.md.');
+    } finally {
+      setLoadingApiMd(false);
+    }
+  };
   const deviceLabel = status
     ? status.hardware_accelerated || status.acceleration_mode === 'gpu'
       ? `Card đồ họa rời: ${status.hardware_name || 'Đã bật tăng tốc'}`
@@ -658,7 +739,7 @@ export default function Settings() {
                   {(!updateSummary?.is_standalone_exe && !updateSummary?.update_available && updateSummary?.latest_version) ||
                     status?.build_version ||
                     updateSummary?.current_version ||
-                    'v3.3.0'}
+                    'v3.4.0'}
                   )
                 </strong>
                 <span style={{ fontSize: '0.75rem', color: updateSummary?.update_available ? 'var(--cs-success)' : 'var(--cs-text-muted)' }}>
@@ -1213,8 +1294,190 @@ export default function Settings() {
           </div>
         </div>
 
-        {/* CỘT PHẢI: THIẾT LẬP MẶC ĐỊNH KHI MỞ PHÒNG THU */}
+        {/* CỘT PHẢI: TÍCH HỢP BOT API (BẢN WEB LAN) & THIẾT LẬP MẶC ĐỊNH */}
         <div className="studio-right-panel">
+          {!isDesktopSinglePc && (
+            <div className="studio-card">
+              <div className="section-header">
+                <div className="section-title">
+                  <Code2 size={17} style={{ color: 'var(--cs-primary-ink)' }} />
+                  <span>3. Tích Hợp Bot & Tự Động Hóa REST API (/api/v1)</span>
+                </div>
+                <span className="readonly-badge" style={{ textTransform: 'none', color: 'var(--cs-success)' }}>
+                  <ShieldCheck size={11} />
+                  <span>Gọi tự do trong LAN</span>
+                </span>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.72rem' }}>
+                <p style={{ fontSize: '0.8rem', color: 'var(--cs-text-muted)', lineHeight: 1.52 }}>
+                  Cho phép <strong>Bot Telegram, Discord, AI Agent, n8n, Make, Python/Node.js</strong> trong mạng LAN gọi thẳng vào máy chủ tạo giọng & phụ đề <code>.SRT</code> mà <strong>không cần mã API Key</strong> (tự mở theo hạn Key <code>CHAO1-WEB</code>). Tài liệu <code>API_INTEGRATION.md</code> được đóng gói sẵn và tự động cập nhật mỗi khi bấm Update.
+                </p>
+
+                {/* Hộp Base URL */}
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: '0.55rem',
+                    padding: '0.66rem 0.85rem',
+                    borderRadius: '11px',
+                    background: 'var(--cs-primary-soft)',
+                    border: '1px solid color-mix(in srgb, var(--cs-primary) 38%, var(--cs-border))',
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: '1 1 200px' }}>
+                    <span style={{ display: 'block', fontSize: '0.71rem', color: 'var(--cs-text-muted)' }}>
+                      Địa chỉ gốc Bot API (Cổng cố định 5173)
+                    </span>
+                    <code style={{ fontSize: '0.88rem', fontWeight: 700, color: 'var(--cs-primary-ink)', wordBreak: 'break-all' }}>
+                      {botApiBaseUrl}
+                    </code>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(botApiBaseUrl, 'bot_base_url')}
+                    className="btn-generate"
+                    style={{ width: 'auto', minHeight: '34px', padding: '0 0.78rem', fontSize: '0.76rem' }}
+                  >
+                    {copiedText === 'bot_base_url' ? <Check size={13} /> : <Copy size={13} />}
+                    <span>{copiedText === 'bot_base_url' ? 'Đã chép!' : 'Chép API URL'}</span>
+                  </button>
+                </div>
+
+                {/* Các nhóm Endpoint chính */}
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.34rem' }}>
+                  {[
+                    { ep: 'POST /api/v1/tts', desc: 'Tạo giọng 1 lệnh (.MP3/.WAV/Base64)' },
+                    { ep: 'POST /api/v1/jobs', desc: 'Hàng loạt / Đa vai / .SRT (n8n)' },
+                    { ep: 'GET /api/v1/voices', desc: 'Danh sách giọng mở khóa' },
+                    { ep: 'POST /api/v1/transcribe', desc: 'Tách lời & Đổi giọng' },
+                  ].map((item) => (
+                    <span
+                      key={item.ep}
+                      className="tag-pill"
+                      style={{ cursor: 'default', fontSize: '0.7rem', padding: '0.18rem 0.5rem' }}
+                      title={item.desc}
+                    >
+                      <strong className="mono" style={{ color: 'var(--cs-primary-ink)' }}>{item.ep}</strong>
+                      <span style={{ color: 'var(--cs-text-muted)' }}>• {item.desc}</span>
+                    </span>
+                  ))}
+                </div>
+
+                {/* Nút Tải & Xem file API_INTEGRATION.md */}
+                <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
+                  <a
+                    href={buildApiUrl('/api/v1/docs.md?download=true')}
+                    download="API_INTEGRATION.md"
+                    className="btn-secondary"
+                    style={{ borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)', fontSize: '0.76rem', minHeight: '34px' }}
+                    title="Tải file tài liệu API_INTEGRATION.md đã điền sẵn IP LAN thực tế của máy chủ này"
+                  >
+                    <Download size={13} />
+                    <span>Tải API_INTEGRATION.md</span>
+                  </a>
+
+                  <button
+                    type="button"
+                    onClick={handleToggleApiMdPreview}
+                    className="btn-secondary"
+                    style={{ fontSize: '0.76rem', minHeight: '34px' }}
+                  >
+                    <FileText size={13} />
+                    <span>{showApiMdPreview ? 'Thu gọn tài liệu .MD' : 'Xem tài liệu .MD'}</span>
+                  </button>
+
+                  <a
+                    href={buildApiUrl('/api/v1/health')}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn-secondary"
+                    style={{ fontSize: '0.76rem', minHeight: '34px' }}
+                    title="Kiểm tra phản hồi JSON thực tế của cổng /api/v1/health"
+                  >
+                    <ExternalLink size={13} />
+                    <span>Test /health</span>
+                  </a>
+                </div>
+
+                {showApiMdPreview && (
+                  <div
+                    className="sub-drawer"
+                    style={{
+                      maxHeight: '260px',
+                      overflowY: 'auto',
+                      padding: '0.68rem 0.82rem',
+                      fontSize: '0.73rem',
+                      fontFamily: 'var(--font-mono)',
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word',
+                      lineHeight: 1.52,
+                      color: 'var(--cs-text)',
+                    }}
+                  >
+                    {loadingApiMd ? 'Đang tải nội dung API_INTEGRATION.md...' : apiMdContent}
+                  </div>
+                )}
+
+                {/* Khung chuyển Tab & Copy Code Mẫu */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.42rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
+                    <div className="segmented-tabs">
+                      {[
+                        { id: 'python', label: 'Python (Bot)' },
+                        { id: 'js', label: 'Node.js' },
+                        { id: 'curl', label: 'cURL' },
+                        { id: 'n8n', label: 'n8n / Make' },
+                      ].map((tb) => (
+                        <button
+                          key={tb.id}
+                          type="button"
+                          onClick={() => setBotSnippetLang(tb.id)}
+                          className={`segmented-btn ${botSnippetLang === tb.id ? 'active' : ''}`}
+                          style={{ fontSize: '0.72rem', minHeight: '28px', padding: '0.18rem 0.52rem' }}
+                        >
+                          {tb.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(botCodeSnippets[botSnippetLang], `bot_code_${botSnippetLang}`)}
+                      className="btn-secondary"
+                      style={{ minHeight: '29px', padding: '0.18rem 0.56rem', fontSize: '0.72rem' }}
+                    >
+                      {copiedText === `bot_code_${botSnippetLang}` ? <Check size={12} /> : <Copy size={12} />}
+                      <span>{copiedText === `bot_code_${botSnippetLang}` ? 'Đã chép code!' : 'Chép code mẫu'}</span>
+                    </button>
+                  </div>
+
+                  <pre
+                    className="mono"
+                    style={{
+                      margin: 0,
+                      padding: '0.68rem 0.82rem',
+                      borderRadius: '10px',
+                      background: 'var(--cs-well-bg)',
+                      border: '1px solid var(--cs-border)',
+                      fontSize: '0.72rem',
+                      lineHeight: 1.5,
+                      color: 'var(--cs-text)',
+                      overflowX: 'auto',
+                      maxWidth: '100%',
+                    }}
+                  >
+                    <code>{botCodeSnippets[botSnippetLang]}</code>
+                  </pre>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="studio-card">
             <div className="section-header">
               <div className="section-title">

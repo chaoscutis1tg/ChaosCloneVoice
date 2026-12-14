@@ -579,7 +579,7 @@ export default function DashboardLayout({ children }) {
                 ChaoStudio{' '}
                 {(!updateInfo?.is_standalone_exe && !updateInfo?.update_available && updateInfo?.latest_version) ||
                   buildVersion ||
-                  'v3.3.0'}
+                  'v3.4.0'}
               </span>
             </span>
             <span>Pastel Fox</span>
@@ -659,7 +659,7 @@ export default function DashboardLayout({ children }) {
                           (!updateInfo?.is_standalone_exe && updateInfo?.latest_version) ||
                           buildVersion ||
                           updateInfo?.current_version ||
-                          'v3.3.0'
+                          'v3.4.0'
                         }) — Nhấn để kiểm tra cập nhật`
                   }
                 >

@@ -1689,7 +1689,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                     <span>Bản Web (Mạng LAN)</span>
                   </div>
                   <p style={{ fontSize: '0.74rem', color: 'var(--cs-text-muted)', lineHeight: 1.46, marginTop: '0.28rem' }}>
-                    1 file <code>ChaoStudio_WebLAN.exe</code> duy nhất. Mở kết nối Mạng LAN cho nhiều máy tính & điện thoại.
+                    Gồm <code>ChaoStudio_WebLAN.exe</code> (chạy System Tray 24/7) + tài liệu <code>API_INTEGRATION.md</code> cho nhiều máy LAN & tích hợp Bot API.
                   </p>
                   {prodPackages?.web_lan?.exists && (
                     <p style={{ fontSize: '0.71rem', color: 'var(--cs-success)', fontWeight: 600, marginTop: '0.26rem' }}>

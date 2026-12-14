@@ -83,6 +83,7 @@ launcher_pid = int(cfg.get("launcher_pid") or 0)
 server_pid = int(cfg.get("server_pid") or 0)
 staged_exe = cfg["staged_exe"]
 staged_readme = cfg.get("staged_readme") or ""
+staged_docs = list(cfg.get("staged_docs") or [])
 target_exe = cfg["target_exe"]
 target_dir = os.path.dirname(target_exe)
 backup_exe = cfg["backup_exe"]
@@ -152,7 +153,17 @@ if not swapped:
     _log("ABORT: Could not swap target_exe within timeout.")
     sys.exit(2)
 
-if staged_readme and os.path.isfile(staged_readme):
+if staged_docs:
+    for doc_entry in staged_docs:
+        try:
+            s_file = str(doc_entry.get("staged") or "")
+            d_name = os.path.basename(str(doc_entry.get("filename") or ""))
+            if s_file and d_name and os.path.isfile(s_file):
+                shutil.copy2(s_file, os.path.join(target_dir, d_name))
+                os.remove(s_file)
+        except OSError:
+            pass
+elif staged_readme and os.path.isfile(staged_readme):
     try:
         shutil.copy2(staged_readme, os.path.join(target_dir, "README.md"))
         os.remove(staged_readme)
@@ -591,6 +602,7 @@ def _download_verify_and_swap_worker(
     expected_exe_name = running["expected_exe_name"]
     staged_exe_path = os.path.join(staging_dir, f"{expected_exe_name}.new")
     staged_readme_path = os.path.join(staging_dir, "README.md.new")
+    staged_docs_entries = []
 
     try:
         _set_job_state(
@@ -670,13 +682,15 @@ def _download_verify_and_swap_worker(
                 raise RuntimeError(f"Gói nén cập nhật bị hỏng tại thành phần: {bad_member}.")
 
             exe_member = None
-            readme_member = None
+            md_members = []
             for name in zf.namelist():
                 base = os.path.basename(name)
+                if not base:
+                    continue
                 if base.lower() == expected_exe_name.lower():
                     exe_member = name
-                elif base.lower() == "readme.md":
-                    readme_member = name
+                elif base.lower().endswith(".md"):
+                    md_members.append((name, base))
 
             if not exe_member:
                 raise RuntimeError(f"Không tìm thấy tệp thực thi {expected_exe_name} trong gói cập nhật.")
@@ -688,9 +702,11 @@ def _download_verify_and_swap_worker(
             with open(staged_exe_path, "wb") as ef:
                 ef.write(raw_exe_bytes)
 
-            if readme_member:
-                with open(staged_readme_path, "wb") as rf:
-                    rf.write(zf.read(readme_member))
+            for arc_member, base_md_name in md_members:
+                staged_md_path = os.path.join(staging_dir, f"{base_md_name}.new")
+                with open(staged_md_path, "wb") as rf:
+                    rf.write(zf.read(arc_member))
+                staged_docs_entries.append({"staged": staged_md_path, "filename": base_md_name})
 
         try:
             os.remove(tmp_zip_path)
@@ -716,6 +732,7 @@ def _download_verify_and_swap_worker(
             "server_pid": os.getpid(),
             "staged_exe": staged_exe_path,
             "staged_readme": staged_readme_path if os.path.isfile(staged_readme_path) else "",
+            "staged_docs": staged_docs_entries,
             "target_exe": running["exe_path"],
             "backup_exe": backup_exe_path,
             "installed_meta_path": INSTALLED_RELEASE_FILE,

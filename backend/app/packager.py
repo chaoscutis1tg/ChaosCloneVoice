@@ -41,6 +41,10 @@ from typing import Dict, List, Optional, Tuple
 
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+    from app.api_docs_generator import (
+        API_INTEGRATION_MD_FILENAME,
+        build_api_integration_markdown,
+    )
     from app.config import (
         APP_BUILD_TAG,
         APP_ICON_FILE,
@@ -56,6 +60,10 @@ if __package__ in (None, ""):
     )
     from app.text_processor import DEFAULT_PRONUNCIATION_ENTRIES
 else:
+    from .api_docs_generator import (
+        API_INTEGRATION_MD_FILENAME,
+        build_api_integration_markdown,
+    )
     from .config import (
         APP_BUILD_TAG,
         APP_ICON_FILE,
@@ -114,21 +122,25 @@ Cảm ơn bạn đã sử dụng **ChaoStudio** — ứng dụng nhân bản gi�
    - *Lưu ý*: Đây là **Bản Ứng Dụng Cá Nhân (Chỉ 1 Máy)**; khi hết hạn gói cũ, toàn bộ Kho Giọng & dữ liệu trong thư mục `samples/` vẫn giữ nguyên 100%, chỉ cần dán Key mới từ Admin là dùng tiếp ngay.
 """
 
-CUSTOMER_README_WEB_LAN = """# ChaoStudio — Bản Web Phòng Thu (Chia Sẻ Nhiều Máy Qua Mạng LAN)
+CUSTOMER_README_WEB_LAN = """# ChaoStudio — Bản Web Phòng Thu & Cổng Tích Hợp Bot API (Mạng LAN Đa Máy)
 
-Cảm ơn bạn đã sử dụng **ChaoStudio (Bản Web Mạng LAN)** — hệ thống phòng thu nhân bản giọng nói Tiếng Việt, dựng hội thoại đa nhân vật và đồng bộ phụ đề `.SRT` cho phép **nhiều máy tính & điện thoại trong cùng mạng nội bộ (LAN / Wi-Fi)** truy cập sử dụng chung.
+Cảm ơn bạn đã sử dụng **ChaoStudio (Bản Web Mạng LAN)** — hệ thống phòng thu nhân bản giọng nói Tiếng Việt, dựng hội thoại đa nhân vật, đồng bộ phụ đề `.SRT` và **cổng tích hợp Bot / Tự động hóa REST API (`/api/v1`)** cho phép **nhiều máy tính, điện thoại và hệ thống Bot tự động trong cùng mạng nội bộ (LAN / Wi-Fi)** truy cập sử dụng chung.
 
 ---
 
-## Hướng Dẫn Khởi Chạy Máy Chủ Web Mạng LAN (`ChaoStudio_WebLAN.exe`)
+## Hướng Dẫn Cài Đặt & Khởi Chạy Máy Chủ (`ChaoStudio_WebLAN.exe`)
 
-1. Giải nén thư mục **ChaoStudio** ra ổ cứng của máy chủ phòng thu (ví dụ: `D:\\ChaoStudio_LAN`).
+1. Giải nén thư mục **ChaoStudio** ra ổ cứng của máy chủ phòng thu (ví dụ: `D:\\ChaoStudio_LAN`). Bên trong gồm:
+   - **`ChaoStudio_WebLAN.exe`**: Tệp thực thi máy chủ Web & Bot API độc lập.
+   - **`API_INTEGRATION.md`**: Tài liệu hướng dẫn chi tiết gọi REST API (`/api/v1/*`) cho Bot Telegram, Discord, AI Agent, n8n, Make, Python, Node.js (tự động được cập nhật mới mỗi khi bấm Update phiên bản).
+   - **`README.md`**: Hướng dẫn cài đặt và vận hành nhanh.
 2. Nhấp đúp vào **`ChaoStudio_WebLAN.exe`**:
-   - **Lần mở đầu tiên (chỉ 1 lần duy nhất)**: Ứng dụng tự động hiển thị giao diện cài đặt môi trường & tối ưu phần cứng, sau đó tự bật **Bảng Điều Khiển Máy Chủ Web Mạng LAN** và mở trình duyệt tại `http://localhost:5173`.
-   - Nếu lần đầu mở trên mạng nhiều dải IP, bấm nút **Mở Tường Lửa LAN (Admin)** ngay trên cửa sổ máy chủ để cấp quyền kết nối nội bộ.
-3. **Kích hoạt & Chia sẻ cho các máy khác trong phòng thu**:
-   - Sao chép **Mã Thiết Bị** (`CS-XXXX-XXXX-XXXX`) gửi cho Admin để nhận **License Key Bản Web Mạng LAN** (`CHAO1-WEB...`) và kích hoạt trên trình duyệt.
-   - Sao chép đường dẫn mạng LAN hiển thị trên cửa sổ máy chủ (ví dụ `http://192.168.1.x:5173`) gửi cho các máy tính, laptop hoặc điện thoại khác trong cùng văn phòng mở trên trình duyệt để dùng chung Kho Giọng & Từ điển phát âm.
+   - **Lần mở đầu tiên (chỉ 1 lần duy nhất)**: Ứng dụng tự động hiển thị tiến trình cài đặt môi trường & tối ưu phần cứng `0% -> 100%`, tự tạo biểu tượng **ChaoStudio Web LAN** trên Màn hình chính (Desktop), sau đó bật **Bảng Điều Khiển Máy Chủ Web Mạng LAN & Bot API** (cổng cố định `5173`) và mở trình duyệt tại `http://localhost:5173`.
+   - Bấm nút **Mở Firewall LAN** trên cửa sổ máy chủ để mở cổng `5173` cho các máy khác & Bot trong mạng nội bộ kết nối vào.
+   - Có thể bấm **Ẩn xuống Khay Tray** để máy chủ chạy gọn dưới góc phải màn hình và tích **Tự chạy ngầm cùng Windows (Server Bot 24/7)** nếu muốn máy chủ luôn sẵn sàng cho Bot gọi tự động.
+3. **Kích hoạt Bản quyền, Chia sẻ LAN & Tích hợp Bot API**:
+   - Sao chép **Mã Thiết Bị** (`CS-XXXX-XXXX-XXXX`) gửi cho Admin để nhận **License Key Bản Web Mạng LAN** (`CHAO1-WEB...`), dán kích hoạt và xác nhận Điều khoản trên trình duyệt máy chủ.
+   - Gửi đường dẫn mạng LAN (ví dụ `http://192.168.1.x:5173`) cho các máy khác mở trên trình duyệt, hoặc xem ngay tệp **`API_INTEGRATION.md`** (hoặc mục **Cài đặt hệ thống -> Cổng Tích Hợp Bot & REST API**) để tích hợp Bot tự động không cần mã API Key!
 """
 
 # Trình nạp chạy 100% trên RAM (In-Memory Loader) truyền qua đường ống ẩn vào Python (-B: tắt ghi __pycache__)
@@ -239,6 +251,14 @@ if _role != "desktop_ui":
         try:
             with open(_vc_file, "w", encoding="utf-8") as _f:
                 json.dump(_defaults["vendor_contact"], _f, ensure_ascii=False, indent=2)
+        except OSError:
+            pass
+
+    if sys._chaos_locked_edition == "web_lan" and _defaults.get("api_integration_md"):
+        _api_md_file = os.path.join(_app_root, "API_INTEGRATION.md")
+        try:
+            with open(_api_md_file, "w", encoding="utf-8") as _f:
+                _f.write(str(_defaults["api_integration_md"]))
         except OSError:
             pass
 
@@ -416,6 +436,11 @@ def _build_encrypted_core_pak(
             "demo_profiles": demo_profiles_out,
             "pronunciation_dict": {"entries": DEFAULT_PRONUNCIATION_ENTRIES},
             "vendor_contact": _read_vendor_contact_safe(),
+            "api_integration_md": (
+                build_api_integration_markdown(version_tag=(build_version or APP_BUILD_TAG).strip())
+                if mode_clean == "web_lan"
+                else ""
+            ),
         },
     }
     raw_json = json.dumps(vault_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -454,6 +479,7 @@ def _generate_standalone_csharp_source(
     )
 
     return rf"""
+using Microsoft.Win32;
 using System;
 using System.Diagnostics;
 using System.Drawing;
@@ -1131,8 +1157,17 @@ namespace ChaoStudioStandalone
                 }}
 
                 RunCmd(venvPy, "-m pip install --upgrade pip", _runtimeDir, 24, 28);
-                if (RunCmd(venvPy, "-m pip install fastapi uvicorn python-multipart soundfile scipy librosa pywebview", _runtimeDir, 28, 45) != 0)
-                {{ Fail(); return; }}
+                if (_isDesktopEdition)
+                {{
+                    if (RunCmd(venvPy, "-m pip install fastapi uvicorn python-multipart soundfile scipy librosa pywebview", _runtimeDir, 28, 45) != 0)
+                    {{ Fail(); return; }}
+                }}
+                else
+                {{
+                    if (RunCmd(venvPy, "-m pip install fastapi uvicorn python-multipart soundfile scipy librosa", _runtimeDir, 28, 43) != 0)
+                    {{ Fail(); return; }}
+                    RunCmd(venvPy, "-m pip install pywebview", _runtimeDir, 43, 45);
+                }}
 
                 string tag = DetectPyTorchTag();
                 int ptRes = RunCmd(venvPy, "-m pip install --upgrade torch torchaudio --index-url https://download.pytorch.org/whl/" + tag, _runtimeDir, 45, 72);
@@ -1150,7 +1185,10 @@ namespace ChaoStudioStandalone
                 {{ Fail(); return; }}
 
                 // Tải sẵn & xác thực lõi tổng hợp giọng AI ngay trong bước cài đặt (mô hình bóc băng phụ tải an toàn không chặn khởi động)
-                string warmCode = "-c \"import uvicorn, fastapi, webview, torch, omnivoice; from huggingface_hub import snapshot_download; snapshot_download('k2-fsa/OmniVoice'); exec('try:\\n snapshot_download(\\'openai/whisper-large-v3-turbo\\')\\nexcept Exception:\\n pass'); print('READY_OK')\"";
+                string warmImports = _isDesktopEdition
+                    ? "import uvicorn, fastapi, webview, torch, omnivoice"
+                    : "import uvicorn, fastapi, torch, omnivoice";
+                string warmCode = "-c \"" + warmImports + "; from huggingface_hub import snapshot_download; snapshot_download('k2-fsa/OmniVoice'); exec('try:\\n snapshot_download(\\'openai/whisper-large-v3-turbo\\')\\nexcept Exception:\\n pass'); print('READY_OK')\"";
                 if (RunCmd(venvPy, warmCode, _runtimeDir, 86, 98) != 0)
                 {{ Fail(); return; }}
 
@@ -1174,14 +1212,28 @@ namespace ChaoStudioStandalone
 
     internal sealed class WebLanServerForm : Form
     {{
+        private const string STARTUP_REG_KEY = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private const string STARTUP_REG_VAL = "ChaoStudioWebLAN";
+        public const string WAKE_EVENT_NAME = @"Local\ChaoStudioWebLanWakeEvent";
+
         private readonly Process _serverProc;
         private readonly string _lanUrl;
         private readonly string _localUrl;
+        private readonly string _appRoot;
+        private readonly bool _startMinimized;
         private readonly Label _lblStatus;
+        private readonly CheckBox _chkStartup;
+        private readonly NotifyIcon _trayIcon;
+        private readonly ContextMenuStrip _trayMenu;
+        private EventWaitHandle _wakeEvent;
+        private volatile bool _allowExit = false;
+        private bool _shownTrayTipOnce = false;
 
-        public WebLanServerForm(Process serverProc, int port, string icoPath, string venvPy)
+        public WebLanServerForm(Process serverProc, int port, string icoPath, string venvPy, string appRoot, bool startMinimized)
         {{
             _serverProc = serverProc;
+            _appRoot = appRoot;
+            _startMinimized = startMinimized;
             _localUrl = "http://localhost:" + port;
             _lanUrl = "http://" + DetectPrimaryLanIp() + ":" + port;
 
@@ -1192,13 +1244,20 @@ namespace ChaoStudioStandalone
             BackColor = Color.FromArgb(247, 248, 250);
             ForeColor = Color.FromArgb(43, 58, 85);
             Font = new Font("Segoe UI", 9.5f);
-            ClientSize = new Size(560, 275);
+            ClientSize = new Size(584, 326);
 
-            try {{ if (File.Exists(icoPath)) Icon = new Icon(icoPath, new Size(48, 48)); }} catch {{ }}
+            Icon appIcon = null;
+            try
+            {{
+                if (File.Exists(icoPath)) appIcon = new Icon(icoPath, new Size(48, 48));
+                else appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                if (appIcon != null) Icon = appIcon;
+            }}
+            catch {{ }}
 
             Panel card = new Panel();
-            card.Location = new Point(20, 18);
-            card.Size = new Size(520, 238);
+            card.Location = new Point(18, 16);
+            card.Size = new Size(548, 294);
             card.BackColor = Color.FromArgb(250, 249, 245);
             card.Paint += (s, e) =>
             {{
@@ -1210,7 +1269,7 @@ namespace ChaoStudioStandalone
             Controls.Add(card);
 
             PictureBox pic = new PictureBox();
-            pic.Location = new Point(18, 17);
+            pic.Location = new Point(18, 16);
             pic.Size = new Size(46, 46);
             pic.SizeMode = PictureBoxSizeMode.Zoom;
             pic.Image = VaultCrypto.LoadEmbeddedLogoPng();
@@ -1218,58 +1277,62 @@ namespace ChaoStudioStandalone
 
             Label title = new Label();
             title.UseMnemonic = false;
-            title.Location = new Point(74, 16);
-            title.Size = new Size(430, 25);
-            title.Font = new Font("Segoe UI", 12.2f, FontStyle.Bold);
+            title.Location = new Point(74, 15);
+            title.Size = new Size(456, 25);
+            title.Font = new Font("Segoe UI", 11.8f, FontStyle.Bold);
             title.ForeColor = Color.FromArgb(43, 58, 85);
-            title.Text = "ChaoStudio \u2014 M\u00e1y Ch\u1ee7 Web M\u1ea1ng LAN";
+            title.Text = "ChaoStudio \u2014 M\u00e1y Ch\u1ee7 Web M\u1ea1ng LAN & Bot API";
             card.Controls.Add(title);
 
             _lblStatus = new Label();
             _lblStatus.UseMnemonic = false;
-            _lblStatus.Location = new Point(75, 43);
-            _lblStatus.Size = new Size(430, 22);
+            _lblStatus.Location = new Point(75, 42);
+            _lblStatus.Size = new Size(456, 22);
             _lblStatus.Font = new Font("Segoe UI", 8.8f, FontStyle.Bold);
             _lblStatus.ForeColor = Color.FromArgb(140, 90, 18);
-            _lblStatus.Text = "\u25cf \u0110ang kh\u1edfi \u0111\u1ed9ng m\u00e1y ch\u1ee7 Web n\u1ed9i b\u1ed9...";
+            _lblStatus.Text = "\u25cf \u0110ang kh\u1edfi \u0111\u1ed9ng m\u00e1y ch\u1ee7 Web & c\u1ed5ng Bot API...";
             card.Controls.Add(_lblStatus);
 
             Label lblLocal = new Label();
-            lblLocal.Location = new Point(20, 82);
-            lblLocal.Size = new Size(480, 24);
-            lblLocal.Font = new Font("Consolas", 9.8f);
+            lblLocal.Location = new Point(20, 76);
+            lblLocal.Size = new Size(510, 22);
+            lblLocal.Font = new Font("Consolas", 9.6f);
             lblLocal.ForeColor = Color.FromArgb(91, 110, 138);
             lblLocal.Text = "Tr\u00ean m\u00e1y ch\u1ee7 n\u00e0y : " + _localUrl;
             card.Controls.Add(lblLocal);
 
             Label lblLan = new Label();
-            lblLan.Location = new Point(20, 110);
-            lblLan.Size = new Size(480, 24);
-            lblLan.Font = new Font("Consolas", 10.2f, FontStyle.Bold);
+            lblLan.Location = new Point(20, 102);
+            lblLan.Size = new Size(510, 22);
+            lblLan.Font = new Font("Consolas", 9.9f, FontStyle.Bold);
             lblLan.ForeColor = Color.FromArgb(31, 98, 138);
-            lblLan.Text = "Chia s\u1ebb M\u1ea1ng LAN : " + _lanUrl;
+            lblLan.Text = "Web & Bot API LAN: " + _lanUrl + "  (/api/v1/tts)";
             card.Controls.Add(lblLan);
 
             Label note = new Label();
-            note.Location = new Point(20, 140);
-            note.Size = new Size(480, 32);
+            note.Location = new Point(20, 130);
+            note.Size = new Size(510, 32);
             note.Font = new Font("Segoe UI", 8.1f);
             note.ForeColor = Color.FromArgb(91, 110, 138);
-            note.Text = "Gi\u1eef c\u1eeda s\u1ed5 n\u00e0y m\u1edf (ho\u1eb7c thu nh\u1ecf xu\u1ed1ng Taskbar) trong su\u1ed1t th\u1eddi gian ph\u00f2ng thu l\u00e0m vi\u1ec7c. \u0110\u00f3ng [X] khi ng\u1eebng s\u1eed d\u1ee5ng.";
+            note.Text = "C\u00e1c m\u00e1y t\u00ednh, \u0111i\u1ec7n tho\u1ea1i v\u00e0 Bot t\u1ef1 \u0111\u1ed9ng trong m\u1ea1ng LAN g\u1ecdi tr\u1ef1c ti\u1ebfp qua \u0111\u1ecba ch\u1ec9 tr\u00ean (kh\u00f4ng c\u1ea7n API Key khi Key CHAO1-WEB c\u00f2n h\u1ea1n). B\u1ea5m \u1ea8n xu\u1ed1ng Khay Tray \u0111\u1ec3 ch\u1ea1y ng\u1ea7m 24/7.";
             card.Controls.Add(note);
 
-            Button btnOpen = MakeBtn("M\u1edf Tr\u00ecnh Duy\u1ec7t", new Point(20, 186), new Size(148, 34), Color.FromArgb(74, 154, 194), Color.FromArgb(250, 249, 245));
-            btnOpen.Click += (s, e) => {{ try {{ Process.Start(_localUrl); }} catch {{ }} }};
+            Button btnOpen = MakeBtn("M\u1edf Giao Di\u1ec7n Web", new Point(20, 174), new Size(132, 34), Color.FromArgb(74, 154, 194), Color.FromArgb(250, 249, 245));
+            btnOpen.Click += (s, e) => {{ OpenLocalWeb(); }};
             card.Controls.Add(btnOpen);
 
-            Button btnCopy = MakeBtn("Ch\u00e9p Link LAN", new Point(178, 186), new Size(145, 34), Color.FromArgb(235, 246, 251), Color.FromArgb(31, 98, 138));
+            Button btnCopy = MakeBtn("Ch\u00e9p Link LAN", new Point(160, 174), new Size(116, 34), Color.FromArgb(235, 246, 251), Color.FromArgb(31, 98, 138));
             btnCopy.Click += (s, e) =>
             {{
-                try {{ Clipboard.SetText(_lanUrl); btnCopy.Text = "\u2713 \u0110\u00e3 ch\u00e9p Link!"; }} catch {{ }}
+                try {{ Clipboard.SetText(_lanUrl); btnCopy.Text = "\u2713 \u0110\u00e3 ch\u00e9p!"; }} catch {{ }}
             }};
             card.Controls.Add(btnCopy);
 
-            Button btnFw = MakeBtn("M\u1edf T\u01b0\u1eddng L\u1eeda LAN", new Point(333, 186), new Size(167, 34), Color.FromArgb(231, 247, 240), Color.FromArgb(42, 125, 95));
+            Button btnDocs = MakeBtn("File API (.MD)", new Point(284, 174), new Size(114, 34), Color.FromArgb(235, 246, 251), Color.FromArgb(31, 98, 138));
+            btnDocs.Click += (s, e) => {{ OpenApiIntegrationDoc(); }};
+            card.Controls.Add(btnDocs);
+
+            Button btnFw = MakeBtn("M\u1edf Firewall LAN", new Point(406, 174), new Size(122, 34), Color.FromArgb(231, 247, 240), Color.FromArgb(42, 125, 95));
             btnFw.Click += (s, e) =>
             {{
                 try
@@ -1283,14 +1346,65 @@ namespace ChaoStudioStandalone
                     psi.UseShellExecute = true;
                     psi.WindowStyle = ProcessWindowStyle.Hidden;
                     Process.Start(psi);
-                    btnFw.Text = "\u2713 \u0110\u00e3 m\u1edf Firewall";
+                    btnFw.Text = "\u2713 \u0110\u00e3 m\u1edf LAN";
                 }}
                 catch {{ }}
             }};
             card.Controls.Add(btnFw);
 
+            _chkStartup = new CheckBox();
+            _chkStartup.Location = new Point(22, 224);
+            _chkStartup.Size = new Size(354, 24);
+            _chkStartup.Font = new Font("Segoe UI", 8.5f, FontStyle.Regular);
+            _chkStartup.ForeColor = Color.FromArgb(43, 58, 85);
+            _chkStartup.Text = "T\u1ef1 kh\u1edfi \u0111\u1ed9ng ng\u1ea7m c\u00f9ng Windows (Ch\u1ea1y Server Bot 24/7)";
+            _chkStartup.Checked = IsWindowsStartupEnabled();
+            _chkStartup.CheckedChanged += (s, e) => SetWindowsStartupEnabled(_chkStartup.Checked);
+            card.Controls.Add(_chkStartup);
+
+            Button btnTray = MakeBtn("\u1ea8n xu\u1ed1ng Khay Tray", new Point(384, 220), new Size(144, 30), Color.FromArgb(242, 245, 249), Color.FromArgb(71, 88, 114));
+            btnTray.Click += (s, e) => {{ HideToSystemTray(true); }};
+            card.Controls.Add(btnTray);
+
+            Label subFoot = new Label();
+            subFoot.Location = new Point(20, 260);
+            subFoot.Size = new Size(508, 20);
+            subFoot.Font = new Font("Segoe UI", 7.8f);
+            subFoot.ForeColor = Color.FromArgb(118, 134, 158);
+            subFoot.Text = "T\u00e0i li\u1ec7u t\u00edch h\u1ee3p Bot t\u1ef1 \u0111\u1ed9ng l\u01b0u t\u1ea1i: API_INTEGRATION.md (c\u00f9ng th\u01b0 m\u1ee5c ChaoStudio_WebLAN.exe)";
+            card.Controls.Add(subFoot);
+
+            _trayMenu = new ContextMenuStrip();
+            _trayMenu.Items.Add("M\u1edf B\u1ea3ng \u0110i\u1ec1u Khi\u1ec3n M\u00e1y Ch\u1ee7", null, (s, e) => RestoreFromSystemTray());
+            _trayMenu.Items.Add("M\u1edf Giao Di\u1ec7n Web Ph\u00f2ng Thu", null, (s, e) => OpenLocalWeb());
+            _trayMenu.Items.Add("M\u1edf T\u00e0i Li\u1ec7u Bot API (.MD)", null, (s, e) => OpenApiIntegrationDoc());
+            _trayMenu.Items.Add(new ToolStripSeparator());
+            _trayMenu.Items.Add("T\u1eaft H\u1eb3n M\u00e1y Ch\u1ee7 ChaoStudio", null, (s, e) => {{ _allowExit = true; Close(); }});
+
+            _trayIcon = new NotifyIcon();
+            _trayIcon.Text = "ChaoStudio Web LAN & Bot API (C\u1ed5ng " + port + ")";
+            _trayIcon.Icon = appIcon ?? SystemIcons.Application;
+            _trayIcon.ContextMenuStrip = _trayMenu;
+            _trayIcon.Visible = true;
+            _trayIcon.DoubleClick += (s, e) => RestoreFromSystemTray();
+
+            Resize += (s, e) =>
+            {{
+                if (WindowState == FormWindowState.Minimized)
+                {{
+                    HideToSystemTray(true);
+                }}
+            }};
+
+            StartWakeEventListener();
+
             Shown += (s, e) =>
             {{
+                if (_startMinimized)
+                {{
+                    HideToSystemTray(false);
+                }}
+
                 Thread waiter = new Thread(() =>
                 {{
                     for (int i = 0; i < 90; i++)
@@ -1305,14 +1419,18 @@ namespace ChaoStudioStandalone
                             {{
                                 if ((int)resp.StatusCode == 200)
                                 {{
-                                    BeginInvoke(new Action(() =>
+                                    try
                                     {{
-                                        _lblStatus.ForeColor = Color.FromArgb(42, 125, 95);
-                                        _lblStatus.Text = "\u25cf M\u00e1y ch\u1ee7 Web M\u1ea1ng LAN \u0111ang ho\u1ea1t \u0111\u1ed9ng \u1ed5n \u0111\u1ecbnh (C\u1ed5ng " + port + ")";
-                                    }}));
-                                    if (Environment.GetEnvironmentVariable("CHAOS_NO_AUTO_BROWSER") != "1")
+                                        BeginInvoke(new Action(() =>
+                                        {{
+                                            _lblStatus.ForeColor = Color.FromArgb(42, 125, 95);
+                                            _lblStatus.Text = "\u25cf M\u00e1y ch\u1ee7 Web LAN & Bot API \u0111ang ho\u1ea1t \u0111\u1ed9ng \u1ed5n \u0111\u1ecbnh (C\u1ed5ng " + port + ")";
+                                        }}));
+                                    }}
+                                    catch {{ }}
+                                    if (!_startMinimized && Environment.GetEnvironmentVariable("CHAOS_NO_AUTO_BROWSER") != "1")
                                     {{
-                                        try {{ Process.Start(_localUrl); }} catch {{ }}
+                                        OpenLocalWeb();
                                     }}
                                     return;
                                 }}
@@ -1327,8 +1445,148 @@ namespace ChaoStudioStandalone
 
             FormClosing += (s, e) =>
             {{
+                if (e.CloseReason == CloseReason.UserClosing && !_allowExit)
+                {{
+                    DialogResult ans = MessageBox.Show(
+                        this,
+                        "B\u1ea1n mu\u1ed1n thu nh\u1ecf M\u00e1y ch\u1ee7 xu\u1ed1ng Khay h\u1ec7 th\u1ed1ng (System Tray) \u0111\u1ec3 Web LAN & Bot API ti\u1ebfp t\u1ee5c ho\u1ea1t \u0111\u1ed9ng 24/7 kh\u00f4ng?\n\n" +
+                        "\u2022 Ch\u1ecdn [Yes]: Thu nh\u1ecf ch\u1ea1y ng\u1ea7m d\u01b0\u1edbi g\u00f3c ph\u1ea3i m\u00e0n h\u00ecnh\n" +
+                        "\u2022 Ch\u1ecdn [No]: T\u1eaft h\u1eb3n M\u00e1y ch\u1ee7 Web & Bot API\n" +
+                        "\u2022 Ch\u1ecdn [Cancel]: Quay l\u1ea1i",
+                        "ChaoStudio \u2014 M\u00e1y Ch\u1ee7 Web & Bot API",
+                        MessageBoxButtons.YesNoCancel,
+                        MessageBoxIcon.Question
+                    );
+                    if (ans == DialogResult.Yes)
+                    {{
+                        e.Cancel = true;
+                        HideToSystemTray(true);
+                        return;
+                    }}
+                    if (ans == DialogResult.Cancel)
+                    {{
+                        e.Cancel = true;
+                        return;
+                    }}
+                    _allowExit = true;
+                }}
+
+                try {{ if (_trayIcon != null) {{ _trayIcon.Visible = false; _trayIcon.Dispose(); }} }} catch {{ }}
+                try {{ if (_wakeEvent != null) _wakeEvent.Close(); }} catch {{ }}
                 try {{ if (_serverProc != null && !_serverProc.HasExited) _serverProc.Kill(); }} catch {{ }}
             }};
+        }}
+
+        private void OpenLocalWeb()
+        {{
+            try {{ Process.Start(_localUrl); }} catch {{ }}
+        }}
+
+        private void OpenApiIntegrationDoc()
+        {{
+            try
+            {{
+                string mdFile = Path.Combine(_appRoot, "API_INTEGRATION.md");
+                if (File.Exists(mdFile))
+                {{
+                    Process.Start("notepad.exe", "\"" + mdFile + "\"");
+                    return;
+                }}
+            }}
+            catch {{ }}
+            try {{ Process.Start(_localUrl + "/api/v1/docs.md"); }} catch {{ }}
+        }}
+
+        private void HideToSystemTray(bool showTip)
+        {{
+            try
+            {{
+                ShowInTaskbar = false;
+                Hide();
+                if (showTip && !_shownTrayTipOnce && _trayIcon != null)
+                {{
+                    _shownTrayTipOnce = true;
+                    _trayIcon.ShowBalloonTip(
+                        2800,
+                        "ChaoStudio Web LAN & Bot API",
+                        "M\u00e1y ch\u1ee7 v\u1eabn \u0111ang ch\u1ea1y ng\u1ea7m. Nh\u1ea5p \u0111\u00fap bi\u1ec3u t\u01b0\u1ee3ng C\u00e1o Chao \u1edf g\u00f3c ph\u1ea3i \u0111\u1ec3 m\u1edf l\u1ea1i.",
+                        ToolTipIcon.Info
+                    );
+                }}
+            }}
+            catch {{ }}
+        }}
+
+        private void RestoreFromSystemTray()
+        {{
+            try
+            {{
+                ShowInTaskbar = true;
+                Show();
+                WindowState = FormWindowState.Normal;
+                Activate();
+                NativeWin32.SetForegroundWindow(Handle);
+            }}
+            catch {{ }}
+        }}
+
+        private void StartWakeEventListener()
+        {{
+            try
+            {{
+                bool created;
+                _wakeEvent = new EventWaitHandle(false, EventResetMode.AutoReset, WAKE_EVENT_NAME, out created);
+                Thread t = new Thread(() =>
+                {{
+                    while (!_allowExit)
+                    {{
+                        try
+                        {{
+                            if (_wakeEvent != null && _wakeEvent.WaitOne(1000))
+                            {{
+                                if (!_allowExit && !IsDisposed)
+                                {{
+                                    BeginInvoke(new Action(RestoreFromSystemTray));
+                                }}
+                            }}
+                        }}
+                        catch {{ break; }}
+                    }}
+                }});
+                t.IsBackground = true;
+                t.Start();
+            }}
+            catch {{ }}
+        }}
+
+        private static bool IsWindowsStartupEnabled()
+        {{
+            try
+            {{
+                using (RegistryKey rk = Registry.CurrentUser.OpenSubKey(STARTUP_REG_KEY, false))
+                {{
+                    if (rk == null) return false;
+                    string val = (rk.GetValue(STARTUP_REG_VAL) as string) ?? "";
+                    return val.IndexOf(Application.ExecutablePath, StringComparison.OrdinalIgnoreCase) >= 0;
+                }}
+            }}
+            catch {{ return false; }}
+        }}
+
+        private static void SetWindowsStartupEnabled(bool enable)
+        {{
+            try
+            {{
+                using (RegistryKey rk = Registry.CurrentUser.OpenSubKey(STARTUP_REG_KEY, true))
+                {{
+                    if (rk == null) return;
+                    if (enable)
+                        rk.SetValue(STARTUP_REG_VAL, "\"" + Application.ExecutablePath + "\" --minimized");
+                    else
+                        rk.DeleteValue(STARTUP_REG_VAL, false);
+                }}
+            }}
+            catch {{ }}
         }}
 
         private static Button MakeBtn(string text, Point loc, Size sz, Color bg, Color fg)
@@ -1340,7 +1598,7 @@ namespace ChaoStudioStandalone
             b.BackColor = bg;
             b.ForeColor = fg;
             b.FlatAppearance.BorderColor = Color.FromArgb(184, 205, 224);
-            b.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            b.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
             b.Text = text;
             b.Cursor = Cursors.Hand;
             return b;
@@ -1368,12 +1626,26 @@ namespace ChaoStudioStandalone
 
         private static bool FocusExisting()
         {{
-            string[] titles = new string[] {{
-                "ChaoStudio \u2014 Ph\u00f2ng Thu & S\u1ea3n Xu\u1ea5t Gi\u1ecdng Tho\u1ea1i AI",
-                "ChaoStudio \u2014 Ph\u00f2ng Thu & S\u1ea3n Xu\u1ea5t Gi\u1ecdng Tho\u1ea1i AI (B\u1ea3n Qu\u1ea3n Tr\u1ecb)",
-                "ChaoStudio \u2014 M\u00e1y Ch\u1ee7 Web Ph\u00f2ng Thu (M\u1ea1ng LAN)",
-                "ChaoStudio"
-            }};
+            if (!IS_DESKTOP_EDITION)
+            {{
+                try
+                {{
+                    EventWaitHandle wh = EventWaitHandle.OpenExisting(WebLanServerForm.WAKE_EVENT_NAME);
+                    wh.Set();
+                    wh.Close();
+                    return true;
+                }}
+                catch {{ }}
+            }}
+
+            string[] titles = IS_DESKTOP_EDITION
+                ? new string[] {{
+                    "ChaoStudio \u2014 Ph\u00f2ng Thu & S\u1ea3n Xu\u1ea5t Gi\u1ecdng Tho\u1ea1i AI",
+                    "ChaoStudio \u2014 Ph\u00f2ng Thu & S\u1ea3n Xu\u1ea5t Gi\u1ecdng Tho\u1ea1i AI (B\u1ea3n Qu\u1ea3n Tr\u1ecb)"
+                }}
+                : new string[] {{
+                    "ChaoStudio \u2014 M\u00e1y Ch\u1ee7 Web Ph\u00f2ng Thu (M\u1ea1ng LAN)"
+                }};
             foreach (string t in titles)
             {{
                 IntPtr h = NativeWin32.FindWindow(null, t);
@@ -1393,9 +1665,11 @@ namespace ChaoStudioStandalone
             if (!File.Exists(Path.Combine(venvDir, "Scripts", "python.exe"))) return false;
             if (File.Exists(Path.Combine(venvDir, ".chaostudio_ready"))) return true;
             string sp = Path.Combine(venvDir, "Lib", "site-packages");
+            bool webviewOk = !IS_DESKTOP_EDITION || Directory.Exists(Path.Combine(sp, "webview"));
             return Directory.Exists(Path.Combine(sp, "omnivoice"))
                 && Directory.Exists(Path.Combine(sp, "uvicorn"))
-                && Directory.Exists(Path.Combine(sp, "webview"));
+                && Directory.Exists(Path.Combine(sp, "fastapi"))
+                && webviewOk;
         }}
 
         private static string ResolvePythonExe(string runtimeDir, string appRoot)
@@ -1619,13 +1893,21 @@ namespace ChaoStudioStandalone
                     }}
                     else
                     {{
+                        bool startMin = false;
+                        if (args != null)
+                        {{
+                            foreach (string a in args)
+                            {{
+                                if (a == "--minimized" || a == "--tray") {{ startMin = true; break; }}
+                            }}
+                        }}
                         int activeWebPort = explicitPort ? port : PickAvailableLocalPort(port);
                         Process proc = SpawnInMemoryVaultProcess(pyExe, appRoot, icoPath, activeWebPort, "web_lan_server");
                         if (hJob != IntPtr.Zero && proc != null)
                         {{
                             try {{ NativeWin32.AssignProcessToJobObject(hJob, proc.Handle); }} catch {{ }}
                         }}
-                        using (WebLanServerForm srvForm = new WebLanServerForm(proc, activeWebPort, icoPath, pyExe))
+                        using (WebLanServerForm srvForm = new WebLanServerForm(proc, activeWebPort, icoPath, pyExe, appRoot, startMin))
                         {{
                             Application.Run(srvForm);
                         }}
@@ -2020,9 +2302,12 @@ def build_commercial_package_zip(
             )
 
             with zipfile.ZipFile(tmp_zip_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-                # Bộ cài .ZIP thương mại chỉ gồm ĐÚNG 1 file thực thi .EXE mã hóa kín + Hướng dẫn ngắn gọn
+                # Bộ cài .ZIP thương mại gồm 1 file thực thi .EXE mã hóa kín + Hướng dẫn (Bản Web kèm thêm API_INTEGRATION.md cho Bot)
                 zf.write(compiled_exe_path, arcname=f"{root_arc}/{exe_arc_name}")
                 zf.writestr(f"{root_arc}/README.md", readme_text.encode("utf-8"))
+                if not is_desktop_pkg:
+                    api_md = build_api_integration_markdown(version_tag=APP_BUILD_TAG)
+                    zf.writestr(f"{root_arc}/{API_INTEGRATION_MD_FILENAME}", api_md.encode("utf-8"))
 
         os.replace(tmp_zip_path, out_zip_path)
         _save_production_manifest_entry_unlocked(
@@ -2115,6 +2400,9 @@ def build_ci_release_assets(version_tag: str, out_dir: str) -> Dict[str, str]:
             with zipfile.ZipFile(zip_out, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
                 zf.write(exe_out, arcname=f"{root_arc}/{exe_name}")
                 zf.writestr(f"{root_arc}/README.md", readme_txt.encode("utf-8"))
+                if mode_clean == "web_lan":
+                    ci_api_md = build_api_integration_markdown(version_tag=clean_ver)
+                    zf.writestr(f"{root_arc}/{API_INTEGRATION_MD_FILENAME}", ci_api_md.encode("utf-8"))
 
             with open(zip_out, "rb") as f:
                 sha256_hex = hashlib.sha256(f.read()).hexdigest()
@@ -2134,7 +2422,7 @@ def build_ci_release_assets(version_tag: str, out_dir: str) -> Dict[str, str]:
         f"| Gói Production tải về (Assets) | Phiên bản & Phạm vi sử dụng | Cách mở sử dụng |\n"
         f"| :--- | :--- | :--- |\n"
         f"| **`{desk_info[1]}`** (`{desk_info[3]} KB`) | **Bản Ứng Dụng Cá Nhân (Chỉ 1 Máy)** — Khóa bảo mật cục bộ trên 1 máy tính duy nhất | Giải nén & nhấp đúp **`ChaoStudio.exe`** (Lần đầu tự hiện giao diện cài đặt 0–100% 1 lần duy nhất rồi mở thẳng App) |\n"
-        f"| **`{web_info[1]}`** (`{web_info[3]} KB`) | **Bản Web Phòng Thu (Mạng LAN Đa Máy)** — Chia sẻ cho nhiều máy tính & điện thoại cùng mạng nội bộ | Giải nén & nhấp đúp **`ChaoStudio_WebLAN.exe`** trên máy chủ để phát Web nội bộ cổng `5173` |\n\n"
+        f"| **`{web_info[1]}`** (`{web_info[3]} KB`) | **Bản Web Phòng Thu & Bot API (Mạng LAN Đa Máy)** — Chia sẻ cho nhiều máy tính, điện thoại & tích hợp Bot REST API `/api/v1` | Giải nén & nhấp đúp **`ChaoStudio_WebLAN.exe`** trên máy chủ (kèm tài liệu **`API_INTEGRATION.md`**) |\n\n"
         f"### Mã kiểm tra toàn vẹn (SHA-256)\n"
         f"```text\n"
         f"{desk_info[2]}  {desk_info[1]}\n"

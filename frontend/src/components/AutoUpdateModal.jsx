@@ -78,7 +78,7 @@ export default function AutoUpdateModal({
     }, 1000);
   }, []);
 
-  const currentVer = updateInfo?.current_version || 'v3.3.0';
+  const currentVer = updateInfo?.current_version || 'v3.4.0';
   const latestVer = updateInfo?.latest_version || '';
   const hasUpdate = Boolean(updateInfo?.update_available && latestVer);
   const isOffline = Boolean(updateInfo?.offline);
@@ -326,6 +326,9 @@ export default function AutoUpdateModal({
               <span>• <strong>Không phải cài đặt lại </strong> — mở lên sử dụng ngay trong vài giây.</span>
               <span>• <strong>Giữ nguyên 100% License Key</strong>, giọng mẫu riêng, từ điển phát âm & lịch sử bản thu.</span>
               <span>• Tự kiểm tra mã toàn vẹn <code>SHA-256</code> hoàn chỉnh rồi mới thay <code>.EXE</code> và tự khởi động lại.</span>
+              {updateInfo?.edition !== 'desktop' && (
+                <span>• Tự động cập nhật kèm tài liệu tích hợp Bot mới nhất (<code>API_INTEGRATION.md</code>).</span>
+              )}
             </div>
 
             {errorMsg && (

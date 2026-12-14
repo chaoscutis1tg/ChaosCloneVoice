@@ -50,6 +50,7 @@ from .network import (
     configure_lan_cors,
     ensure_multisubnet_firewall_rule,
 )
+from .bot_api import bot_router
 from .routes import router as api_router
 
 apply_cuda_cpu_fallback_guard()
@@ -94,6 +95,7 @@ def create_app() -> FastAPI:
 
     configure_lan_cors(application)
     application.include_router(api_router)
+    application.include_router(bot_router)
 
     @application.middleware("http")
     async def _security_headers_middleware(request: Request, call_next):
