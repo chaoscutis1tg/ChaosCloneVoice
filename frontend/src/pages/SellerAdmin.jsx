@@ -1,41 +1,53 @@
 /**
  * ============================================================================
  * MODULE: pages/SellerAdmin.jsx
- * Trung Tâm Phát Hành 2 Phiên Bản & Cấp License Key (Pastel Fox v2)
- * Chỉ hiển thị trên máy Chủ sở hữu (ẩn 100% trên bản giao khách)
+ * Trang Quản lý Bản quyền & Phát hành (chỉ hiển thị trên máy Chủ sở hữu)
+ * Bố cục 3 Tab thoáng gọn:
+ *   1. Cấp & Gia hạn Key
+ *   2. Sổ khách hàng & Doanh thu
+ *   3. Xuất bộ cài & Liên hệ
  * ============================================================================
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import {
-  KeyRound,
-  Copy,
-  Check,
-  PackageCheck,
-  Loader2,
-  ShieldCheck,
+  Archive,
   ArrowLeft,
-  Headset,
-  Save,
-  Monitor,
-  Globe,
-  FolderCheck,
-  Users,
-  Download,
-  RefreshCw,
-  Trash2,
-  Plus,
-  Search,
-  X,
   ArrowLeftRight,
-  ShieldAlert,
   Award,
-  MessageSquare,
   BellRing,
+  Check,
+  Copy,
   DollarSign,
+  Download,
+  Eye,
+  FolderCheck,
+  Globe,
+  Headset,
+  KeyRound,
+  Loader2,
+  MessageSquare,
+  Monitor,
+  PackageCheck,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Save,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+  Upload,
+  Users,
+  X,
 } from 'lucide-react';
-import { ChaoIcon } from '../components/brand';
+import LicenseCertificateModal from '../components/LicenseCertificateModal';
+import {
+  buildCertificateSerial,
+  formatDateTimeVnConsistent,
+  normalizePlanDisplayName,
+} from '../services/licenseCertificate';
 import { apiFetch, buildApiUrl, copyTextSafe, PREMIUM_FEATURES_LIST } from '../services/api';
 
 const EVERGREEN_RELEASE_URL = 'https://github.com/chaoscutis1tg/ChaosCloneVoice/releases/latest';
@@ -45,220 +57,85 @@ function formatVnd(amount) {
   return `${n.toLocaleString('vi-VN')} đ`;
 }
 
+function formatExpiryNatural(rec) {
+  if (!rec) return 'Vĩnh viễn';
+  if (Number(rec.expires_at) > 0) {
+    const raw = rec.expires_date_vn && rec.expires_date_vn !== 'Vĩnh viễn' ? rec.expires_date_vn : '';
+    return `Đến ${formatDateTimeVnConsistent(rec.expires_at, raw)}`;
+  }
+  return 'Vĩnh viễn';
+}
+
+/** Mẫu tin nhắn bàn giao tự nhiên như người thật nhắn Zalo (không emoji màu mè, không khẩu hiệu AI) */
 function buildZaloHandoverText(rec, vendorInfo) {
   const isWeb = rec.scope === 'lan_server';
   const zipName = isWeb ? 'ChaoStudioWebsite.zip' : 'ChaoStudioApplication.zip';
   const exeName = isWeb ? 'ChaoStudio_WebLAN.exe' : 'ChaoStudio.exe';
-  const tierName = rec.tier === 'basic' ? 'Gói Cơ Bản' : 'Gói VIP (Mở full tính năng)';
+  const editionText = isWeb ? 'Bản Web Mạng LAN' : 'Bản Ứng dụng 1 Máy';
+  const planName = normalizePlanDisplayName(rec);
+  const scopeFeature = rec.tier === 'basic' ? 'Gói Cơ bản' : 'Đầy đủ tính năng';
   const voicesCount = rec.voice_count ?? rec.allowed_voices?.length ?? 0;
-  const expText =
-    rec.expires_date_vn ||
-    (rec.expires_at && rec.expires_at > 0
-      ? new Date(rec.expires_at * 1000).toLocaleString('vi-VN')
-      : 'Vĩnh viễn');
-  const supportLine = [vendorInfo?.admin_name, vendorInfo?.phone_zalo].filter(Boolean).join(' • ');
+  const expText = formatExpiryNatural(rec);
+  const supportParts = [vendorInfo?.admin_name, vendorInfo?.phone_zalo].filter(Boolean);
 
-  return [
-    `🎉 BÀN GIAO BẢN QUYỀN CHAOSTUDIO CHÍNH THỨC`,
-    `• Khách hàng: ${rec.customer_name || 'Quý khách'}`,
-    `• Phiên bản: ${isWeb ? 'Bản Web Phòng Thu (Mạng LAN)' : 'Bản Ứng Dụng Cá Nhân (1 Máy)'}`,
-    `• Hạng gói: ${rec.plan_label || 'Thương mại'} • ${tierName}`,
-    `• Thời hạn: ${expText}`,
-    `• Mã thiết bị (HWID): ${rec.hwid}`,
-    `• Kho giọng mở khóa kèm Key: ${voicesCount} giọng mẫu bản quyền`,
+  const lines = [
+    `Thông tin kích hoạt phần mềm ChaoStudio`,
+    `- Khách hàng: ${rec.customer_name || 'Quý khách'}`,
+    `- Phiên bản: ${editionText}`,
+    `- Gói đăng ký: ${planName} (${scopeFeature})`,
+    `- Thời hạn: ${expText}`,
+    `- Mã thiết bị: ${rec.hwid}`,
+    `- Giọng mẫu đi kèm: ${voicesCount} giọng`,
     ``,
-    `📥 1. Link tải bộ cài chính thức mới nhất:`,
+    `1. Link tải bộ cài:`,
     `${EVERGREEN_RELEASE_URL}`,
-    `(Tải file ${zipName} -> Giải nén -> Bấm mở ${exeName})`,
+    `(Bạn tải file ${zipName}, giải nén rồi mở ${exeName})`,
     ``,
-    `🔑 2. Mã Bản Quyền (License Key) kích hoạt của bạn:`,
+    `2. Mã kích hoạt của bạn:`,
     `${rec.license_key}`,
     ``,
-    `✅ 3. Hướng dẫn kích hoạt (chỉ 30 giây):`,
-    `Mở phần mềm -> Dán Mã Bản Quyền ở trên -> Kéo đọc hết Điều khoản xuống cuối trang & bấm Đồng ý là sử dụng ngay 100% Offline!`,
-    supportLine ? `📞 Hỗ trợ kỹ thuật & gia hạn: ${supportLine}` : '',
-  ]
-    .filter((ln, idx, arr) => ln !== '' || arr[idx - 1] !== '')
-    .join('\n');
-}
-
-function buildZaloRenewalReminderText(cust, vendorInfo) {
-  const supportLine = [vendorInfo?.admin_name, vendorInfo?.phone_zalo].filter(Boolean).join(' - ');
-  const statusPhrase =
-    cust.status === 'expired'
-      ? `đã hết hạn vào ngày ${cust.expires_date_vn}`
-      : `sắp hết hạn vào ngày ${cust.expires_date_vn} (${cust.status_label})`;
-  return [
-    `🔔 THÔNG BÁO GIA HẠN BẢN QUYỀN CHAOSTUDIO`,
-    `Chào ${cust.customer_name || 'anh/chị'}, gói bản quyền ChaoStudio (${cust.plan_label}) trên thiết bị ${cust.hwid} của mình ${statusPhrase}.`,
-    `Khi gia hạn Key mới, toàn bộ giọng riêng anh/chị đã tạo trên máy cùng ${cust.voice_count || 0} giọng mẫu đang dùng sẽ được giữ nguyên 100%, chỉ cần dán Key mới là dùng tiếp ngay không cần cài lại.`,
-    supportLine
-      ? `Anh/chị nhắn lại giúp ${supportLine} để bên mình cấp Key gia hạn ưu đãi ngay nhé!`
-      : `Anh/chị nhắn lại để bên mình cấp Key gia hạn ưu đãi ngay nhé!`,
-  ].join('\n');
-}
-
-function downloadLicenseCertificatePng(rec, vendorInfo) {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1200;
-  canvas.height = 680;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-
-  // Nền Gradient Ocean Navy sang trọng
-  const bgGrad = ctx.createLinearGradient(0, 0, 1200, 680);
-  bgGrad.addColorStop(0, '#0B1D2E');
-  bgGrad.addColorStop(0.55, '#12314C');
-  bgGrad.addColorStop(1, '#0D253B');
-  ctx.fillStyle = bgGrad;
-  ctx.fillRect(0, 0, 1200, 680);
-
-  // Họa tiết ánh sáng mềm góc phải
-  const glow = ctx.createRadialGradient(980, 130, 30, 980, 130, 360);
-  glow.addColorStop(0, 'rgba(142, 202, 230, 0.22)');
-  glow.addColorStop(1, 'rgba(142, 202, 230, 0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, 1200, 680);
-
-  // Khung viền đôi chứng nhận
-  ctx.strokeStyle = 'rgba(142, 202, 230, 0.45)';
-  ctx.lineWidth = 2.5;
-  ctx.strokeRect(28, 28, 1144, 624);
-  ctx.strokeStyle = 'rgba(168, 230, 207, 0.22)';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(40, 40, 1120, 600);
-
-  // Tiêu đề thương hiệu
-  ctx.fillStyle = '#A8E6CF';
-  ctx.font = '700 18px "Segoe UI", Arial, sans-serif';
-  ctx.fillText('CHAOSTUDIO AI VOICE PRODUCTION • OFFICIAL COMMERCIAL LICENSE', 76, 92);
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '800 40px "Segoe UI", Arial, sans-serif';
-  ctx.fillText('THẺ CHỨNG NHẬN BẢN QUYỀN PHẦN MỀM', 76, 146);
-
-  // Huy hiệu trạng thái góc phải
-  const isVip = (rec.tier || 'vip') !== 'basic';
-  ctx.fillStyle = isVip ? 'rgba(168, 230, 207, 0.16)' : 'rgba(142, 202, 230, 0.16)';
-  ctx.strokeStyle = isVip ? '#A8E6CF' : '#8ECAE6';
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  ctx.roundRect(855, 76, 268, 64, 14);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = isVip ? '#A8E6CF' : '#8ECAE6';
-  ctx.font = '800 20px "Segoe UI", Arial, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(isVip ? '★ HẠNG VIP FULL' : '● GÓI CƠ BẢN', 989, 106);
-  ctx.font = '600 13px "Segoe UI", Arial, sans-serif';
-  ctx.fillStyle = '#D7ECF7';
-  ctx.fillText(rec.key_prefix || (rec.scope === 'lan_server' ? 'CHAO1-WEB (LAN)' : 'CHAO1-APP (1 PC)'), 989, 128);
-  ctx.textAlign = 'left';
-
-  // Đường kẻ phân cách
-  ctx.strokeStyle = 'rgba(142, 202, 230, 0.25)';
-  ctx.beginPath();
-  ctx.moveTo(76, 176);
-  ctx.lineTo(1124, 176);
-  ctx.stroke();
-
-  // Thông tin khách hàng sở hữu
-  ctx.fillStyle = '#8ECAE6';
-  ctx.font = '600 16px "Segoe UI", Arial, sans-serif';
-  ctx.fillText('ĐƠN VỊ / KHÁCH HÀNG SỞ HỮU BẢN QUYỀN:', 76, 222);
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '800 34px "Segoe UI", Arial, sans-serif';
-  ctx.fillText((rec.customer_name || 'Khách hàng ChaoStudio').slice(0, 46), 76, 268);
-
-  // Lưới 2x3 thông số chứng nhận
-  const expDisplay =
-    rec.expires_date_vn ||
-    (rec.expires_at && rec.expires_at > 0
-      ? new Date(rec.expires_at * 1000).toLocaleString('vi-VN')
-      : 'Vĩnh viễn (Trọn đời)');
-  const issDisplay =
-    rec.issued_date_vn ||
-    (rec.issued_at
-      ? new Date(rec.issued_at * 1000).toLocaleString('vi-VN')
-      : new Date().toLocaleString('vi-VN'));
-  const voiceCnt = rec.voice_count ?? rec.allowed_voices?.length ?? 0;
-
-  const fields = [
-    ['MÃ THIẾT BỊ ĐĂNG KÝ (HWID)', rec.hwid || 'ANY'],
-    ['PHIÊN BẢN CẤP PHÉP', rec.scope === 'lan_server' ? 'Bản Web Phòng Thu (Mạng LAN)' : 'Bản Ứng Dụng Cá Nhân (1 Máy)'],
-    ['GÓI THỜI HẠN', rec.plan_label || 'Thương mại'],
-    ['THỜI HẠN HIỆU LỰC', expDisplay],
-    ['KHO GIỌNG MỞ KHÓA', `${voiceCnt} giọng mẫu bản quyền + 100% giọng riêng`],
-    ['NGÀY CẤP CHỨNG NHẬN', issDisplay],
+    `Khi mở phần mềm, bạn dán mã kích hoạt trên vào ô bản quyền, kéo đọc hết phần điều khoản rồi bấm xác nhận là dùng được ngay.`,
   ];
 
-  fields.forEach(([label, val], idx) => {
-    const col = idx % 2;
-    const row = Math.floor(idx / 2);
-    const x = col === 0 ? 76 : 620;
-    const y = 326 + row * 82;
+  if (supportParts.length > 0) {
+    lines.push(`Cần hỗ trợ cài đặt hoặc sử dụng bạn nhắn mình nhé (${supportParts.join(' - ')}).`);
+  }
+  return lines.join('\n');
+}
 
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
-    ctx.beginPath();
-    ctx.roundRect(x, y - 26, 504, 66, 10);
-    ctx.fill();
+/** Mẫu tin nhắn nhắc gia hạn lịch sự, ngắn gọn, tự nhiên */
+function buildZaloRenewalReminderText(cust, vendorInfo) {
+  const planName = normalizePlanDisplayName(cust);
+  const expDate =
+    cust.expires_date_vn && cust.expires_date_vn !== 'Vĩnh viễn'
+      ? cust.expires_date_vn
+      : formatDateTimeVnConsistent(cust.expires_at);
+  const statusPhrase =
+    cust.status === 'expired'
+      ? `đã hết hạn vào ngày ${expDate}`
+      : `sắp hết hạn vào ngày ${expDate}`;
+  const supportParts = [vendorInfo?.admin_name, vendorInfo?.phone_zalo].filter(Boolean);
 
-    ctx.fillStyle = '#8ECAE6';
-    ctx.font = '700 12px "Segoe UI", Arial, sans-serif';
-    ctx.fillText(label, x + 18, y - 4);
-
-    ctx.fillStyle = '#F4FAFF';
-    ctx.font = '700 19px "Segoe UI", Consolas, monospace';
-    ctx.fillText(String(val || '').slice(0, 40), x + 18, y + 24);
-  });
-
-  // Chân trang xác thực chữ ký RSA-2048 & Nhà phát hành
-  ctx.strokeStyle = 'rgba(142, 202, 230, 0.22)';
-  ctx.beginPath();
-  ctx.moveTo(76, 568);
-  ctx.lineTo(1124, 568);
-  ctx.stroke();
-
-  const keyTail = (rec.license_key || '').slice(-22);
-  ctx.fillStyle = '#9BBCD1';
-  ctx.font = '600 14px "Segoe UI", Arial, sans-serif';
-  ctx.fillText(
-    `Nhà phát hành: ${vendorInfo?.admin_name || 'Admin ChaoStudio'}${vendorInfo?.phone_zalo ? ` • Zalo/SĐT: ${vendorInfo.phone_zalo}` : ''}`,
-    76,
-    602
-  );
-  ctx.fillStyle = '#6F95AE';
-  ctx.font = '500 13px Consolas, monospace';
-  ctx.fillText(`Chữ ký số RSA-2048 SHA-256 đã xác thực • Mã định danh Key: ...${keyTail}`, 76, 626);
-
-  ctx.fillStyle = '#A8E6CF';
-  ctx.font = '800 16px "Segoe UI", Arial, sans-serif';
-  ctx.textAlign = 'right';
-  ctx.fillText('✓ VERIFIED RSA-2048', 1124, 612);
-
-  canvas.toBlob((blob) => {
-    if (!blob) return;
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    const safeHwid = String(rec.hwid || 'Client').replace(/[^A-Z0-9-]/gi, '_');
-    a.download = `ChungNhan_ChaoStudio_${safeHwid}.png`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
-  }, 'image/png');
+  const lines = [
+    `Chào ${cust.customer_name || 'bạn'}, mình nhắn thông báo gói ChaoStudio (${planName}) trên mã máy ${cust.hwid} của bạn ${statusPhrase}.`,
+    `Nếu cần gia hạn để tiếp tục sử dụng, bạn nhắn lại mình cấp mã Key mới nhé. Khi nhập Key mới, các giọng bạn tự tạo trên máy và ${cust.voice_count || 0} giọng mẫu đang dùng vẫn giữ nguyên, không cần cài lại phần mềm.`,
+  ];
+  if (supportParts.length > 0) {
+    lines.push(`Liên hệ hỗ trợ: ${supportParts.join(' - ')}.`);
+  }
+  return lines.join('\n');
 }
 
 export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
   const navigate = useNavigate();
+  const [activeTab, setActiveTab] = useState('issue'); // 'issue' | 'customers' | 'packages'
+
   const [myHwid, setMyHwid] = useState(licenseInfo?.hwid || '');
   const [serverDeploymentMode, setServerDeploymentMode] = useState('web_lan');
   const [allVoices, setAllVoices] = useState([]);
   const [royaltyFreeVoices, setRoyaltyFreeVoices] = useState([]);
 
+  // Form cấp Key (Tab 1)
   const [buyerHwid, setBuyerHwid] = useState('');
   const [buyerName, setBuyerName] = useState('');
   const [buyerContact, setBuyerContact] = useState('');
@@ -277,46 +154,68 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
   const [demoMaxChars, setDemoMaxChars] = useState(250);
   const [demoMaxRenders, setDemoMaxRenders] = useState(15);
   const [forceAntiScam, setForceAntiScam] = useState(false);
+
+  // Kho giọng mở khóa theo Key
   const [keyAllowedVoices, setKeyAllowedVoices] = useState([]);
+  const [voiceSearch, setVoiceSearch] = useState('');
   const [voiceCombos, setVoiceCombos] = useState([]);
   const [showNewComboInput, setShowNewComboInput] = useState(false);
   const [newComboName, setNewComboName] = useState('');
   const [savingCombo, setSavingCombo] = useState(false);
 
-  const [customersData, setCustomersData] = useState({
-    customers: [],
-    summary: { total: 0, active: 0, expiring_soon: 0, expired: 0 },
-  });
-  const [crmSearch, setCrmSearch] = useState('');
-  const [crmFilter, setCrmFilter] = useState('all'); // 'all' | 'expiring_soon' | 'expired'
-  const [copiedRowId, setCopiedRowId] = useState('');
-  const [copiedZaloId, setCopiedZaloId] = useState('');
-  const [copiedRemindId, setCopiedRemindId] = useState('');
-  const [copiedIssuedZalo, setCopiedIssuedZalo] = useState(false);
-  const [editingPriceCustId, setEditingPriceCustId] = useState('');
-  const [editingPriceInput, setEditingPriceInput] = useState('0');
-  const [prefilledNotice, setPrefilledNotice] = useState('');
-  const [transferringCustomerId, setTransferringCustomerId] = useState('');
-  const [transferNewHwid, setTransferNewHwid] = useState('');
-  const [transferReason, setTransferReason] = useState('Cài lại Windows / Đổi máy');
-  const [transferBusy, setTransferBusy] = useState(false);
+  // Kết quả cấp Key
   const [issuingKey, setIssuingKey] = useState(false);
   const [issuedResult, setIssuedResult] = useState(null);
   const [productionAutoSynced, setProductionAutoSynced] = useState(false);
   const [issueErr, setIssueErr] = useState('');
   const [copiedKey, setCopiedKey] = useState(false);
+  const [copiedIssuedZalo, setCopiedIssuedZalo] = useState(false);
   const [activatingThisPc, setActivatingThisPc] = useState(false);
+  const [prefilledNotice, setPrefilledNotice] = useState('');
 
+  // Sổ khách hàng & Doanh thu (Tab 2)
+  const [customersData, setCustomersData] = useState({
+    customers: [],
+    summary: { total: 0, active: 0, expiring_soon: 0, expired: 0 },
+  });
+  const [crmSearch, setCrmSearch] = useState('');
+  const [crmFilter, setCrmFilter] = useState('all'); // 'all' | 'active' | 'expiring_soon' | 'expired'
+  const [copiedRowId, setCopiedRowId] = useState('');
+  const [copiedZaloId, setCopiedZaloId] = useState('');
+  const [copiedRemindId, setCopiedRemindId] = useState('');
+  const [editingPriceCustId, setEditingPriceCustId] = useState('');
+  const [editingPriceInput, setEditingPriceInput] = useState('0');
+  const [editingProfileCustId, setEditingProfileCustId] = useState('');
+  const [editCustName, setEditCustName] = useState('');
+  const [editCustContact, setEditCustContact] = useState('');
+  const [editCustNote, setEditCustNote] = useState('');
+  const [savingCustProfile, setSavingCustProfile] = useState(false);
+  const [transferringCustomerId, setTransferringCustomerId] = useState('');
+  const [transferNewHwid, setTransferNewHwid] = useState('');
+  const [transferReason, setTransferReason] = useState('Cài lại Windows / Đổi máy');
+  const [transferBusy, setTransferBusy] = useState(false);
+  const [crmErr, setCrmErr] = useState('');
+
+  // Xuất bộ cài, Bảng giá, Sao lưu & Liên hệ (Tab 3)
   const [adminName, setAdminName] = useState('Admin ChaoStudio');
   const [phoneZalo, setPhoneZalo] = useState('');
   const [contactLink, setContactLink] = useState('');
   const [savingContact, setSavingContact] = useState(false);
   const [contactSaved, setContactSaved] = useState(false);
-
+  const [pricingScopeTab, setPricingScopeTab] = useState('single_pc');
+  const [savingPricing, setSavingPricing] = useState(false);
+  const [pricingSaved, setPricingSaved] = useState(false);
+  const backupFileInputRef = useRef(null);
+  const [restoringBackup, setRestoringBackup] = useState(false);
+  const [backupMsg, setBackupMsg] = useState('');
+  const [backupErr, setBackupErr] = useState('');
   const [prodPackages, setProdPackages] = useState(null);
   const [exportingMode, setExportingMode] = useState('');
   const [exportMsg, setExportMsg] = useState('');
   const [exportErr, setExportErr] = useState('');
+
+  // Modal Xem trước & Xuất Chứng nhận (.PNG)
+  const [certificateRecord, setCertificateRecord] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -325,33 +224,27 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         const res = await apiFetch('/api/seller/info');
         if (!res.ok) return;
         const data = await res.json();
-        if (active) {
-          if (data.hwid) setMyHwid(data.hwid);
-          if (data.deployment_mode) setServerDeploymentMode(data.deployment_mode);
-          const voicesList = Array.isArray(data.voices) ? data.voices : [];
-          const rfList = Array.isArray(data.royalty_free_voices) ? data.royalty_free_voices : [];
-          setAllVoices(voicesList);
-          setRoyaltyFreeVoices(rfList);
-          const defaultVoices = rfList.length > 0 ? rfList : voicesList.slice(0, 5);
-          setKeyAllowedVoices((prev) => (prev.length > 0 ? prev : defaultVoices));
-          if (data.vendor_contact) {
-            setAdminName(data.vendor_contact.admin_name || 'Admin ChaoStudio');
-            setPhoneZalo(data.vendor_contact.phone_zalo || '');
-            setContactLink(data.vendor_contact.contact_link || '');
-          }
-          if (data.production_packages) {
-            setProdPackages(data.production_packages);
-          }
-          if (Array.isArray(data.voice_combos)) {
-            setVoiceCombos(data.voice_combos);
-          }
-          if (data.customers_data) {
-            setCustomersData(data.customers_data);
-          }
-          if (data.pricing_defaults) {
-            setPricingDefaults(data.pricing_defaults);
-          }
+        if (!active) return;
+
+        if (data.hwid) setMyHwid(data.hwid);
+        if (data.deployment_mode) setServerDeploymentMode(data.deployment_mode);
+
+        const voicesList = Array.isArray(data.voices) ? data.voices : [];
+        const rfList = Array.isArray(data.royalty_free_voices) ? data.royalty_free_voices : [];
+        setAllVoices(voicesList);
+        setRoyaltyFreeVoices(rfList);
+        const defaultVoices = rfList.length > 0 ? rfList : voicesList.slice(0, 5);
+        setKeyAllowedVoices((prev) => (prev.length > 0 ? prev : defaultVoices));
+
+        if (data.vendor_contact) {
+          setAdminName(data.vendor_contact.admin_name || 'Admin ChaoStudio');
+          setPhoneZalo(data.vendor_contact.phone_zalo || '');
+          setContactLink(data.vendor_contact.contact_link || '');
         }
+        if (data.production_packages) setProdPackages(data.production_packages);
+        if (Array.isArray(data.voice_combos)) setVoiceCombos(data.voice_combos);
+        if (data.customers_data) setCustomersData(data.customers_data);
+        if (data.pricing_defaults) setPricingDefaults(data.pricing_defaults);
       } catch {
         // ignore
       }
@@ -362,20 +255,25 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
     };
   }, []);
 
+  if (licenseInfo && !licenseInfo.is_seller_machine) {
+    return <Navigate to="/" replace />;
+  }
+
   const suggestedPriceVnd = (() => {
     if (buyerPlan === 'demo') return 0;
     const scTable = pricingDefaults?.[buyerScope] || pricingDefaults?.single_pc || {};
     const base = Number(scTable[buyerPlan] ?? scTable.monthly ?? 0);
-    return buyerTier === 'basic' && base > 0
-      ? Math.round((base * 0.7) / 1000) * 1000
-      : base;
+    return buyerTier === 'basic' && base > 0 ? Math.round((base * 0.7) / 1000) * 1000 : base;
   })();
+
   const effectiveBuyerPriceVnd =
     buyerPlan === 'demo' ? 0 : priceManuallyEdited ? buyerPriceVnd : suggestedPriceVnd;
 
-  if (licenseInfo && !licenseInfo.is_seller_machine) {
-    return <Navigate to="/" replace />;
-  }
+  const vendorInfoObj = {
+    admin_name: adminName.trim() || 'ChaoStudio',
+    phone_zalo: phoneZalo.trim(),
+    contact_link: contactLink.trim(),
+  };
 
   const toggleKeyAllowedVoice = (vName) => {
     setKeyAllowedVoices((prev) =>
@@ -414,20 +312,14 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         body: JSON.stringify(payload),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.detail || 'Không thể tạo Mã Bản Quyền.');
+      if (!res.ok) throw new Error(data.detail || 'Không thể tạo mã bản quyền.');
       setIssuedResult(data.issued);
       setPrefilledNotice('');
-      if (data.customers_data) {
-        setCustomersData(data.customers_data);
-      }
-      if (data.production_packages) {
-        setProdPackages(data.production_packages);
-      }
-      if (data.production_auto_synced) {
-        setProductionAutoSynced(true);
-      }
+      if (data.customers_data) setCustomersData(data.customers_data);
+      if (data.production_packages) setProdPackages(data.production_packages);
+      if (data.production_auto_synced) setProductionAutoSynced(true);
     } catch (err) {
-      setIssueErr(err.message || 'Lỗi khi tạo Mã Bản Quyền.');
+      setIssueErr(err.message || 'Lỗi khi tạo mã bản quyền.');
     } finally {
       setIssuingKey(false);
     }
@@ -456,7 +348,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.detail || 'Key này không dành cho Mã máy hiện tại.');
+      if (!res.ok) throw new Error(data.detail || 'Key này không khớp với thiết bị hiện tại.');
       window.dispatchEvent(new CustomEvent('chaostudio-license-updated'));
       await onLicenseUpdated?.();
       navigate('/');
@@ -515,13 +407,9 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.detail || 'Không thể đóng gói bộ cài thương mại.');
-      }
+      if (!res.ok) throw new Error(data.detail || 'Không thể đóng gói bộ cài.');
 
-      if (data.production_packages) {
-        setProdPackages(data.production_packages);
-      }
+      if (data.production_packages) setProdPackages(data.production_packages);
 
       const dlUrl = buildApiUrl(data.download_url);
       const a = document.createElement('a');
@@ -532,14 +420,10 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
       document.body.removeChild(a);
 
       const folderNote =
-        pkgMode === 'desktop'
-          ? 'production/Ban_Ung_Dung_1_May/'
-          : 'production/Ban_Web_Mang_LAN/';
-      setExportMsg(
-        `Đã lưu vào "${folderNote}${data.filename}" và tải về máy (nhúng mã hóa đủ ${allVoices.length} giọng chờ mở khóa theo Key)!`
-      );
+        pkgMode === 'desktop' ? 'production/Ban_Ung_Dung_1_May/' : 'production/Ban_Web_Mang_LAN/';
+      setExportMsg(`Đã xuất "${folderNote}${data.filename}" (${allVoices.length} giọng mẫu).`);
     } catch (err) {
-      setExportErr(err.message || 'Lỗi khi xuất bộ cài giao khách.');
+      setExportErr(err.message || 'Lỗi khi xuất bộ cài.');
     } finally {
       setExportingMode('');
     }
@@ -570,14 +454,11 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.detail || 'Không thể đóng gói vào thư mục production.');
-      }
-      if (data.production_packages) {
-        setProdPackages(data.production_packages);
-      }
+      if (!res.ok) throw new Error(data.detail || 'Không thể cập nhật thư mục production.');
+
+      if (data.production_packages) setProdPackages(data.production_packages);
       setExportMsg(
-        `Đã cập nhật đồng thời ChaoStudioApplication.zip và ChaoStudioWebsite.zip vào "production/" (nhúng mã hóa đủ ${allVoices.length} giọng)!`
+        `Đã đồng bộ ChaoStudioApplication.zip và ChaoStudioWebsite.zip vào thư mục production/ (${allVoices.length} giọng mẫu).`
       );
     } catch (err) {
       setExportErr(err.message || 'Lỗi khi lưu vào thư mục production.');
@@ -585,13 +466,6 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
       setExportingMode('');
     }
   };
-
-  const isIssuedForCurrentPc =
-    issuedResult && (issuedResult.hwid === myHwid || issuedResult.hwid === 'ANY');
-  const currentRunningScope = serverDeploymentMode === 'desktop' ? 'single_pc' : 'lan_server';
-  const canActivateDirectlyHere = Boolean(
-    isIssuedForCurrentPc && issuedResult?.scope === currentRunningScope
-  );
 
   const handleSaveNewCombo = async () => {
     const clean = newComboName.trim();
@@ -605,14 +479,12 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         body: JSON.stringify({ name: clean, voices: keyAllowedVoices }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.detail || 'Không thể lưu Combo giọng.');
-      if (Array.isArray(data.voice_combos)) {
-        setVoiceCombos(data.voice_combos);
-      }
+      if (!res.ok) throw new Error(data.detail || 'Không thể lưu nhóm giọng.');
+      if (Array.isArray(data.voice_combos)) setVoiceCombos(data.voice_combos);
       setNewComboName('');
       setShowNewComboInput(false);
     } catch (err) {
-      setIssueErr(err.message || 'Lỗi lưu Combo giọng.');
+      setIssueErr(err.message || 'Lỗi khi lưu nhóm giọng.');
     } finally {
       setSavingCombo(false);
     }
@@ -624,9 +496,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         method: 'DELETE',
       });
       const data = await res.json().catch(() => ({}));
-      if (res.ok && Array.isArray(data.voice_combos)) {
-        setVoiceCombos(data.voice_combos);
-      }
+      if (res.ok && Array.isArray(data.voice_combos)) setVoiceCombos(data.voice_combos);
     } catch {
       // ignore
     }
@@ -643,24 +513,20 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
     setBuyerTier(cust.tier === 'basic' ? 'basic' : 'vip');
     setBuyerFeatures(Array.isArray(cust.allowed_features) ? cust.allowed_features : []);
     setPriceManuallyEdited(false);
-    if (cust.plan === 'custom' && cust.duration_days > 0) {
-      setCustomDays(cust.duration_days);
-    }
+    if (cust.plan === 'custom' && cust.duration_days > 0) setCustomDays(cust.duration_days);
     if (cust.max_chars_per_job > 0) setDemoMaxChars(cust.max_chars_per_job);
     if (cust.max_renders > 0) setDemoMaxRenders(cust.max_renders);
     setForceAntiScam(Boolean(cust.force_anti_scam));
+
     const validSet = new Set(allVoices);
     const restoredVoices = (cust.allowed_voices || []).filter((v) => validSet.has(v));
     setKeyAllowedVoices(restoredVoices);
     setPrefilledNotice(
-      `Đã nạp hồ sơ "${cust.customer_name}" (${cust.hwid} • ${restoredVoices.length} giọng cũ). Chọn gói gia hạn hoặc tích thêm giọng rồi bấm Tạo License Key!`
+      `Đang nạp hồ sơ khách "${cust.customer_name}" (${cust.hwid} • ${restoredVoices.length} giọng mẫu). Kiểm tra lại thời hạn hoặc giọng rồi bấm Tạo mã kích hoạt.`
     );
+    setActiveTab('issue');
     const scroller = document.querySelector('.cs-workspace-scroll');
-    if (scroller) {
-      scroller.scrollTo({ top: 0, behavior: 'smooth' });
-    } else {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
+    if (scroller) scroller.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleDeleteCustomerRecord = async (customerId) => {
@@ -669,9 +535,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         method: 'DELETE',
       });
       const data = await res.json().catch(() => ({}));
-      if (res.ok && data.customers_data) {
-        setCustomersData(data.customers_data);
-      }
+      if (res.ok && data.customers_data) setCustomersData(data.customers_data);
     } catch {
       // ignore
     }
@@ -687,7 +551,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
   };
 
   const handleCopyZaloHandover = async (rec, isIssuedBox = false) => {
-    const msg = buildZaloHandoverText(rec, { admin_name: adminName, phone_zalo: phoneZalo });
+    const msg = buildZaloHandoverText(rec, vendorInfoObj);
     const ok = await copyTextSafe(msg);
     if (ok) {
       if (isIssuedBox) {
@@ -701,7 +565,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
   };
 
   const handleCopyZaloReminder = async (cust) => {
-    const msg = buildZaloRenewalReminderText(cust, { admin_name: adminName, phone_zalo: phoneZalo });
+    const msg = buildZaloRenewalReminderText(cust, vendorInfoObj);
     const ok = await copyTextSafe(msg);
     if (ok) {
       setCopiedRemindId(cust.id);
@@ -717,19 +581,98 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         body: JSON.stringify({ price_vnd: Math.max(0, Math.round(Number(editingPriceInput) || 0)) }),
       });
       const data = await res.json().catch(() => ({}));
-      if (res.ok && data.customers_data) {
-        setCustomersData(data.customers_data);
-      }
+      if (res.ok && data.customers_data) setCustomersData(data.customers_data);
       setEditingPriceCustId('');
     } catch {
       setEditingPriceCustId('');
     }
   };
 
+  const handleSaveCustomerProfile = async (custId) => {
+    if (savingCustProfile) return;
+    setSavingCustProfile(true);
+    setCrmErr('');
+    try {
+      const res = await apiFetch(`/api/seller/customers/${encodeURIComponent(custId)}/profile`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customer_name: editCustName.trim() || 'Khách hàng ChaoStudio',
+          customer_contact: editCustContact.trim(),
+          customer_note: editCustNote.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Không thể lưu thông tin khách hàng.');
+      if (data.customers_data) setCustomersData(data.customers_data);
+      setEditingProfileCustId('');
+    } catch (err) {
+      setCrmErr(err.message || 'Lỗi khi cập nhật thông tin khách hàng.');
+    } finally {
+      setSavingCustProfile(false);
+    }
+  };
+
+  const handleSavePricingTable = async () => {
+    if (savingPricing) return;
+    setSavingPricing(true);
+    try {
+      const res = await apiFetch('/api/seller/pricing', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          single_pc: pricingDefaults.single_pc,
+          lan_server: pricingDefaults.lan_server,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.pricing_defaults) {
+        setPricingDefaults(data.pricing_defaults);
+        setPricingSaved(true);
+        setTimeout(() => setPricingSaved(false), 2400);
+      }
+    } finally {
+      setSavingPricing(false);
+    }
+  };
+
+  const handleRestoreSellerBackupFile = async (e) => {
+    const fileObj = e.target.files?.[0];
+    e.target.value = '';
+    if (!fileObj || restoringBackup) return;
+    setRestoringBackup(true);
+    setBackupErr('');
+    setBackupMsg('');
+    try {
+      const textContent = await fileObj.text();
+      const parsed = JSON.parse(textContent);
+      const res = await apiFetch('/api/seller/backup/restore', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ backup: parsed, merge: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Không thể khôi phục tệp sao lưu quản trị.');
+      if (data.customers_data) setCustomersData(data.customers_data);
+      if (data.pricing_defaults) setPricingDefaults(data.pricing_defaults);
+      if (Array.isArray(data.voice_combos)) setVoiceCombos(data.voice_combos);
+      if (data.vendor_contact) {
+        setAdminName(data.vendor_contact.admin_name || 'Admin ChaoStudio');
+        setPhoneZalo(data.vendor_contact.phone_zalo || '');
+        setContactLink(data.vendor_contact.contact_link || '');
+      }
+      setBackupMsg(`Đã khôi phục và gộp an toàn ${data.restored_customers_count || 0} hồ sơ khách hàng cùng bảng giá & nhóm giọng.`);
+    } catch (err) {
+      setBackupErr(err.message || 'Tệp sao lưu không hợp lệ.');
+    } finally {
+      setRestoringBackup(false);
+    }
+  };
+
   const handleConfirmTransferHwid = async (custId) => {
     if (!transferNewHwid.trim() || transferBusy) return;
     setTransferBusy(true);
-    setIssueErr('');
+    setCrmErr('');
     try {
       const res = await apiFetch(`/api/seller/customers/${encodeURIComponent(custId)}/transfer-hwid`, {
         method: 'POST',
@@ -740,25 +683,35 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.detail || 'Không thể chuyển Mã máy cho khách hàng.');
-      if (data.customers_data) {
-        setCustomersData(data.customers_data);
-      }
+      if (!res.ok) throw new Error(data.detail || 'Không thể chuyển mã thiết bị.');
+      if (data.customers_data) setCustomersData(data.customers_data);
       if (data.issued) {
         setIssuedResult(data.issued);
+        setActiveTab('issue');
       }
       setTransferringCustomerId('');
       setTransferNewHwid('');
-      const scroller = document.querySelector('.cs-workspace-scroll');
-      if (scroller) scroller.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
-      setIssueErr(err.message || 'Lỗi khi chuyển Mã máy (HWID).');
+      setCrmErr(err.message || 'Lỗi khi chuyển mã thiết bị.');
     } finally {
       setTransferBusy(false);
     }
   };
 
+  const isIssuedForCurrentPc =
+    issuedResult && (issuedResult.hwid === myHwid || issuedResult.hwid === 'ANY');
+  const currentRunningScope = serverDeploymentMode === 'desktop' ? 'single_pc' : 'lan_server';
+  const canActivateDirectlyHere = Boolean(
+    isIssuedForCurrentPc && issuedResult?.scope === currentRunningScope
+  );
+
+  const filteredVoices = allVoices.filter((vName) => {
+    const q = voiceSearch.trim().toLowerCase();
+    return !q || vName.toLowerCase().includes(q);
+  });
+
   const filteredCustomers = (customersData?.customers || []).filter((c) => {
+    if (crmFilter === 'active' && c.status !== 'active' && c.status !== 'lifetime') return false;
     if (crmFilter === 'expiring_soon' && c.status !== 'expiring_soon') return false;
     if (crmFilter === 'expired' && c.status !== 'expired') return false;
     const q = crmSearch.trim().toLowerCase();
@@ -771,709 +724,582 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
     );
   });
 
+  const summary = customersData?.summary || { total: 0, active: 0, expiring_soon: 0, expired: 0 };
+
+  const handleOpenSamplePreview = () => {
+    if (issuedResult) {
+      setCertificateRecord(issuedResult);
+      return;
+    }
+    const nowSec = Math.floor(Date.now() / 1000);
+    setCertificateRecord({
+      customer_name: 'Công ty Truyền thông Minh Anh',
+      hwid: myHwid || 'CS-8A4F-29D1-E7C0',
+      scope: 'single_pc',
+      key_prefix: 'CHAO1-APP',
+      plan: 'yearly',
+      plan_label: 'Gói 1 Năm',
+      tier: 'vip',
+      allowed_voices: allVoices,
+      voice_count: allVoices.length,
+      issued_at: nowSec,
+      expires_at: nowSec + 365 * 86400,
+    });
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', minWidth: 0 }}>
-      {/* Đầu trang Quản trị */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '0.65rem' }}>
+      {/* ĐẦU TRANG QUẢN TRỊ GỌN THỰC DỤNG */}
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '0.75rem',
+        }}
+      >
         <div style={{ minWidth: 0 }}>
-          <div
+          <h1
             style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.45rem',
-              fontSize: '0.68rem',
-              fontWeight: 700,
-              letterSpacing: '0.1em',
-              textTransform: 'uppercase',
-              color: 'var(--cs-primary-ink)',
-              marginBottom: '0.18rem',
+              fontSize: 'clamp(1.15rem, 1.8vw, 1.36rem)',
+              fontWeight: 750,
+              color: 'var(--cs-text)',
+              lineHeight: 1.25,
             }}
           >
-            <span style={{ width: 14, height: 1.5, background: 'currentColor', display: 'inline-block' }} />
-            <span>Bản Quản Trị • Chủ Sở Hữu</span>
-          </div>
-          <h1 style={{ fontSize: 'clamp(1.18rem, 2vw, 1.45rem)', fontWeight: 750, color: 'var(--cs-text)', lineHeight: 1.25 }}>
-            Trung Tâm Phát Hành 2 Phiên Bản & Cấp License Key
+            Quản lý Bản quyền & Phát hành
           </h1>
-          <p style={{ fontSize: '0.8rem', color: 'var(--cs-text-muted)', marginTop: '0.14rem' }}>
-            Ký tạo License Key phân quyền từng giọng và xuất riêng Bản Ứng Dụng (1 Máy) & Bản Web (Mạng LAN)
+          <p style={{ fontSize: '0.79rem', color: 'var(--cs-text-muted)', marginTop: '0.12rem' }}>
+            Cấp mã kích hoạt theo thiết bị, theo dõi hạn khách hàng và xuất bộ cài thương mại.
           </p>
         </div>
 
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+          {summary.expiring_soon > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setCrmFilter('expiring_soon');
+                setActiveTab('customers');
+              }}
+              className="tag-pill"
+              style={{
+                background: 'var(--cs-warning-surface)',
+                borderColor: 'color-mix(in srgb, var(--cs-warning) 48%, var(--cs-border))',
+                color: 'var(--cs-warning)',
+                fontWeight: 700,
+                fontSize: '0.74rem',
+              }}
+            >
+              {summary.expiring_soon} khách sắp hết hạn
+            </button>
+          )}
+
+          <button type="button" onClick={() => navigate('/')} className="btn-secondary">
+            <ArrowLeft size={14} />
+            <span>Quay về Phòng thu</span>
+          </button>
+        </div>
+      </div>
+
+      {/* THANH CHUYỂN ĐỔI 3 TAB RIÊNG BIỆT */}
+      <div
+        className="studio-card"
+        style={{
+          padding: '0.38rem',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+          gap: '0.35rem',
+        }}
+      >
         <button
           type="button"
-          onClick={() => navigate('/')}
-          className="btn-secondary"
+          onClick={() => setActiveTab('issue')}
+          className={`segmented-btn ${activeTab === 'issue' ? 'active' : ''}`}
+          style={{
+            minHeight: '38px',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '0.45rem',
+            fontSize: '0.82rem',
+            fontWeight: activeTab === 'issue' ? 700 : 600,
+            borderRadius: '10px',
+          }}
         >
-          <ArrowLeft size={14} />
-          <span>Quay về Phòng thu</span>
+          <KeyRound size={15} />
+          <span>Cấp & Gia hạn Key</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('customers')}
+          className={`segmented-btn ${activeTab === 'customers' ? 'active' : ''}`}
+          style={{
+            minHeight: '38px',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '0.45rem',
+            fontSize: '0.82rem',
+            fontWeight: activeTab === 'customers' ? 700 : 600,
+            borderRadius: '10px',
+          }}
+        >
+          <Users size={15} />
+          <span>Sổ khách hàng & Doanh thu ({summary.total})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('packages')}
+          className={`segmented-btn ${activeTab === 'packages' ? 'active' : ''}`}
+          style={{
+            minHeight: '38px',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '0.45rem',
+            fontSize: '0.82rem',
+            fontWeight: activeTab === 'packages' ? 700 : 600,
+            borderRadius: '10px',
+          }}
+        >
+          <PackageCheck size={15} />
+          <span>Xuất bộ cài & Liên hệ</span>
         </button>
       </div>
 
-      {/* BỐ CỤC 2 CỘT CHUẨN KIT V2: CỘT TRÁI CẤP KEY, CỘT PHẢI LIÊN HỆ & XUẤT BỘ CÀI */}
-      <div className="studio-grid">
-        {/* CỘT TRÁI: MỤC 1 — TẠO MỚI HOẶC GIA HẠN LICENSE KEY + CHỌN GIỌNG TRỰC TIẾP */}
-        <div className="studio-left-panel">
-          <div className="studio-card">
-            <div className="section-header">
-              <div className="section-title">
-                <ChaoIcon name="key" width={18} style={{ color: 'var(--cs-primary-ink)' }} decorative />
-                <span>1. Tạo Mới hoặc Gia Hạn License Key</span>
-              </div>
-              <span className="readonly-badge">ADMIN KEYGEN</span>
-            </div>
-
-            {prefilledNotice && (
-              <div
-                style={{
-                  marginBottom: '0.72rem',
-                  padding: '0.52rem 0.72rem',
-                  borderRadius: '10px',
-                  background: 'var(--cs-primary-soft)',
-                  border: '1px solid color-mix(in srgb, var(--cs-primary) 42%, var(--cs-border))',
-                  fontSize: '0.76rem',
-                  color: 'var(--cs-primary-ink)',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: '0.5rem',
-                }}
-              >
-                <span>↻ {prefilledNotice}</span>
-                <button
-                  type="button"
-                  onClick={() => setPrefilledNotice('')}
-                  style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', display: 'flex' }}
-                  aria-label="Đóng thông báo nạp khách"
-                >
-                  <X size={13} />
-                </button>
-              </div>
-            )}
-
-            <div className="responsive-2col" style={{ gap: '0.75rem', marginBottom: '0.75rem' }}>
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.36rem' }}>
-                  <label className="field-label" style={{ marginBottom: 0 }}>
-                    Mã Thiết Bị khách gửi
-                  </label>
-                  {myHwid && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBuyerHwid(myHwid);
-                        if (!buyerName.trim()) setBuyerName('Chủ sở hữu ChaoStudio');
-                        setBuyerScope(serverDeploymentMode === 'desktop' ? 'single_pc' : 'lan_server');
-                      }}
-                      style={{
-                        background: 'transparent',
-                        border: 'none',
-                        color: 'var(--cs-primary-ink)',
-                        fontSize: '0.74rem',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      + Điền mã máy này
-                    </button>
-                  )}
+      {/* ========================================================================
+          TAB 1: CẤP & GIA HẠN KEY
+          ======================================================================== */}
+      {activeTab === 'issue' && (
+        <div className="studio-grid">
+          {/* CỘT TRÁI: THÔNG TIN KHÁCH HÀNG & CẤU HÌNH GÓI */}
+          <div className="studio-left-panel">
+            <div className="studio-card">
+              <div className="section-header">
+                <div className="section-title">
+                  <KeyRound size={16} style={{ color: 'var(--cs-primary-ink)' }} />
+                  <span>Thông tin khách hàng & gói cấp phép</span>
                 </div>
-                <input
-                  type="text"
-                  data-no-vn-ime="true"
-                  placeholder="VD: CS-8A4F-29D1-E7C0"
-                  value={buyerHwid}
-                  onChange={(e) => setBuyerHwid(e.target.value)}
-                  className="control-input mono"
-                />
               </div>
 
-              <div>
-                <label className="field-label">Tên Khách hàng / Đơn vị đăng ký</label>
-                <input
-                  type="text"
-                  placeholder="VD: Studio Truyền thông Minh Anh"
-                  value={buyerName}
-                  onChange={(e) => setBuyerName(e.target.value)}
-                  className="control-input"
-                />
-              </div>
-            </div>
-
-            <div className="responsive-2col" style={{ gap: '0.7rem', marginBottom: '0.72rem' }}>
-              <div>
-                <label className="field-label">SĐT / Zalo khách (Lưu sổ theo dõi)</label>
-                <input
-                  type="text"
-                  data-no-vn-ime="true"
-                  placeholder="VD: 0988.123.456 (Tùy chọn)"
-                  value={buyerContact}
-                  onChange={(e) => setBuyerContact(e.target.value)}
-                  className="control-input"
-                />
-              </div>
-
-              <div>
-                <label className="field-label">Ghi chú đơn hàng (Tùy chọn)</label>
-                <input
-                  type="text"
-                  placeholder="VD: Đã thanh toán gói Review Phim"
-                  value={buyerNote}
-                  onChange={(e) => setBuyerNote(e.target.value)}
-                  className="control-input"
-                />
-              </div>
-            </div>
-
-            <div className="responsive-2col" style={{ gap: '0.7rem', marginBottom: '0.72rem' }}>
-              <div style={{ minWidth: 0 }}>
-                <label className="field-label">Loại phiên bản cấp cho khách</label>
-                <select
-                  value={buyerScope}
-                  onChange={(e) => {
-                    setPriceManuallyEdited(false);
-                    setBuyerScope(e.target.value);
+              {prefilledNotice && (
+                <div
+                  style={{
+                    marginBottom: '0.75rem',
+                    padding: '0.52rem 0.72rem',
+                    borderRadius: '10px',
+                    background: 'var(--cs-primary-soft)',
+                    border: '1px solid color-mix(in srgb, var(--cs-primary) 40%, var(--cs-border))',
+                    fontSize: '0.76rem',
+                    color: 'var(--cs-primary-ink)',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '0.5rem',
                   }}
-                  className="control-select"
                 >
-                  <option value="single_pc">Bản App 1 Máy (CHAO1-APP)</option>
-                  <option value="lan_server">Bản Web LAN (CHAO1-WEB)</option>
-                </select>
-              </div>
-
-              <div style={{ display: 'flex', gap: '0.45rem', minWidth: 0 }}>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <label className="field-label">Thời hạn bản quyền</label>
-                  <select
-                    value={buyerPlan}
-                    onChange={(e) => {
-                      setPriceManuallyEdited(false);
-                      setBuyerPlan(e.target.value);
-                    }}
-                    className="control-select"
-                  >
-                    <option value="lifetime">Vĩnh viễn (Trọn đời)</option>
-                    <option value="yearly">Gói 1 Năm (365 ngày)</option>
-                    <option value="monthly">Gói 1 Tháng (30 ngày)</option>
-                    <option value="trial">Gói Dùng thử (7 ngày)</option>
-                    <option value="days_3">Gói 3 Ngày (72 giờ)</option>
-                    <option value="demo">Key Demo Chốt Khách (24h • Giới hạn lượt)</option>
-                    <option value="custom">Tùy chỉnh số ngày...</option>
-                  </select>
-                </div>
-
-                {buyerPlan === 'custom' && (
-                  <div style={{ width: '84px', flexShrink: 0 }}>
-                    <label className="field-label">Số ngày</label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={3650}
-                      value={customDays}
-                      onChange={(e) => setCustomDays(Math.max(1, Math.min(3650, parseInt(e.target.value || '30', 10))))}
-                      className="control-input mono"
-                      style={{ textAlign: 'center', padding: '0.5rem 0.4rem' }}
-                    />
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* PHÂN TẦNG HẠNG GÓI (VIP FULL TÍNH NĂNG VS CƠ BẢN) & GIÁ ĐƠN HÀNG GỢI Ý */}
-            <div className="responsive-2col" style={{ gap: '0.7rem', marginBottom: '0.72rem' }}>
-              <div style={{ minWidth: 0 }}>
-                <label className="field-label">Phân hạng tính năng Key</label>
-                <div className="segmented-tabs" style={{ width: '100%', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+                  <span>{prefilledNotice}</span>
                   <button
                     type="button"
-                    className={`segmented-btn ${buyerTier === 'vip' ? 'active' : ''}`}
-                    onClick={() => {
-                      setPriceManuallyEdited(false);
-                      setBuyerTier('vip');
-                    }}
+                    onClick={() => setPrefilledNotice('')}
+                    style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', display: 'flex' }}
+                    aria-label="Đóng thông báo"
                   >
-                    ★ Gói VIP (Full)
-                  </button>
-                  <button
-                    type="button"
-                    className={`segmented-btn ${buyerTier === 'basic' ? 'active' : ''}`}
-                    onClick={() => {
-                      setPriceManuallyEdited(false);
-                      setBuyerTier('basic');
-                    }}
-                  >
-                    Gói Cơ Bản
+                    <X size={13} />
                   </button>
                 </div>
-              </div>
+              )}
 
-              <div style={{ minWidth: 0 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.32rem' }}>
-                  <label className="field-label" style={{ marginBottom: 0 }}>
-                    Giá thu đơn này (VNĐ)
-                  </label>
-                  <span className="mono" style={{ fontSize: '0.71rem', color: 'var(--cs-success)', fontWeight: 700 }}>
-                    {formatVnd(effectiveBuyerPriceVnd)}
-                  </span>
-                </div>
-                <input
-                  type="number"
-                  min={0}
-                  step={10000}
-                  disabled={buyerPlan === 'demo'}
-                  value={effectiveBuyerPriceVnd}
-                  onChange={(e) => {
-                    setPriceManuallyEdited(true);
-                    setBuyerPriceVnd(Math.max(0, parseInt(e.target.value || '0', 10)));
-                  }}
-                  className="control-input mono"
-                />
-              </div>
-            </div>
-
-            {buyerTier === 'basic' && (
-              <div
-                className="sub-drawer"
-                style={{
-                  marginBottom: '0.72rem',
-                  padding: '0.55rem 0.72rem',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.4rem',
-                }}
-              >
-                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--cs-primary-ink)' }}>
-                  Gói Cơ Bản mặc định mở Clone Tiếng Việt 1 giọng + Xuất WAV/MP3/SRT. Tích ô bên dưới nếu muốn tặng thêm tính năng VIP:
-                </span>
-                <div className="responsive-2col" style={{ gap: '0.38rem' }}>
-                  {PREMIUM_FEATURES_LIST.map((ft) => {
-                    const checked = buyerFeatures.includes(ft.id);
-                    return (
-                      <label
-                        key={ft.id}
+              <div className="responsive-2col" style={{ gap: '0.72rem', marginBottom: '0.72rem' }}>
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.34rem' }}>
+                    <label className="field-label" style={{ marginBottom: 0 }}>
+                      Mã thiết bị (HWID)
+                    </label>
+                    {myHwid && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBuyerHwid(myHwid);
+                          if (!buyerName.trim()) setBuyerName('Máy Quản trị');
+                          setBuyerScope(serverDeploymentMode === 'desktop' ? 'single_pc' : 'lan_server');
+                        }}
                         style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '0.42rem',
+                          background: 'transparent',
+                          border: 'none',
+                          color: 'var(--cs-primary-ink)',
                           fontSize: '0.73rem',
-                          color: checked ? 'var(--cs-success)' : 'var(--cs-text-muted)',
-                          fontWeight: checked ? 700 : 500,
+                          fontWeight: 600,
                           cursor: 'pointer',
                         }}
                       >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) => {
-                            const next = e.target.checked
-                              ? [...buyerFeatures, ft.id]
-                              : buyerFeatures.filter((x) => x !== ft.id);
-                            setBuyerFeatures(next);
-                          }}
-                          style={{ width: '14px', height: '14px', accentColor: 'var(--cs-success)', flexShrink: 0 }}
-                        />
-                        <span>{ft.label}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {buyerPlan === 'demo' && (
-              <div
-                className="responsive-2col"
-                style={{
-                  gap: '0.65rem',
-                  marginBottom: '0.72rem',
-                  padding: '0.58rem 0.72rem',
-                  borderRadius: '10px',
-                  background: 'var(--cs-primary-soft)',
-                  border: '1px solid color-mix(in srgb, var(--cs-primary) 38%, var(--cs-border))',
-                }}
-              >
-                <div>
-                  <label className="field-label">Giới hạn ký tự tối đa / lần tạo</label>
-                  <input
-                    type="number"
-                    min={40}
-                    max={10000}
-                    value={demoMaxChars}
-                    onChange={(e) => setDemoMaxChars(Math.max(40, Math.min(10000, parseInt(e.target.value || '250', 10))))}
-                    className="control-input mono"
-                  />
-                </div>
-                <div>
-                  <label className="field-label">Tổng số lượt tạo thử (trong 24 giờ)</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={1000}
-                    value={demoMaxRenders}
-                    onChange={(e) => setDemoMaxRenders(Math.max(1, Math.min(1000, parseInt(e.target.value || '15', 10))))}
-                    className="control-input mono"
-                  />
-                </div>
-              </div>
-            )}
-
-            <label
-              className="toggle-row"
-              style={{
-                marginBottom: '0.75rem',
-                padding: '0.48rem 0.72rem',
-                fontSize: '0.77rem',
-                background: forceAntiScam ? 'var(--cs-success-surface)' : 'var(--cs-well-bg)',
-                borderColor: forceAntiScam
-                  ? 'color-mix(in srgb, var(--cs-success) 45%, var(--cs-border))'
-                  : 'var(--cs-border)',
-              }}
-            >
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.42rem' }}>
-                <ShieldAlert size={14} style={{ color: forceAntiScam ? 'var(--cs-success)' : 'var(--cs-primary-ink)' }} />
-                <span>Khóa bắt buộc BẬT chế độ &ldquo;Lọc Lừa Đảo / Giả Mạo&rdquo; trên Key này</span>
-              </span>
-              <input
-                type="checkbox"
-                checked={forceAntiScam}
-                onChange={(e) => setForceAntiScam(e.target.checked)}
-                style={{ width: '16px', height: '16px', accentColor: 'var(--cs-success)', flexShrink: 0 }}
-              />
-            </label>
-
-            {/* BẢNG CHỌN GIỌNG DUY NHẤT NGAY TRONG MỤC 1 */}
-            {allVoices.length > 0 && (
-              <div
-                className="sub-drawer"
-                style={{
-                  marginBottom: '0.9rem',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.55rem',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
-                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--cs-text)' }}>
-                    Chọn các Giọng mẫu mở khóa cho Key này ({keyAllowedVoices.length}/{allVoices.length} giọng):
-                  </span>
-                  <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      onClick={() => setShowNewComboInput((v) => !v)}
-                      className="tag-pill"
-                      style={{
-                        background: showNewComboInput ? 'var(--cs-primary-soft)' : 'var(--cs-card-bg)',
-                        borderColor: showNewComboInput ? 'var(--cs-primary)' : undefined,
-                        color: 'var(--cs-primary-ink)',
-                        fontWeight: 700,
-                      }}
-                      title="Lưu danh sách giọng đang tích thành Gói Combo bán hàng 1 chạm"
-                    >
-                      <Plus size={12} />
-                      <span>Lưu Combo mới</span>
-                    </button>
-                    {keyAllowedVoices.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setKeyAllowedVoices([])}
-                        className="tag-pill"
-                        style={{ background: 'var(--cs-card-bg)' }}
-                      >
-                        Bỏ chọn (0)
+                        + Điền máy này
                       </button>
                     )}
                   </div>
+                  <input
+                    type="text"
+                    data-no-vn-ime="true"
+                    placeholder="CS-8A4F-29D1-E7C0"
+                    value={buyerHwid}
+                    onChange={(e) => setBuyerHwid(e.target.value)}
+                    className="control-input mono"
+                  />
                 </div>
 
-                {/* THANH COMBO GIỌNG BÁN HÀNG 1 CHẠM */}
-                {voiceCombos.length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.32rem', alignItems: 'center' }}>
-                    <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--cs-text-muted)', marginRight: '0.15rem' }}>
-                      Combo nhanh:
+                <div>
+                  <label className="field-label">Tên khách hàng / Đơn vị</label>
+                  <input
+                    type="text"
+                    placeholder="Nguyễn Văn A / Studio..."
+                    value={buyerName}
+                    onChange={(e) => setBuyerName(e.target.value)}
+                    className="control-input"
+                  />
+                </div>
+              </div>
+
+              <div className="responsive-2col" style={{ gap: '0.72rem', marginBottom: '0.72rem' }}>
+                <div>
+                  <label className="field-label">Số điện thoại / Zalo</label>
+                  <input
+                    type="text"
+                    data-no-vn-ime="true"
+                    placeholder="0988.123.456"
+                    value={buyerContact}
+                    onChange={(e) => setBuyerContact(e.target.value)}
+                    className="control-input"
+                  />
+                </div>
+
+                <div>
+                  <label className="field-label">Ghi chú nội bộ</label>
+                  <input
+                    type="text"
+                    placeholder="Ghi chú thanh toán hoặc yêu cầu..."
+                    value={buyerNote}
+                    onChange={(e) => setBuyerNote(e.target.value)}
+                    className="control-input"
+                  />
+                </div>
+              </div>
+
+              <div className="responsive-2col" style={{ gap: '0.72rem', marginBottom: '0.72rem' }}>
+                <div style={{ minWidth: 0 }}>
+                  <label className="field-label">Phiên bản sử dụng</label>
+                  <select
+                    value={buyerScope}
+                    onChange={(e) => {
+                      setPriceManuallyEdited(false);
+                      setBuyerScope(e.target.value);
+                    }}
+                    className="control-select"
+                  >
+                    <option value="single_pc">Bản Ứng dụng 1 Máy (CHAO1-APP)</option>
+                    <option value="lan_server">Bản Web Mạng LAN (CHAO1-WEB)</option>
+                  </select>
+                </div>
+
+                <div style={{ display: 'flex', gap: '0.45rem', minWidth: 0 }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <label className="field-label">Thời hạn gói</label>
+                    <select
+                      value={buyerPlan}
+                      onChange={(e) => {
+                        setPriceManuallyEdited(false);
+                        setBuyerPlan(e.target.value);
+                      }}
+                      className="control-select"
+                    >
+                      <option value="lifetime">Vĩnh viễn</option>
+                      <option value="yearly">1 Năm (365 ngày)</option>
+                      <option value="monthly">1 Tháng (30 ngày)</option>
+                      <option value="trial">Dùng thử 7 ngày</option>
+                      <option value="days_3">Ngắn hạn 3 ngày</option>
+                      <option value="demo">Trải nghiệm 24 giờ (giới hạn lượt)</option>
+                      <option value="custom">Tùy chỉnh số ngày...</option>
+                    </select>
+                  </div>
+
+                  {buyerPlan === 'custom' && (
+                    <div style={{ width: '84px', flexShrink: 0 }}>
+                      <label className="field-label">Số ngày</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={3650}
+                        value={customDays}
+                        onChange={(e) =>
+                          setCustomDays(Math.max(1, Math.min(3650, parseInt(e.target.value || '30', 10))))
+                        }
+                        className="control-input mono"
+                        style={{ textAlign: 'center', padding: '0.5rem 0.4rem' }}
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="responsive-2col" style={{ gap: '0.72rem', marginBottom: '0.72rem' }}>
+                <div style={{ minWidth: 0 }}>
+                  <label className="field-label">Phạm vi tính năng</label>
+                  <div
+                    className="segmented-tabs"
+                    style={{ width: '100%', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}
+                  >
+                    <button
+                      type="button"
+                      className={`segmented-btn ${buyerTier === 'vip' ? 'active' : ''}`}
+                      onClick={() => {
+                        setPriceManuallyEdited(false);
+                        setBuyerTier('vip');
+                      }}
+                    >
+                      Đầy đủ tính năng
+                    </button>
+                    <button
+                      type="button"
+                      className={`segmented-btn ${buyerTier === 'basic' ? 'active' : ''}`}
+                      onClick={() => {
+                        setPriceManuallyEdited(false);
+                        setBuyerTier('basic');
+                      }}
+                    >
+                      Gói Cơ bản
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.32rem' }}>
+                    <label className="field-label" style={{ marginBottom: 0 }}>
+                      Giá đơn hàng (VNĐ)
+                    </label>
+                    <span className="mono" style={{ fontSize: '0.72rem', color: 'var(--cs-success)', fontWeight: 700 }}>
+                      {formatVnd(effectiveBuyerPriceVnd)}
                     </span>
-                    {voiceCombos.map((cb) => {
-                      const cbVoices = Array.isArray(cb.voices) ? cb.voices : [];
-                      const isExactMatch =
-                        cbVoices.length === keyAllowedVoices.length &&
-                        cbVoices.every((v) => keyAllowedVoices.includes(v));
+                  </div>
+                  <input
+                    type="number"
+                    min={0}
+                    step={10000}
+                    disabled={buyerPlan === 'demo'}
+                    value={effectiveBuyerPriceVnd}
+                    onChange={(e) => {
+                      setPriceManuallyEdited(true);
+                      setBuyerPriceVnd(Math.max(0, parseInt(e.target.value || '0', 10)));
+                    }}
+                    className="control-input mono"
+                  />
+                </div>
+              </div>
+
+              {buyerTier === 'basic' && (
+                <div
+                  className="sub-drawer"
+                  style={{
+                    marginBottom: '0.72rem',
+                    padding: '0.55rem 0.72rem',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.4rem',
+                  }}
+                >
+                  <span style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--cs-text-muted)' }}>
+                    Mặc định mở Tiếng Việt 1 giọng + xuất WAV/MP3/SRT. Chọn thêm tính năng mở rộng nếu cần:
+                  </span>
+                  <div className="responsive-2col" style={{ gap: '0.38rem' }}>
+                    {PREMIUM_FEATURES_LIST.map((ft) => {
+                      const checked = buyerFeatures.includes(ft.id);
                       return (
-                        <span
-                          key={cb.id}
-                          style={{ display: 'inline-flex', alignItems: 'center', gap: '0.12rem' }}
+                        <label
+                          key={ft.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.42rem',
+                            fontSize: '0.74rem',
+                            color: checked ? 'var(--cs-text)' : 'var(--cs-text-muted)',
+                            fontWeight: checked ? 600 : 500,
+                            cursor: 'pointer',
+                          }}
                         >
-                          <button
-                            type="button"
-                            onClick={() => setKeyAllowedVoices(cbVoices)}
-                            className="tag-pill"
-                            style={{
-                              fontSize: '0.72rem',
-                              padding: '0.2rem 0.54rem',
-                              background: isExactMatch ? 'var(--cs-primary-soft)' : 'var(--cs-card-bg)',
-                              borderColor: isExactMatch ? 'var(--cs-primary)' : 'var(--cs-border)',
-                              color: isExactMatch ? 'var(--cs-primary-ink)' : 'var(--cs-text)',
-                              fontWeight: isExactMatch ? 700 : 600,
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              const next = e.target.checked
+                                ? [...buyerFeatures, ft.id]
+                                : buyerFeatures.filter((x) => x !== ft.id);
+                              setBuyerFeatures(next);
                             }}
-                            title={`Áp dụng nhanh ${cb.name} (${cbVoices.length} giọng)`}
-                          >
-                            {cb.name} ({cbVoices.length})
-                          </button>
-                          {!cb.builtin && (
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteCombo(cb.id)}
-                              className="tag-pill"
-                              style={{
-                                padding: '0.18rem 0.34rem',
-                                fontSize: '0.7rem',
-                                color: 'var(--cs-error)',
-                                background: 'var(--cs-card-bg)',
-                              }}
-                              title={`Xóa Combo "${cb.name}"`}
-                            >
-                              <X size={11} />
-                            </button>
-                          )}
-                        </span>
+                            style={{ width: '14px', height: '14px', accentColor: 'var(--cs-primary)', flexShrink: 0 }}
+                          />
+                          <span>{ft.label}</span>
+                        </label>
                       );
                     })}
                   </div>
-                )}
+                </div>
+              )}
 
-                {showNewComboInput && (
-                  <div
-                    style={{
-                      display: 'flex',
-                      gap: '0.45rem',
-                      alignItems: 'center',
-                      flexWrap: 'wrap',
-                      padding: '0.45rem 0.58rem',
-                      borderRadius: '9px',
-                      background: 'var(--cs-card-bg)',
-                      border: '1px solid var(--cs-border-control)',
-                    }}
-                  >
-                    <input
-                      type="text"
-                      value={newComboName}
-                      onChange={(e) => setNewComboName(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') handleSaveNewCombo();
-                      }}
-                      placeholder={`Đặt tên Combo cho ${keyAllowedVoices.length} giọng đang tích (VD: Combo Kênh Phim VIP)...`}
-                      className="control-input"
-                      style={{ flex: '1 1 200px', minHeight: '34px', fontSize: '0.78rem' }}
-                    />
-                    <button
-                      type="button"
-                      onClick={handleSaveNewCombo}
-                      disabled={savingCombo || !newComboName.trim() || keyAllowedVoices.length === 0}
-                      className="btn-secondary"
-                      style={{ minHeight: '34px', fontSize: '0.76rem', borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
-                    >
-                      {savingCombo ? <Loader2 size={13} className="loader" /> : <Save size={13} />}
-                      <span>Lưu Combo</span>
-                    </button>
-                  </div>
-                )}
-
-                <span style={{ fontSize: '0.75rem', color: 'var(--cs-text-muted)', lineHeight: 1.48 }}>
-                  Tích xanh giọng nào bên dưới rồi bấm <strong>Tạo License Key</strong>, khách chạy bộ cài <code>production/</code> và nhập mã Key sẽ tự động mở khóa kèm đúng <strong>{keyAllowedVoices.length} giọng</strong> đã tích (vẫn giữ nguyên 100% giọng riêng khách tự thêm):
-                </span>
-
-                {keyAllowedVoices.length === 0 && (
-                  <div
-                    style={{
-                      padding: '0.52rem 0.72rem',
-                      borderRadius: '9px',
-                      background: 'var(--cs-warning-surface)',
-                      border: '1px solid color-mix(in srgb, var(--cs-warning) 42%, var(--cs-border))',
-                      fontSize: '0.75rem',
-                      color: 'var(--cs-warning)',
-                      lineHeight: 1.45,
-                    }}
-                  >
-                    ⚠ Bạn đang bỏ trống <strong>0 giọng mẫu</strong> — khách nhập Key này sẽ không có giọng mẫu đi kèm (chỉ giữ giọng khách tự tải lên). Hãy tích chọn các giọng muốn gửi kèm Key!
-                  </div>
-                )}
-
-                {prodPackages && Array.isArray(prodPackages.missing_voices) && prodPackages.missing_voices.length > 0 && (
-                  <div
-                    style={{
-                      padding: '0.52rem 0.72rem',
-                      borderRadius: '9px',
-                      background: 'var(--cs-primary-soft)',
-                      border: '1px solid color-mix(in srgb, var(--cs-primary) 42%, var(--cs-border))',
-                      fontSize: '0.74rem',
-                      color: 'var(--cs-primary-ink)',
-                      lineHeight: 1.45,
-                    }}
-                  >
-                    ↻ Phát hiện <strong>{prodPackages.missing_voices.length} giọng mới</strong> vừa thêm vào Kho Giọng: khi bạn bấm <strong>Tạo License Key</strong>, hệ thống sẽ tự động cập nhật luôn cả 2 gói <code>production/</code> để đảm bảo bản xuất ra kèm đủ 100% giọng đã tích.
-                  </div>
-                )}
-
+              {buyerPlan === 'demo' && (
                 <div
+                  className="responsive-2col"
                   style={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    gap: '0.36rem',
-                    maxHeight: '220px',
-                    overflowY: 'auto',
-                    padding: '0.6rem',
+                    gap: '0.65rem',
+                    marginBottom: '0.72rem',
+                    padding: '0.58rem 0.72rem',
                     borderRadius: '10px',
-                    background: 'var(--cs-card-bg)',
+                    background: 'var(--cs-well-bg)',
                     border: '1px solid var(--cs-border)',
                   }}
                 >
-                  {allVoices.map((vName) => {
-                    const picked = keyAllowedVoices.includes(vName);
-                    return (
-                      <button
-                        key={vName}
-                        type="button"
-                        onClick={() => toggleKeyAllowedVoice(vName)}
-                        className="tag-pill"
-                        style={{
-                          fontSize: '0.74rem',
-                          background: picked ? 'var(--cs-success-surface)' : 'var(--cs-well-bg)',
-                          borderColor: picked
-                            ? 'color-mix(in srgb, var(--cs-success) 55%, var(--cs-border))'
-                            : 'var(--cs-border)',
-                          color: picked ? 'var(--cs-success)' : 'var(--cs-text-muted)',
-                          fontWeight: picked ? 700 : 500,
-                        }}
-                      >
-                        {picked ? '✓ ' : '+ '}
-                        {vName}
-                      </button>
-                    );
-                  })}
+                  <div>
+                    <label className="field-label">Ký tự tối đa / lần tạo</label>
+                    <input
+                      type="number"
+                      min={40}
+                      max={10000}
+                      value={demoMaxChars}
+                      onChange={(e) =>
+                        setDemoMaxChars(Math.max(40, Math.min(10000, parseInt(e.target.value || '250', 10))))
+                      }
+                      className="control-input mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label">Tổng số lượt tạo (24 giờ)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={1000}
+                      value={demoMaxRenders}
+                      onChange={(e) =>
+                        setDemoMaxRenders(Math.max(1, Math.min(1000, parseInt(e.target.value || '15', 10))))
+                      }
+                      className="control-input mono"
+                    />
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            <button
-              type="button"
-              onClick={handleIssueKey}
-              disabled={issuingKey || !buyerHwid.trim()}
-              className="btn-generate"
-            >
-              {issuingKey ? <Loader2 size={17} className="loader" /> : <KeyRound size={17} />}
-              <span>Tạo License Key ({keyAllowedVoices.length} giọng)</span>
-            </button>
-
-            {issueErr && (
-              <div className="license-alert-error" style={{ marginTop: '0.75rem' }}>
-                {issueErr}
-              </div>
-            )}
-
-            {issuedResult && (
-              <div
-                className="sub-drawer"
+              <label
+                className="toggle-row"
                 style={{
-                  marginTop: '0.9rem',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.6rem',
-                  background: 'var(--cs-success-surface)',
-                  borderColor: 'color-mix(in srgb, var(--cs-success) 42%, var(--cs-border))',
+                  marginBottom: '0.85rem',
+                  padding: '0.48rem 0.72rem',
+                  fontSize: '0.77rem',
+                  background: forceAntiScam ? 'var(--cs-success-surface)' : 'var(--cs-well-bg)',
+                  borderColor: forceAntiScam
+                    ? 'color-mix(in srgb, var(--cs-success) 45%, var(--cs-border))'
+                    : 'var(--cs-border)',
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                    <span className="readonly-badge">
-                      {issuedResult.key_prefix || (issuedResult.scope === 'single_pc' ? 'CHAO1-APP' : 'CHAO1-WEB')}
-                    </span>
-                    <strong style={{ fontSize: '0.82rem', color: 'var(--cs-success)' }}>
-                      {issuedResult.customer_name} • {issuedResult.plan_label} ({issuedResult.hwid})
-                    </strong>
-                  </div>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.42rem' }}>
+                  <ShieldAlert
+                    size={14}
+                    style={{ color: forceAntiScam ? 'var(--cs-success)' : 'var(--cs-text-muted)' }}
+                  />
+                  <span>Bắt buộc bật bộ lọc chống giả mạo / lừa đảo trên Key này</span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={forceAntiScam}
+                  onChange={(e) => setForceAntiScam(e.target.checked)}
+                  style={{ width: '15px', height: '15px', accentColor: 'var(--cs-success)', flexShrink: 0 }}
+                />
+              </label>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.42rem', flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      onClick={handleCopyKey}
-                      className="btn-secondary"
-                      style={{ borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
-                    >
-                      {copiedKey ? <Check size={14} style={{ color: 'var(--cs-success)' }} /> : <Copy size={14} />}
-                      <span>{copiedKey ? 'Đã chép Key!' : 'Chép Key'}</span>
-                    </button>
+              <button
+                type="button"
+                onClick={handleIssueKey}
+                disabled={issuingKey || !buyerHwid.trim()}
+                className="btn-generate"
+              >
+                {issuingKey ? <Loader2 size={16} className="loader" /> : <KeyRound size={16} />}
+                <span>Tạo mã kích hoạt ({keyAllowedVoices.length} giọng mẫu)</span>
+              </button>
 
-                    <button
-                      type="button"
-                      onClick={() => handleCopyZaloHandover(issuedResult, true)}
-                      className="btn-secondary"
-                      style={{ borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
-                      title="Sao chép trọn bộ tin nhắn bàn giao Zalo gồm Link tải + Mã Key + 3 bước kích hoạt"
-                    >
-                      {copiedIssuedZalo ? <Check size={14} style={{ color: 'var(--cs-success)' }} /> : <MessageSquare size={14} />}
-                      <span>{copiedIssuedZalo ? 'Đã chép tin Zalo!' : 'Tin Bàn Giao Zalo'}</span>
-                    </button>
+              {issueErr && (
+                <div className="license-alert-error" style={{ marginTop: '0.72rem' }}>
+                  {issueErr}
+                </div>
+              )}
+            </div>
+          </div>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        downloadLicenseCertificatePng(issuedResult, {
-                          admin_name: adminName,
-                          phone_zalo: phoneZalo,
-                        })
-                      }
-                      className="btn-secondary"
-                      title="Tải ảnh Thẻ Chứng Nhận Bản Quyền Chính Thức (.PNG) gửi kèm cho khách"
-                    >
-                      <Award size={14} />
-                      <span>Thẻ Bản Quyền (.PNG)</span>
-                    </button>
-
-                    {canActivateDirectlyHere && (
-                      <button
-                        type="button"
-                        onClick={handleActivateDirectlyOnThisMachine}
-                        disabled={activatingThisPc}
-                        className="btn-secondary"
-                        style={{ borderColor: 'var(--cs-success)', color: 'var(--cs-success)' }}
+          {/* CỘT PHẢI: KẾT QUẢ BÀN GIAO (NẾU VỪA TẠO) + CHỌN GIỌNG MỞ KHÓA */}
+          <div className="studio-right-panel">
+            {issuedResult && (
+              <div
+                className="studio-card"
+                style={{
+                  borderColor: 'color-mix(in srgb, var(--cs-success) 45%, var(--cs-border))',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.68rem',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem' }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                      <span
+                        className="readonly-badge"
+                        style={{ color: 'var(--cs-success)', fontWeight: 700 }}
                       >
-                        {activatingThisPc ? <Loader2 size={14} className="loader" /> : <ShieldCheck size={14} />}
-                        <span>Kích hoạt luôn cho máy này</span>
-                      </button>
-                    )}
+                        {issuedResult.key_prefix ||
+                          (issuedResult.scope === 'single_pc' ? 'CHAO1-APP' : 'CHAO1-WEB')}
+                      </span>
+                      <strong style={{ fontSize: '0.9rem', color: 'var(--cs-text)' }}>
+                        {issuedResult.customer_name}
+                      </strong>
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '0.75rem',
+                        color: 'var(--cs-text-muted)',
+                        marginTop: '0.2rem',
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: '0.5rem',
+                      }}
+                    >
+                      <span className="mono">{issuedResult.hwid}</span>
+                      <span>• {normalizePlanDisplayName(issuedResult)}</span>
+                      <span>• {formatExpiryNatural(issuedResult)}</span>
+                      <span className="mono">• Mã CN: {buildCertificateSerial(issuedResult)}</span>
+                    </div>
                   </div>
-                </div>
 
-                <div
-                  style={{
-                    fontSize: '0.75rem',
-                    color: 'var(--cs-text-muted)',
-                    lineHeight: 1.5,
-                    maxHeight: '110px',
-                    overflowY: 'auto',
-                    paddingRight: '0.25rem',
-                  }}
-                >
-                  <strong style={{ color: 'var(--cs-text)' }}>
-                    Giọng đi kèm Key khi khách nhập ({issuedResult.allowed_voices?.length || 0} giọng):
-                  </strong>{' '}
-                  {(issuedResult.allowed_voices || []).length > 0
-                    ? (issuedResult.allowed_voices || []).join(', ')
-                    : 'Chỉ giữ giọng riêng của khách'}
+                  <button
+                    type="button"
+                    onClick={() => setIssuedResult(null)}
+                    style={{
+                      background: 'transparent',
+                      border: 'none',
+                      color: 'var(--cs-text-muted)',
+                      cursor: 'pointer',
+                      padding: '0.2rem',
+                    }}
+                    title="Ẩn khung kết quả"
+                  >
+                    <X size={15} />
+                  </button>
                 </div>
-
-                {productionAutoSynced && (
-                  <div style={{ fontSize: '0.73rem', color: 'var(--cs-success)', fontWeight: 600 }}>
-                    ✓ Đã tự động cập nhật lại cả 2 gói .ZIP trong thư mục production/ để nhúng đủ các giọng mới vừa tích!
-                  </div>
-                )}
 
                 <code
                   style={{
                     display: 'block',
-                    maxHeight: '76px',
+                    maxHeight: '78px',
                     overflowY: 'auto',
                     padding: '0.55rem 0.72rem',
                     borderRadius: '10px',
-                    background: 'var(--cs-card-bg)',
+                    background: 'var(--cs-well-bg)',
                     border: '1px solid var(--cs-border-control)',
                     color: 'var(--cs-text)',
                     fontSize: '0.74rem',
@@ -1483,409 +1309,453 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                 >
                   {issuedResult.license_key}
                 </code>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={handleCopyKey}
+                    className="btn-secondary"
+                    style={{ borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
+                  >
+                    {copiedKey ? <Check size={14} style={{ color: 'var(--cs-success)' }} /> : <Copy size={14} />}
+                    <span>{copiedKey ? 'Đã chép Key' : 'Sao chép Key'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleCopyZaloHandover(issuedResult, true)}
+                    className="btn-secondary"
+                  >
+                    {copiedIssuedZalo ? (
+                      <Check size={14} style={{ color: 'var(--cs-success)' }} />
+                    ) : (
+                      <MessageSquare size={14} />
+                    )}
+                    <span>{copiedIssuedZalo ? 'Đã chép tin nhắn' : 'Chép tin nhắn Zalo'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setCertificateRecord(issuedResult)}
+                    className="btn-secondary"
+                    style={{ borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
+                  >
+                    <Award size={14} />
+                    <span>Xem & Tải Chứng nhận (.PNG)</span>
+                  </button>
+
+                  {canActivateDirectlyHere && (
+                    <button
+                      type="button"
+                      onClick={handleActivateDirectlyOnThisMachine}
+                      disabled={activatingThisPc}
+                      className="btn-secondary"
+                      style={{ borderColor: 'var(--cs-success)', color: 'var(--cs-success)' }}
+                    >
+                      {activatingThisPc ? <Loader2 size={14} className="loader" /> : <ShieldCheck size={14} />}
+                      <span>Kích hoạt máy này</span>
+                    </button>
+                  )}
+                </div>
+
+                {productionAutoSynced && (
+                  <div style={{ fontSize: '0.73rem', color: 'var(--cs-success)', fontWeight: 600 }}>
+                    Đã tự động đồng bộ lại 2 bộ cài trong thư mục production/ để nhúng đủ giọng vừa chọn.
+                  </div>
+                )}
               </div>
             )}
-          </div>
-        </div>
 
-        {/* CỘT PHẢI: MỤC 2 LIÊN HỆ ADMIN & MỤC 3 XUẤT 2 BỘ CÀI .ZIP */}
-        <div className="studio-right-panel">
-          <div className="studio-card">
-            <div className="section-header">
-              <div className="section-title">
-                <Headset size={17} style={{ color: 'var(--cs-primary-ink)' }} />
-                <span>2. Thông Tin Liên Hệ Admin</span>
+            {/* KHUNG PHÂN QUYỀN KHO GIỌNG MẪU */}
+            <div className="studio-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.62rem' }}>
+              <div className="section-header" style={{ marginBottom: 0 }}>
+                <div className="section-title">
+                  <span>Giọng mẫu đi kèm Key ({keyAllowedVoices.length}/{allVoices.length})</span>
+                </div>
+                <div style={{ display: 'flex', gap: '0.32rem', flexWrap: 'wrap' }}>
+                  {royaltyFreeVoices.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setKeyAllowedVoices(royaltyFreeVoices)}
+                      className="tag-pill"
+                      style={{ fontSize: '0.72rem' }}
+                    >
+                      Mặc định ({royaltyFreeVoices.length})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setKeyAllowedVoices(allVoices)}
+                    className="tag-pill"
+                    style={{ fontSize: '0.72rem' }}
+                  >
+                    Chọn hết ({allVoices.length})
+                  </button>
+                  {keyAllowedVoices.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setKeyAllowedVoices([])}
+                      className="tag-pill"
+                      style={{ fontSize: '0.72rem' }}
+                    >
+                      Bỏ chọn
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowNewComboInput((v) => !v)}
+                    className="tag-pill"
+                    style={{
+                      fontSize: '0.72rem',
+                      color: 'var(--cs-primary-ink)',
+                      borderColor: showNewComboInput ? 'var(--cs-primary)' : undefined,
+                    }}
+                  >
+                    <Plus size={11} />
+                    <span>Lưu nhóm</span>
+                  </button>
+                </div>
               </div>
-              {contactSaved && (
-                <span className="readonly-badge" style={{ textTransform: 'none', color: 'var(--cs-success)' }}>
-                  <Check size={11} />
-                  <span>Đã lưu</span>
-                </span>
-              )}
-            </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', marginBottom: '0.78rem' }}>
-              <div>
-                <label className="field-label">Tên Admin / Đơn vị cung cấp</label>
+              {/* Nhóm giọng lưu nhanh */}
+              {voiceCombos.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.32rem', alignItems: 'center' }}>
+                  <span style={{ fontSize: '0.72rem', color: 'var(--cs-text-muted)', marginRight: '0.15rem' }}>
+                    Nhóm nhanh:
+                  </span>
+                  {voiceCombos.map((cb) => {
+                    const cbVoices = Array.isArray(cb.voices) ? cb.voices : [];
+                    const isExactMatch =
+                      cbVoices.length === keyAllowedVoices.length &&
+                      cbVoices.every((v) => keyAllowedVoices.includes(v));
+                    return (
+                      <span key={cb.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.12rem' }}>
+                        <button
+                          type="button"
+                          onClick={() => setKeyAllowedVoices(cbVoices)}
+                          className="tag-pill"
+                          style={{
+                            fontSize: '0.72rem',
+                            padding: '0.18rem 0.52rem',
+                            background: isExactMatch ? 'var(--cs-primary-soft)' : 'var(--cs-well-bg)',
+                            borderColor: isExactMatch ? 'var(--cs-primary)' : 'var(--cs-border)',
+                            color: isExactMatch ? 'var(--cs-primary-ink)' : 'var(--cs-text)',
+                            fontWeight: isExactMatch ? 700 : 500,
+                          }}
+                        >
+                          {cb.name} ({cbVoices.length})
+                        </button>
+                        {!cb.builtin && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCombo(cb.id)}
+                            className="tag-pill"
+                            style={{
+                              padding: '0.16rem 0.32rem',
+                              fontSize: '0.68rem',
+                              color: 'var(--cs-error)',
+                            }}
+                            title={`Xóa nhóm "${cb.name}"`}
+                          >
+                            <X size={10} />
+                          </button>
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+
+              {showNewComboInput && (
+                <div
+                  style={{
+                    display: 'flex',
+                    gap: '0.45rem',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    padding: '0.45rem 0.55rem',
+                    borderRadius: '9px',
+                    background: 'var(--cs-well-bg)',
+                    border: '1px solid var(--cs-border)',
+                  }}
+                >
+                  <input
+                    type="text"
+                    value={newComboName}
+                    onChange={(e) => setNewComboName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleSaveNewCombo();
+                    }}
+                    placeholder={`Tên nhóm cho ${keyAllowedVoices.length} giọng đang chọn...`}
+                    className="control-input"
+                    style={{ flex: '1 1 180px', minHeight: '34px', fontSize: '0.78rem' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveNewCombo}
+                    disabled={savingCombo || !newComboName.trim() || keyAllowedVoices.length === 0}
+                    className="btn-secondary"
+                    style={{ minHeight: '34px', fontSize: '0.76rem' }}
+                  >
+                    {savingCombo ? <Loader2 size={13} className="loader" /> : <Save size={13} />}
+                    <span>Lưu</span>
+                  </button>
+                </div>
+              )}
+
+              <div style={{ position: 'relative' }}>
+                <Search
+                  size={13}
+                  style={{
+                    position: 'absolute',
+                    left: '0.7rem',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    color: 'var(--cs-text-subtle)',
+                    pointerEvents: 'none',
+                  }}
+                />
                 <input
                   type="text"
-                  placeholder="VD: Admin ChaoStudio"
-                  value={adminName}
-                  onChange={(e) => setAdminName(e.target.value)}
+                  value={voiceSearch}
+                  onChange={(e) => setVoiceSearch(e.target.value)}
+                  placeholder="Lọc nhanh tên giọng..."
                   className="control-input"
+                  style={{ minHeight: '34px', fontSize: '0.78rem', paddingLeft: '2rem' }}
                 />
               </div>
 
-              <div className="responsive-2col">
-                <div>
-                  <label className="field-label">Số điện thoại / Zalo nhận cấp Key</label>
-                  <input
-                    type="text"
-                    data-no-vn-ime="true"
-                    placeholder="VD: 0912.345.678"
-                    value={phoneZalo}
-                    onChange={(e) => setPhoneZalo(e.target.value)}
-                    className="control-input"
-                  />
+              {keyAllowedVoices.length === 0 && (
+                <div
+                  style={{
+                    padding: '0.45rem 0.65rem',
+                    borderRadius: '8px',
+                    background: 'var(--cs-warning-surface)',
+                    border: '1px solid color-mix(in srgb, var(--cs-warning) 40%, var(--cs-border))',
+                    fontSize: '0.74rem',
+                    color: 'var(--cs-warning)',
+                  }}
+                >
+                  Chưa chọn giọng mẫu nào — khách nhập Key sẽ chỉ dùng được giọng tự tải lên máy.
                 </div>
+              )}
 
-                <div>
-                  <label className="field-label">Website / Facebook / Email</label>
-                  <input
-                    type="text"
-                    data-no-vn-ime="true"
-                    placeholder="VD: contact@chaostudio.vn"
-                    value={contactLink}
-                    onChange={(e) => setContactLink(e.target.value)}
-                    className="control-input"
-                  />
+              {prodPackages && Array.isArray(prodPackages.missing_voices) && prodPackages.missing_voices.length > 0 && (
+                <div
+                  style={{
+                    padding: '0.45rem 0.65rem',
+                    borderRadius: '8px',
+                    background: 'var(--cs-primary-soft)',
+                    border: '1px solid color-mix(in srgb, var(--cs-primary) 38%, var(--cs-border))',
+                    fontSize: '0.73rem',
+                    color: 'var(--cs-primary-ink)',
+                  }}
+                >
+                  Có {prodPackages.missing_voices.length} giọng mới chưa đóng gói — hệ thống sẽ tự cập nhật lại gói production/ khi bạn bấm Tạo mã.
                 </div>
-              </div>
-            </div>
+              )}
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button
-                type="button"
-                onClick={handleSaveVendorContact}
-                disabled={savingContact}
-                className="btn-secondary"
-                style={{ borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: '0.35rem',
+                  maxHeight: '290px',
+                  overflowY: 'auto',
+                  padding: '0.58rem',
+                  borderRadius: '10px',
+                  background: 'var(--cs-well-bg)',
+                  border: '1px solid var(--cs-border)',
+                }}
               >
-                {savingContact ? <Loader2 size={14} className="loader" /> : <Save size={14} />}
-                <span>Lưu Thông Tin Liên Hệ Admin</span>
-              </button>
+                {filteredVoices.map((vName) => {
+                  const picked = keyAllowedVoices.includes(vName);
+                  return (
+                    <button
+                      key={vName}
+                      type="button"
+                      onClick={() => toggleKeyAllowedVoice(vName)}
+                      className="tag-pill"
+                      style={{
+                        fontSize: '0.74rem',
+                        background: picked ? 'var(--cs-success-surface)' : 'var(--cs-card-bg)',
+                        borderColor: picked
+                          ? 'color-mix(in srgb, var(--cs-success) 52%, var(--cs-border))'
+                          : 'var(--cs-border)',
+                        color: picked ? 'var(--cs-success)' : 'var(--cs-text-muted)',
+                        fontWeight: picked ? 700 : 500,
+                      }}
+                    >
+                      {picked ? '✓ ' : ''}
+                      {vName}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
+        </div>
+      )}
 
-          {/* MỤC 3: XUẤT 2 BỘ CÀI PHÁT HÀNH GIAO KHÁCH */}
-          <div className="studio-card">
-            <div className="section-header">
-              <div className="section-title">
-                <PackageCheck size={17} style={{ color: 'var(--cs-primary-ink)' }} />
-                <span>3. Xuất Bộ Cài Phát Hành Giao Khách (.ZIP)</span>
-              </div>
-              <span className="readonly-badge" style={{ color: 'var(--cs-success)' }}>
-                256-BIT ({allVoices.length} GIỌNG)
+      {/* ========================================================================
+          TAB 2: SỔ KHÁCH HÀNG & DOANH THU
+          ======================================================================== */}
+      {activeTab === 'customers' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem', minWidth: 0 }}>
+          {/* 4 Ô CHỈ SỐ TỔNG QUAN CHI TIẾT */}
+          <div className="cs-auto-fit-cards" style={{ gap: '0.6rem' }}>
+            <div className="studio-card" style={{ padding: '0.75rem 0.95rem' }}>
+              <span style={{ fontSize: '0.72rem', color: 'var(--cs-text-muted)', display: 'block' }}>
+                Doanh thu hôm nay ({summary.current_day_label || ''})
+              </span>
+              <strong className="mono" style={{ fontSize: '1.06rem', color: 'var(--cs-success)', display: 'block' }}>
+                {formatVnd(summary.today_revenue_vnd || 0)}
+              </strong>
+              <span style={{ fontSize: '0.7rem', color: 'var(--cs-text-subtle)' }}>
+                {summary.today_orders_count || 0} đơn phát sinh hôm nay
               </span>
             </div>
 
-            <div
-              style={{
-                marginBottom: '0.85rem',
-                padding: '0.72rem 0.9rem',
-                borderRadius: '11px',
-                background: 'var(--cs-success-surface)',
-                border: '1px solid color-mix(in srgb, var(--cs-success) 38%, var(--cs-border))',
-                fontSize: '0.77rem',
-                color: 'var(--cs-text)',
-                lineHeight: 1.52,
-              }}
-            >
-              ✓ Toàn bộ <strong>{allVoices.length}/{allVoices.length} giọng mẫu</strong> được nhúng ẩn mã hóa 256-bit trực tiếp vào <strong>1 file <code>.EXE</code> duy nhất</strong> (không lộ mã nguồn hay file <code>.wav</code>). Khách chỉ tải 1 lần, về sau mở thêm giọng chỉ cần gửi mã Key mới từ <strong>Mục 1</strong>.
+            <div className="studio-card" style={{ padding: '0.75rem 0.95rem' }}>
+              <span style={{ fontSize: '0.72rem', color: 'var(--cs-text-muted)', display: 'block' }}>
+                Doanh thu tháng {summary.current_month_label || ''}
+              </span>
+              <strong className="mono" style={{ fontSize: '1.06rem', color: 'var(--cs-success)', display: 'block' }}>
+                {formatVnd(summary.month_revenue_vnd || 0)}
+              </strong>
+              <span style={{ fontSize: '0.7rem', color: 'var(--cs-text-subtle)' }}>
+                {summary.month_orders_count || 0} đơn trả phí trong tháng
+              </span>
             </div>
 
+            <div className="studio-card" style={{ padding: '0.75rem 0.95rem' }}>
+              <span style={{ fontSize: '0.72rem', color: 'var(--cs-text-muted)', display: 'block' }}>
+                Tổng tích lũy ({summary.paid_orders_count || 0} đơn)
+              </span>
+              <strong className="mono" style={{ fontSize: '1.06rem', color: 'var(--cs-primary-ink)', display: 'block' }}>
+                {formatVnd(summary.total_revenue_vnd || 0)}
+              </strong>
+              <span className="mono" style={{ fontSize: '0.69rem', color: 'var(--cs-text-subtle)' }}>
+                App: {formatVnd(summary.app_revenue_vnd || 0)} • Web: {formatVnd(summary.web_revenue_vnd || 0)}
+              </span>
+            </div>
+
+            <div className="studio-card" style={{ padding: '0.75rem 0.95rem' }}>
+              <span style={{ fontSize: '0.72rem', color: 'var(--cs-text-muted)', display: 'block' }}>
+                Cơ cấu thiết bị &amp; Gia hạn
+              </span>
+              <strong className="mono" style={{ fontSize: '1.04rem', color: summary.expiring_soon > 0 ? 'var(--cs-warning)' : 'var(--cs-text)', display: 'block' }}>
+                {summary.active || 0}/{summary.total || 0} hoạt động
+              </strong>
+              <span style={{ fontSize: '0.7rem', color: 'var(--cs-text-subtle)' }}>
+                {summary.app_customers_count || 0} App • {summary.web_customers_count || 0} Web • {summary.expiring_soon || 0} sắp hết
+              </span>
+            </div>
+          </div>
+
+          <div className="studio-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.72rem', minWidth: 0 }}>
+            {/* Thanh tìm kiếm & Lọc trạng thái */}
             <div
               style={{
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
                 flexWrap: 'wrap',
-                gap: '0.65rem',
-                padding: '0.75rem 0.95rem',
-                marginBottom: '0.85rem',
-                borderRadius: '12px',
-                background: 'var(--cs-primary-soft)',
-                border: '1px solid color-mix(in srgb, var(--cs-primary) 38%, var(--cs-border))',
+                gap: '0.6rem',
               }}
             >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.16rem' }}>
-                <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--cs-primary-ink)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                  <FolderCheck size={16} />
-                  <span>Lưu trực tiếp vào thư mục <code>production/</code></span>
-                </span>
-                <span style={{ fontSize: '0.74rem', color: 'var(--cs-text-muted)' }}>
-                  Cập nhật đồng thời cả <code>ChaoStudioApplication.zip</code> & <code>ChaoStudioWebsite.zip</code>
-                </span>
+              <div style={{ position: 'relative', flex: '1 1 280px', maxWidth: '420px' }}>
+                <Search
+                  size={14}
+                  style={{
+                    position: 'absolute',
+                    left: '0.75rem',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    color: 'var(--cs-text-subtle)',
+                    pointerEvents: 'none',
+                  }}
+                />
+                <input
+                  type="text"
+                  value={crmSearch}
+                  onChange={(e) => setCrmSearch(e.target.value)}
+                  placeholder="Tìm theo tên khách, SĐT, mã máy HWID hoặc ghi chú..."
+                  className="control-input"
+                  style={{ minHeight: '36px', fontSize: '0.8rem', paddingLeft: '2.1rem' }}
+                />
               </div>
 
-              <button
-                type="button"
-                onClick={handleBuildBothToProductionFolder}
-                disabled={Boolean(exportingMode)}
-                className="btn-generate"
-                style={{ width: 'auto', minHeight: '40px', padding: '0 1.1rem', fontSize: '0.81rem' }}
-              >
-                {exportingMode === 'both' ? <Loader2 size={15} className="loader" /> : <FolderCheck size={15} />}
-                <span>
-                  {exportingMode === 'both' ? 'Đang đóng gói...' : 'Cập Nhật Cả 2 Bản production/'}
-                </span>
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                {[
+                  ['all', `Tất cả (${summary.total || 0})`],
+                  ['active', `Còn hạn (${summary.active || 0})`],
+                  ['expiring_soon', `Sắp hết hạn (${summary.expiring_soon || 0})`],
+                  ['expired', `Đã hết hạn (${summary.expired || 0})`],
+                ].map(([fKey, fLabel]) => (
+                  <button
+                    key={fKey}
+                    type="button"
+                    onClick={() => setCrmFilter(fKey)}
+                    className="tag-pill"
+                    style={{
+                      fontSize: '0.73rem',
+                      background: crmFilter === fKey ? 'var(--cs-primary-soft)' : 'var(--cs-well-bg)',
+                      borderColor: crmFilter === fKey ? 'var(--cs-primary)' : 'var(--cs-border)',
+                      color: crmFilter === fKey ? 'var(--cs-primary-ink)' : 'var(--cs-text-muted)',
+                      fontWeight: crmFilter === fKey ? 700 : 500,
+                    }}
+                  >
+                    {fLabel}
+                  </button>
+                ))}
+
+                {summary.total > 0 && (
+                  <a
+                    href={buildApiUrl('/api/seller/customers/export-csv')}
+                    className="btn-secondary"
+                    style={{ minHeight: '34px', padding: '0 0.72rem', fontSize: '0.75rem' }}
+                    title="Xuất danh sách khách hàng ra file CSV mở bằng Excel"
+                  >
+                    <Download size={13} />
+                    <span>Xuất CSV</span>
+                  </a>
+                )}
+              </div>
             </div>
 
-            <div className="cs-auto-fit-cards">
+            {crmErr && <div className="license-alert-error">{crmErr}</div>}
+
+            {summary.total === 0 ? (
               <div
                 style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  justifyContent: 'space-between',
-                  gap: '0.6rem',
-                  padding: '0.82rem 0.88rem',
-                  borderRadius: '13px',
+                  padding: '1.1rem',
+                  borderRadius: '10px',
                   background: 'var(--cs-well-bg)',
-                  border: '1px solid var(--cs-border)',
-                  minWidth: 0,
+                  border: '1px dashed var(--cs-border-control)',
+                  fontSize: '0.8rem',
+                  color: 'var(--cs-text-muted)',
+                  textAlign: 'center',
                 }}
               >
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.42rem', fontWeight: 700, color: 'var(--cs-text)', fontSize: '0.86rem' }}>
-                    <Monitor size={15} style={{ color: 'var(--cs-primary-ink)', flexShrink: 0 }} />
-                    <span>Bản Ứng Dụng (1 Máy)</span>
-                  </div>
-                  <p style={{ fontSize: '0.74rem', color: 'var(--cs-text-muted)', lineHeight: 1.46, marginTop: '0.28rem' }}>
-                    1 file <code>ChaoStudio.exe</code> duy nhất. Tự cài đặt 0–100% lần đầu rồi mở thẳng App. Khóa cứng 1 máy.
-                  </p>
-                  {prodPackages?.desktop?.exists && (
-                    <p style={{ fontSize: '0.71rem', color: 'var(--cs-success)', fontWeight: 600, marginTop: '0.26rem' }}>
-                      ✓ Sẵn sàng: {prodPackages.desktop.size_kb} KB ({prodPackages.desktop.embedded_voice_count ?? allVoices.length}/{allVoices.length} giọng)
-                    </p>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => handleExportPackageByMode('desktop')}
-                  disabled={Boolean(exportingMode)}
-                  className="btn-secondary"
-                  style={{ width: '100%', borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
-                  title="Đóng gói & tải về ChaoStudioApplication.zip"
-                >
-                  {exportingMode === 'desktop' ? (
-                    <Loader2 size={14} className="loader" style={{ flexShrink: 0 }} />
-                  ) : (
-                    <Monitor size={14} style={{ flexShrink: 0 }} />
-                  )}
-                  <span>
-                    {exportingMode === 'desktop' ? 'Đang xuất...' : 'Tải Bản App (.ZIP)'}
-                  </span>
-                </button>
+                Chưa có bản ghi khách hàng. Khi bạn tạo mã kích hoạt ở tab <strong>Cấp & Gia hạn Key</strong>, hồ sơ khách sẽ tự lưu tại đây (chỉ nằm riêng trên máy bạn).
               </div>
-
-              <div
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  justifyContent: 'space-between',
-                  gap: '0.6rem',
-                  padding: '0.82rem 0.88rem',
-                  borderRadius: '13px',
-                  background: 'var(--cs-well-bg)',
-                  border: '1px solid var(--cs-border)',
-                  minWidth: 0,
-                }}
-              >
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.42rem', fontWeight: 700, color: 'var(--cs-text)', fontSize: '0.86rem' }}>
-                    <Globe size={15} style={{ color: 'var(--cs-primary-ink)', flexShrink: 0 }} />
-                    <span>Bản Web (Mạng LAN)</span>
-                  </div>
-                  <p style={{ fontSize: '0.74rem', color: 'var(--cs-text-muted)', lineHeight: 1.46, marginTop: '0.28rem' }}>
-                    Gồm <code>ChaoStudio_WebLAN.exe</code> (chạy System Tray 24/7) + tài liệu <code>API_INTEGRATION.md</code> cho nhiều máy LAN & tích hợp Bot API.
-                  </p>
-                  {prodPackages?.web_lan?.exists && (
-                    <p style={{ fontSize: '0.71rem', color: 'var(--cs-success)', fontWeight: 600, marginTop: '0.26rem' }}>
-                      ✓ Sẵn sàng: {prodPackages.web_lan.size_kb} KB ({prodPackages.web_lan.embedded_voice_count ?? allVoices.length}/{allVoices.length} giọng)
-                    </p>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => handleExportPackageByMode('web_lan')}
-                  disabled={Boolean(exportingMode)}
-                  className="btn-secondary"
-                  style={{ width: '100%', borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
-                  title="Đóng gói & tải về ChaoStudioWebsite.zip"
-                >
-                  {exportingMode === 'web_lan' ? (
-                    <Loader2 size={14} className="loader" style={{ flexShrink: 0 }} />
-                  ) : (
-                    <Globe size={14} style={{ flexShrink: 0 }} />
-                  )}
-                  <span>
-                    {exportingMode === 'web_lan' ? 'Đang xuất...' : 'Tải Bản Web LAN (.ZIP)'}
-                  </span>
-                </button>
+            ) : filteredCustomers.length === 0 ? (
+              <div style={{ fontSize: '0.8rem', color: 'var(--cs-text-muted)', padding: '0.6rem 0' }}>
+                Không tìm thấy khách hàng khớp điều kiện lọc.
               </div>
-            </div>
-
-            {exportMsg && (
-              <div style={{ marginTop: '0.7rem', fontSize: '0.79rem', color: 'var(--cs-success)', fontWeight: 600 }}>
-                {exportMsg}
-              </div>
-            )}
-            {exportErr && (
-              <div className="license-alert-error" style={{ marginTop: '0.7rem' }}>
-                {exportErr}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* MỤC 4: SỔ QUẢN LÝ KHÁCH HÀNG & GIA HẠN 1 CHẠM (CHỈ LƯU RIÊNG TRÊN MÁY ADMIN) */}
-      <div className="studio-card" style={{ minWidth: 0 }}>
-        <div className="section-header" style={{ flexWrap: 'wrap', gap: '0.6rem' }}>
-          <div className="section-title">
-            <Users size={17} style={{ color: 'var(--cs-primary-ink)' }} />
-            <span>4. Sổ Quản Lý Khách Hàng & Gia Hạn 1 Chạm ({customersData?.summary?.total || 0} khách)</span>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              onClick={() => setCrmFilter('all')}
-              className="tag-pill"
-              style={{
-                fontSize: '0.73rem',
-                background: crmFilter === 'all' ? 'var(--cs-primary-soft)' : 'var(--cs-well-bg)',
-                borderColor: crmFilter === 'all' ? 'var(--cs-primary)' : 'var(--cs-border)',
-                color: crmFilter === 'all' ? 'var(--cs-primary-ink)' : 'var(--cs-text-muted)',
-                fontWeight: crmFilter === 'all' ? 700 : 600,
-              }}
-            >
-              Tất cả ({customersData?.summary?.total || 0})
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setCrmFilter('expiring_soon')}
-              className="tag-pill"
-              style={{
-                fontSize: '0.73rem',
-                background: crmFilter === 'expiring_soon' ? 'var(--cs-warning-surface)' : 'var(--cs-well-bg)',
-                borderColor:
-                  crmFilter === 'expiring_soon'
-                    ? 'color-mix(in srgb, var(--cs-warning) 55%, var(--cs-border))'
-                    : 'var(--cs-border)',
-                color: 'var(--cs-warning)',
-                fontWeight: crmFilter === 'expiring_soon' ? 700 : 600,
-              }}
-            >
-              Sắp hết hạn ≤ 3 ngày ({customersData?.summary?.expiring_soon || 0})
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setCrmFilter('expired')}
-              className="tag-pill"
-              style={{
-                fontSize: '0.73rem',
-                background: crmFilter === 'expired' ? 'var(--cs-error-surface, var(--cs-well-bg))' : 'var(--cs-well-bg)',
-                borderColor:
-                  crmFilter === 'expired'
-                    ? 'color-mix(in srgb, var(--cs-error) 55%, var(--cs-border))'
-                    : 'var(--cs-border)',
-                color: 'var(--cs-error)',
-                fontWeight: crmFilter === 'expired' ? 700 : 600,
-              }}
-            >
-              Đã hết hạn ({customersData?.summary?.expired || 0})
-            </button>
-
-            {(customersData?.summary?.total || 0) > 0 && (
-              <a
-                href={buildApiUrl('/api/seller/customers/export-csv')}
-                className="btn-secondary"
-                style={{ minHeight: '34px', padding: '0 0.75rem', fontSize: '0.75rem', borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
-                title="Tải file .CSV chuẩn tiếng Việt mở trực tiếp bằng Microsoft Excel"
-              >
-                <Download size={13} />
-                <span>Xuất Excel (.CSV)</span>
-              </a>
-            )}
-          </div>
-        </div>
-
-        {(customersData?.summary?.total || 0) === 0 ? (
-          <div
-            style={{
-              padding: '0.9rem 1rem',
-              borderRadius: '11px',
-              background: 'var(--cs-well-bg)',
-              border: '1px dashed var(--cs-border-control)',
-              fontSize: '0.8rem',
-              color: 'var(--cs-text-muted)',
-            }}
-          >
-            Mỗi khi bạn tạo License Key ở <strong>Mục 1</strong>, thông tin khách hàng, hạn dùng và danh sách giọng đã cấp sẽ tự động lưu tại đây (chỉ lưu riêng trên máy Quản trị của bạn, không bao giờ đi kèm file <code>.EXE</code> giao khách).
-          </div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-            {/* BẢNG THỐNG KÊ DOANH THU & TÌNH TRẠNG BẢN QUYỀN KHÁCH HÀNG */}
-            <div className="cs-auto-fit-cards" style={{ gap: '0.55rem' }}>
-              <div className="sub-drawer" style={{ padding: '0.55rem 0.75rem', background: 'var(--cs-success-surface)', borderColor: 'color-mix(in srgb, var(--cs-success) 40%, var(--cs-border))' }}>
-                <span style={{ fontSize: '0.71rem', color: 'var(--cs-text-muted)', fontWeight: 600, display: 'block' }}>
-                  Doanh thu tháng {customersData?.summary?.current_month_label || ''}
-                </span>
-                <strong className="mono" style={{ fontSize: '1.02rem', color: 'var(--cs-success)' }}>
-                  {formatVnd(customersData?.summary?.month_revenue_vnd || 0)}
-                </strong>
-              </div>
-
-              <div className="sub-drawer" style={{ padding: '0.55rem 0.75rem', background: 'var(--cs-primary-soft)', borderColor: 'color-mix(in srgb, var(--cs-primary) 40%, var(--cs-border))' }}>
-                <span style={{ fontSize: '0.71rem', color: 'var(--cs-text-muted)', fontWeight: 600, display: 'block' }}>
-                  Tổng doanh thu tích lũy ({customersData?.summary?.paid_orders_count || 0} đơn)
-                </span>
-                <strong className="mono" style={{ fontSize: '1.02rem', color: 'var(--cs-primary-ink)' }}>
-                  {formatVnd(customersData?.summary?.total_revenue_vnd || 0)}
-                </strong>
-              </div>
-
-              <div className="sub-drawer" style={{ padding: '0.55rem 0.75rem' }}>
-                <span style={{ fontSize: '0.71rem', color: 'var(--cs-text-muted)', fontWeight: 600, display: 'block' }}>
-                  Khách đang hoạt động
-                </span>
-                <strong className="mono" style={{ fontSize: '1.02rem', color: 'var(--cs-text)' }}>
-                  {customersData?.summary?.active || 0} / {customersData?.summary?.total || 0} máy
-                </strong>
-              </div>
-            </div>
-
-            <div style={{ position: 'relative', maxWidth: '420px' }}>
-              <Search
-                size={14}
-                style={{
-                  position: 'absolute',
-                  left: '0.75rem',
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  color: 'var(--cs-text-subtle)',
-                  pointerEvents: 'none',
-                }}
-              />
-              <input
-                type="text"
-                value={crmSearch}
-                onChange={(e) => setCrmSearch(e.target.value)}
-                placeholder="Tìm tên khách, SĐT/Zalo, Mã máy HWID hoặc ghi chú..."
-                className="control-input"
-                style={{ minHeight: '36px', fontSize: '0.8rem', paddingLeft: '2.1rem' }}
-              />
-            </div>
-
-            <div className="cs-scroll-stack" style={{ gap: '0.55rem', maxHeight: '520px' }}>
-              {filteredCustomers.length === 0 ? (
-                <div style={{ fontSize: '0.79rem', color: 'var(--cs-text-muted)', padding: '0.45rem 0' }}>
-                  Không có khách hàng nào khớp bộ lọc hiện tại.
-                </div>
-              ) : (
-                filteredCustomers.map((cust) => {
+            ) : (
+              <div className="cs-scroll-stack" style={{ gap: '0.52rem', maxHeight: '560px' }}>
+                {filteredCustomers.map((cust) => {
                   const stColor =
                     cust.status === 'expired'
                       ? 'var(--cs-error)'
                       : cust.status === 'expiring_soon'
                         ? 'var(--cs-warning)'
                         : 'var(--cs-success)';
+                  const editionShort = cust.scope === 'lan_server' ? 'Web LAN' : 'App 1 Máy';
+                  const tierShort = cust.tier === 'basic' ? 'Cơ bản' : 'Đầy đủ';
+
                   return (
                     <div
                       key={cust.id}
@@ -1895,21 +1765,21 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                         justifyContent: 'space-between',
                         alignItems: 'center',
                         flexWrap: 'wrap',
-                        gap: '0.6rem',
-                        padding: '0.65rem 0.85rem',
+                        gap: '0.65rem',
+                        padding: '0.72rem 0.9rem',
                         borderRadius: '11px',
                         background: 'var(--cs-well-bg)',
                         border: '1px solid var(--cs-border)',
                       }}
                     >
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', minWidth: 0, flex: '1 1 280px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                          <strong style={{ fontSize: '0.85rem', color: 'var(--cs-text)' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.24rem', minWidth: 0, flex: '1 1 300px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                          <strong style={{ fontSize: '0.88rem', color: 'var(--cs-text)' }}>
                             {cust.customer_name}
                           </strong>
                           {cust.customer_contact && (
-                            <span style={{ fontSize: '0.76rem', color: 'var(--cs-primary-ink)', fontWeight: 600 }}>
-                              • {cust.customer_contact}
+                            <span style={{ fontSize: '0.77rem', color: 'var(--cs-primary-ink)', fontWeight: 600 }}>
+                              {cust.customer_contact}
                             </span>
                           )}
                           <span
@@ -1918,61 +1788,38 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                           >
                             {cust.status_label}
                           </span>
-                          <span className="readonly-badge" style={{ fontSize: '0.68rem' }}>
-                            {cust.key_prefix || (cust.scope === 'lan_server' ? 'CHAO1-WEB' : 'CHAO1-APP')}
-                          </span>
-                          <span
-                            className="readonly-badge"
-                            style={{
-                              fontSize: '0.67rem',
-                              textTransform: 'none',
-                              color: cust.tier === 'basic' ? 'var(--cs-text-muted)' : 'var(--cs-primary-ink)',
-                            }}
-                          >
-                            {cust.tier === 'basic' ? 'Cơ Bản' : '★ VIP'}
-                          </span>
                         </div>
 
                         <div
                           style={{
-                            fontSize: '0.74rem',
+                            fontSize: '0.75rem',
                             color: 'var(--cs-text-muted)',
                             display: 'flex',
                             flexWrap: 'wrap',
-                            gap: '0.55rem',
+                            gap: '0.6rem',
+                            alignItems: 'center',
                           }}
                         >
-                          <span className="mono">HWID: {cust.hwid}</span>
-                          <span>Gói: {cust.plan_label}</span>
-                          <span>Hết hạn: {cust.expires_date_vn}</span>
-                          <span className="mono" style={{ color: 'var(--cs-success)', fontWeight: 700 }}>
-                            Thu: {formatVnd(cust.price_vnd || 0)}
+                          <span className="mono">{cust.hwid}</span>
+                          <span>• {editionShort}</span>
+                          <span>
+                            • {normalizePlanDisplayName(cust)} ({tierShort} • {cust.voice_count} giọng)
+                          </span>
+                          <span>• Hạn: {cust.expires_date_vn}</span>
+                          <span className="mono" style={{ color: 'var(--cs-success)', fontWeight: 600 }}>
+                            • {formatVnd(cust.price_vnd || 0)}
                             {cust.cumulative_revenue_vnd > (cust.price_vnd || 0)
                               ? ` (Tổng ${formatVnd(cust.cumulative_revenue_vnd)})`
                               : ''}
                           </span>
-                          <span title={(cust.allowed_voices || []).join(', ')}>
-                            Mở khóa: <strong>{cust.voice_count} giọng</strong>
-                          </span>
-                          {cust.max_renders > 0 && (
-                            <span style={{ color: 'var(--cs-primary-ink)', fontWeight: 600 }}>
-                              Demo: ≤{cust.max_chars_per_job} ký tự • {cust.max_renders} lượt
-                            </span>
-                          )}
-                          {cust.force_anti_scam && (
-                            <span style={{ color: 'var(--cs-success)', fontWeight: 600 }}>
-                              • Khóa chống lừa đảo
-                            </span>
-                          )}
-                          {cust.issue_count > 1 && <span>(Cấp lần {cust.issue_count})</span>}
                           {(cust.hwid_transfer_count || 0) > 0 && (
                             <span
-                              style={{ color: 'var(--cs-warning)', fontWeight: 700 }}
+                              style={{ color: 'var(--cs-warning)', fontWeight: 600 }}
                               title={(cust.transfer_history || [])
                                 .map((h) => `${h.transferred_at_vn}: ${h.old_hwid} -> ${h.new_hwid} (${h.reason})`)
                                 .join('\n')}
                             >
-                              • Đã đổi máy {cust.hwid_transfer_count} lần
+                              • Đổi máy {cust.hwid_transfer_count} lần
                             </span>
                           )}
                         </div>
@@ -1984,67 +1831,43 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                         )}
                       </div>
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.34rem', flexWrap: 'wrap', minWidth: 0 }}>
-                        {cust.status !== 'expired' && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (transferringCustomerId === cust.id) {
-                                setTransferringCustomerId('');
-                              } else {
-                                setTransferringCustomerId(cust.id);
-                                setTransferNewHwid('');
-                              }
-                            }}
-                            className="btn-secondary"
-                            style={{ minHeight: '30px', padding: '0 0.52rem', fontSize: '0.72rem' }}
-                            title="Chuyển Key sang Mã máy mới khi khách nâng cấp PC (giữ nguyên thời hạn còn lại & ghi lịch sử đổi máy)"
-                          >
-                            <ArrowLeftRight size={11} />
-                            <span>Đổi máy</span>
-                          </button>
-                        )}
-
+                      {/* Cụm nút thao tác gọn rõ */}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
                         <button
                           type="button"
                           onClick={() => handlePrefillCustomerForRenewal(cust)}
                           className="btn-secondary"
                           style={{
-                            minHeight: '30px',
-                            padding: '0 0.58rem',
-                            fontSize: '0.72rem',
+                            minHeight: '31px',
+                            padding: '0 0.6rem',
+                            fontSize: '0.73rem',
                             borderColor: 'var(--cs-primary)',
                             color: 'var(--cs-primary-ink)',
                           }}
-                          title="Đẩy Mã máy, Tên khách và đúng bộ giọng cũ lên Mục 1 để gia hạn hoặc tích thêm giọng mới"
                         >
                           <RefreshCw size={11} />
-                          <span>Gia hạn / Đổi giọng</span>
+                          <span>Gia hạn</span>
                         </button>
 
                         {cust.license_key && (
                           <>
                             <button
                               type="button"
-                              onClick={() => handleCopyCustomerRowKey(cust)}
+                              onClick={() => setCertificateRecord(cust)}
                               className="btn-secondary"
-                              style={{ minHeight: '30px', padding: '0 0.52rem', fontSize: '0.72rem' }}
-                              title="Sao chép lại Mã Key gần nhất của khách này"
+                              style={{ minHeight: '31px', padding: '0 0.56rem', fontSize: '0.73rem' }}
+                              title="Xem trước & tải Giấy chứng nhận bản quyền"
                             >
-                              {copiedRowId === cust.id ? (
-                                <Check size={11} style={{ color: 'var(--cs-success)' }} />
-                              ) : (
-                                <Copy size={11} />
-                              )}
-                              <span>{copiedRowId === cust.id ? 'Đã chép' : 'Key'}</span>
+                              <Award size={12} />
+                              <span>Chứng nhận</span>
                             </button>
 
                             <button
                               type="button"
                               onClick={() => handleCopyZaloHandover(cust, false)}
                               className="btn-secondary"
-                              style={{ minHeight: '30px', padding: '0 0.52rem', fontSize: '0.72rem' }}
-                              title="Sao chép tin nhắn bàn giao Zalo đầy đủ (Link tải + Key + Hướng dẫn)"
+                              style={{ minHeight: '31px', padding: '0 0.54rem', fontSize: '0.73rem' }}
+                              title="Chép tin nhắn bàn giao Zalo"
                             >
                               {copiedZaloId === cust.id ? (
                                 <Check size={11} style={{ color: 'var(--cs-success)' }} />
@@ -2056,18 +1879,17 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
 
                             <button
                               type="button"
-                              onClick={() =>
-                                downloadLicenseCertificatePng(cust, {
-                                  admin_name: adminName,
-                                  phone_zalo: phoneZalo,
-                                })
-                              }
+                              onClick={() => handleCopyCustomerRowKey(cust)}
                               className="btn-secondary"
-                              style={{ minHeight: '30px', padding: '0 0.48rem', fontSize: '0.72rem' }}
-                              title="Tải Thẻ Chứng Nhận Bản Quyền (.PNG) cho khách này"
+                              style={{ minHeight: '31px', padding: '0 0.52rem', fontSize: '0.73rem' }}
+                              title="Chép lại mã Key"
                             >
-                              <Award size={11} />
-                              <span>Thẻ .PNG</span>
+                              {copiedRowId === cust.id ? (
+                                <Check size={11} style={{ color: 'var(--cs-success)' }} />
+                              ) : (
+                                <Copy size={11} />
+                              )}
+                              <span>{copiedRowId === cust.id ? 'Đã chép' : 'Key'}</span>
                             </button>
                           </>
                         )}
@@ -2078,18 +1900,53 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                             onClick={() => handleCopyZaloReminder(cust)}
                             className="btn-secondary"
                             style={{
-                              minHeight: '30px',
-                              padding: '0 0.52rem',
-                              fontSize: '0.72rem',
+                              minHeight: '31px',
+                              padding: '0 0.54rem',
+                              fontSize: '0.73rem',
                               borderColor: 'var(--cs-warning)',
                               color: 'var(--cs-warning)',
                             }}
-                            title="Sao chép lời nhắc gia hạn lịch sự để gửi Zalo cho khách"
                           >
                             {copiedRemindId === cust.id ? <Check size={11} /> : <BellRing size={11} />}
-                            <span>{copiedRemindId === cust.id ? 'Đã chép nhắc' : 'Nhắc gia hạn'}</span>
+                            <span>{copiedRemindId === cust.id ? 'Đã chép' : 'Nhắc hạn'}</span>
                           </button>
                         )}
+
+                        {cust.status !== 'expired' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTransferringCustomerId(transferringCustomerId === cust.id ? '' : cust.id);
+                              setTransferNewHwid('');
+                            }}
+                            className="btn-secondary"
+                            style={{ minHeight: '31px', padding: '0 0.5rem', fontSize: '0.73rem' }}
+                            title="Chuyển Key sang thiết bị mới"
+                          >
+                            <ArrowLeftRight size={11} />
+                            <span>Đổi máy</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (editingProfileCustId === cust.id) {
+                              setEditingProfileCustId('');
+                            } else {
+                              setEditingProfileCustId(cust.id);
+                              setEditCustName(cust.customer_name || '');
+                              setEditCustContact(cust.customer_contact || '');
+                              setEditCustNote(cust.customer_note || '');
+                            }
+                          }}
+                          className="btn-secondary"
+                          style={{ minHeight: '31px', padding: '0 0.48rem', fontSize: '0.73rem' }}
+                          title="Sửa trực tiếp Tên khách, SĐT/Zalo hoặc Ghi chú"
+                        >
+                          <Pencil size={11} />
+                          <span>Sửa</span>
+                        </button>
 
                         <button
                           type="button"
@@ -2102,10 +1959,10 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                             }
                           }}
                           className="btn-secondary"
-                          style={{ minHeight: '30px', padding: '0 0.46rem', fontSize: '0.72rem' }}
-                          title="Chỉnh lại giá thực thu của đơn hàng này"
+                          style={{ minHeight: '31px', padding: '0 0.45rem', fontSize: '0.73rem' }}
+                          title="Sửa giá thu đơn hàng"
                         >
-                          <DollarSign size={11} />
+                          <DollarSign size={12} />
                         </button>
 
                         <button
@@ -2113,35 +1970,88 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                           onClick={() => handleDeleteCustomerRecord(cust.id)}
                           className="btn-secondary"
                           style={{
-                            minHeight: '32px',
+                            minHeight: '31px',
                             padding: '0 0.45rem',
                             color: 'var(--cs-error)',
                             borderColor: 'color-mix(in srgb, var(--cs-error) 35%, var(--cs-border))',
                           }}
-                          title="Xóa bản ghi này khỏi sổ khách hàng"
+                          title="Xóa bản ghi"
                           aria-label="Xóa khách hàng"
                         >
                           <Trash2 size={12} />
                         </button>
                       </div>
 
-                      {editingPriceCustId === cust.id && (
+                      {editingProfileCustId === cust.id && (
                         <div
                           style={{
                             width: '100%',
-                            marginTop: '0.28rem',
-                            padding: '0.45rem 0.65rem',
+                            marginTop: '0.2rem',
+                            padding: '0.52rem 0.68rem',
                             borderRadius: '9px',
                             background: 'var(--cs-card-bg)',
-                            border: '1px solid var(--cs-border-control)',
+                            border: '1px solid var(--cs-border)',
                             display: 'flex',
                             alignItems: 'center',
                             gap: '0.45rem',
                             flexWrap: 'wrap',
                           }}
                         >
-                          <span style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--cs-text-muted)' }}>
-                            Cập nhật giá thu thực tế (VNĐ):
+                          <input
+                            type="text"
+                            value={editCustName}
+                            onChange={(e) => setEditCustName(e.target.value)}
+                            placeholder="Tên khách hàng / Đơn vị..."
+                            className="control-input"
+                            style={{ flex: '1.2 1 170px', minHeight: '33px', fontSize: '0.77rem' }}
+                          />
+                          <input
+                            type="text"
+                            data-no-vn-ime="true"
+                            value={editCustContact}
+                            onChange={(e) => setEditCustContact(e.target.value)}
+                            placeholder="SĐT / Zalo..."
+                            className="control-input"
+                            style={{ flex: '0.9 1 130px', minHeight: '33px', fontSize: '0.77rem' }}
+                          />
+                          <input
+                            type="text"
+                            value={editCustNote}
+                            onChange={(e) => setEditCustNote(e.target.value)}
+                            placeholder="Ghi chú đơn hàng..."
+                            className="control-input"
+                            style={{ flex: '1.3 1 180px', minHeight: '33px', fontSize: '0.77rem' }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleSaveCustomerProfile(cust.id)}
+                            disabled={savingCustProfile}
+                            className="btn-generate"
+                            style={{ width: 'auto', minHeight: '33px', padding: '0 0.8rem', fontSize: '0.75rem' }}
+                          >
+                            {savingCustProfile ? <Loader2 size={12} className="loader" /> : <Check size={12} />}
+                            <span>Lưu hồ sơ</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {editingPriceCustId === cust.id && (
+                        <div
+                          style={{
+                            width: '100%',
+                            marginTop: '0.2rem',
+                            padding: '0.45rem 0.65rem',
+                            borderRadius: '9px',
+                            background: 'var(--cs-card-bg)',
+                            border: '1px solid var(--cs-border)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.45rem',
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <span style={{ fontSize: '0.74rem', color: 'var(--cs-text-muted)' }}>
+                            Giá thực thu (VNĐ):
                           </span>
                           <input
                             type="number"
@@ -2159,7 +2069,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                             style={{ width: 'auto', minHeight: '32px', padding: '0 0.75rem', fontSize: '0.75rem' }}
                           >
                             <Check size={12} />
-                            <span>Lưu giá</span>
+                            <span>Lưu</span>
                           </button>
                         </div>
                       )}
@@ -2168,11 +2078,11 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                         <div
                           style={{
                             width: '100%',
-                            marginTop: '0.3rem',
-                            padding: '0.52rem 0.68rem',
+                            marginTop: '0.2rem',
+                            padding: '0.5rem 0.68rem',
                             borderRadius: '9px',
                             background: 'var(--cs-card-bg)',
-                            border: '1px solid var(--cs-border-control)',
+                            border: '1px solid var(--cs-border)',
                             display: 'flex',
                             alignItems: 'center',
                             gap: '0.45rem',
@@ -2184,9 +2094,9 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                             data-no-vn-ime="true"
                             value={transferNewHwid}
                             onChange={(e) => setTransferNewHwid(e.target.value)}
-                            placeholder="Nhập Mã máy HWID mới khách gửi (VD: CS-9F1A-22C3-88B0)..."
+                            placeholder="Mã máy HWID mới (VD: CS-9F1A-22C3-88B0)..."
                             className="control-input mono"
-                            style={{ flex: '1.4 1 210px', minHeight: '34px', fontSize: '0.77rem' }}
+                            style={{ flex: '1.4 1 200px', minHeight: '34px', fontSize: '0.77rem' }}
                           />
                           <input
                             type="text"
@@ -2204,18 +2114,409 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                             style={{ width: 'auto', minHeight: '34px', padding: '0 0.85rem', fontSize: '0.76rem' }}
                           >
                             {transferBusy ? <Loader2 size={13} className="loader" /> : <Check size={13} />}
-                            <span>Cấp Key Máy Mới</span>
+                            <span>Cấp Key máy mới</span>
                           </button>
                         </div>
                       )}
                     </div>
                   );
-                })
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================
+          TAB 3: XUẤT BỘ CÀI & LIÊN HỆ
+          ======================================================================== */}
+      {activeTab === 'packages' && (
+        <div className="studio-grid">
+          {/* CỘT TRÁI: ĐÓNG GÓI BỘ CÀI THƯƠNG MẠI */}
+          <div className="studio-left-panel">
+            <div className="studio-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              <div className="section-header" style={{ marginBottom: 0 }}>
+                <div className="section-title">
+                  <PackageCheck size={16} style={{ color: 'var(--cs-primary-ink)' }} />
+                  <span>Đóng gói bộ cài thương mại (.ZIP)</span>
+                </div>
+                <span className="readonly-badge">{allVoices.length} giọng mẫu</span>
+              </div>
+
+              <p style={{ fontSize: '0.78rem', color: 'var(--cs-text-muted)', lineHeight: 1.5 }}>
+                Toàn bộ {allVoices.length} giọng mẫu được nhúng mã hóa trực tiếp vào file thực thi <code>.EXE</code> (không chứa mã nguồn hay file âm thanh rời). Khách cài 1 lần, danh sách giọng sử dụng được mở theo từng mã Key.
+              </p>
+
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '0.65rem',
+                  padding: '0.72rem 0.9rem',
+                  borderRadius: '11px',
+                  background: 'var(--cs-primary-soft)',
+                  border: '1px solid color-mix(in srgb, var(--cs-primary) 38%, var(--cs-border))',
+                }}
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.14rem' }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--cs-primary-ink)' }}>
+                    Đồng bộ thư mục <code>production/</code> trên ổ cứng
+                  </span>
+                  <span style={{ fontSize: '0.74rem', color: 'var(--cs-text-muted)' }}>
+                    Cập nhật cả <code>ChaoStudioApplication.zip</code> & <code>ChaoStudioWebsite.zip</code>
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleBuildBothToProductionFolder}
+                  disabled={Boolean(exportingMode)}
+                  className="btn-generate"
+                  style={{ width: 'auto', minHeight: '38px', padding: '0 1rem', fontSize: '0.8rem' }}
+                >
+                  {exportingMode === 'both' ? <Loader2 size={15} className="loader" /> : <FolderCheck size={15} />}
+                  <span>{exportingMode === 'both' ? 'Đang đóng gói...' : 'Cập nhật cả 2 gói'}</span>
+                </button>
+              </div>
+
+              <div className="cs-auto-fit-cards">
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: '0.6rem',
+                    padding: '0.82rem 0.9rem',
+                    borderRadius: '12px',
+                    background: 'var(--cs-well-bg)',
+                    border: '1px solid var(--cs-border)',
+                  }}
+                >
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.42rem', fontWeight: 700, fontSize: '0.86rem' }}>
+                      <Monitor size={15} style={{ color: 'var(--cs-primary-ink)' }} />
+                      <span>Bản Ứng dụng 1 Máy</span>
+                    </div>
+                    <p style={{ fontSize: '0.74rem', color: 'var(--cs-text-muted)', lineHeight: 1.48, marginTop: '0.26rem' }}>
+                      Gồm <code>ChaoStudio.exe</code> & <code>README.md</code>. Cài đặt tự động lần đầu, khóa cố định 1 thiết bị.
+                    </p>
+                    {prodPackages?.desktop?.exists && (
+                      <p style={{ fontSize: '0.72rem', color: 'var(--cs-success)', fontWeight: 600, marginTop: '0.28rem' }}>
+                        Đã sẵn sàng: {prodPackages.desktop.size_kb} KB ({prodPackages.desktop.embedded_voice_count ?? allVoices.length} giọng)
+                      </p>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleExportPackageByMode('desktop')}
+                    disabled={Boolean(exportingMode)}
+                    className="btn-secondary"
+                    style={{ width: '100%', borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
+                  >
+                    {exportingMode === 'desktop' ? <Loader2 size={14} className="loader" /> : <Download size={14} />}
+                    <span>{exportingMode === 'desktop' ? 'Đang xuất...' : 'Tải Bản App (.ZIP)'}</span>
+                  </button>
+                </div>
+
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: '0.6rem',
+                    padding: '0.82rem 0.9rem',
+                    borderRadius: '12px',
+                    background: 'var(--cs-well-bg)',
+                    border: '1px solid var(--cs-border)',
+                  }}
+                >
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.42rem', fontWeight: 700, fontSize: '0.86rem' }}>
+                      <Globe size={15} style={{ color: 'var(--cs-primary-ink)' }} />
+                      <span>Bản Web Mạng LAN & Bot API</span>
+                    </div>
+                    <p style={{ fontSize: '0.74rem', color: 'var(--cs-text-muted)', lineHeight: 1.48, marginTop: '0.26rem' }}>
+                      Gồm <code>ChaoStudio_WebLAN.exe</code> (chạy khay hệ thống 24/7) + <code>API_INTEGRATION.md</code>.
+                    </p>
+                    {prodPackages?.web_lan?.exists && (
+                      <p style={{ fontSize: '0.72rem', color: 'var(--cs-success)', fontWeight: 600, marginTop: '0.28rem' }}>
+                        Đã sẵn sàng: {prodPackages.web_lan.size_kb} KB ({prodPackages.web_lan.embedded_voice_count ?? allVoices.length} giọng)
+                      </p>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleExportPackageByMode('web_lan')}
+                    disabled={Boolean(exportingMode)}
+                    className="btn-secondary"
+                    style={{ width: '100%', borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
+                  >
+                    {exportingMode === 'web_lan' ? <Loader2 size={14} className="loader" /> : <Download size={14} />}
+                    <span>{exportingMode === 'web_lan' ? 'Đang xuất...' : 'Tải Bản Web LAN (.ZIP)'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {exportMsg && (
+                <div style={{ fontSize: '0.78rem', color: 'var(--cs-success)', fontWeight: 600 }}>
+                  {exportMsg}
+                </div>
               )}
+              {exportErr && <div className="license-alert-error">{exportErr}</div>}
+            </div>
+
+            {/* KHỐI SAO LƯU & KHÔI PHỤC TOÀN BỘ DỮ LIỆU QUẢN TRỊ */}
+            <div className="studio-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.68rem' }}>
+              <div className="section-header" style={{ marginBottom: 0 }}>
+                <div className="section-title">
+                  <Archive size={16} style={{ color: 'var(--cs-primary-ink)' }} />
+                  <span>Sao lưu &amp; Khôi phục dữ liệu Quản trị</span>
+                </div>
+              </div>
+
+              <p style={{ fontSize: '0.77rem', color: 'var(--cs-text-muted)', lineHeight: 1.48 }}>
+                Đóng gói toàn bộ Sổ khách hàng ({summary.total || 0} hồ sơ), Nhóm giọng tự lưu, Bảng giá mặc định và Thông tin liên hệ ra 1 tệp <code>.JSON</code> an toàn để dự phòng khi cài lại máy.
+              </p>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <a
+                  href={buildApiUrl('/api/seller/backup/export')}
+                  className="btn-secondary"
+                  style={{ borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
+                >
+                  <Download size={14} />
+                  <span>Tải file Sao lưu (.JSON)</span>
+                </a>
+
+                <button
+                  type="button"
+                  disabled={restoringBackup}
+                  onClick={() => backupFileInputRef.current?.click()}
+                  className="btn-secondary"
+                >
+                  {restoringBackup ? <Loader2 size={14} className="loader" /> : <Upload size={14} />}
+                  <span>{restoringBackup ? 'Đang khôi phục...' : 'Khôi phục từ file Sao lưu'}</span>
+                </button>
+
+                <input
+                  ref={backupFileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  style={{ display: 'none' }}
+                  onChange={handleRestoreSellerBackupFile}
+                />
+              </div>
+
+              {backupMsg && (
+                <div style={{ fontSize: '0.76rem', color: 'var(--cs-success)', fontWeight: 600 }}>
+                  {backupMsg}
+                </div>
+              )}
+              {backupErr && <div className="license-alert-error">{backupErr}</div>}
             </div>
           </div>
-        )}
-      </div>
+
+          {/* CỘT PHẢI: THÔNG TIN NHÀ PHÁT HÀNH & BẢNG GIÁ MẶC ĐỊNH */}
+          <div className="studio-right-panel">
+            <div className="studio-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.72rem' }}>
+              <div className="section-header" style={{ marginBottom: 0 }}>
+                <div className="section-title">
+                  <Headset size={16} style={{ color: 'var(--cs-primary-ink)' }} />
+                  <span>Thông tin Nhà phát hành & Hỗ trợ</span>
+                </div>
+                {contactSaved && (
+                  <span className="readonly-badge" style={{ textTransform: 'none', color: 'var(--cs-success)' }}>
+                    <Check size={11} />
+                    <span>Đã lưu</span>
+                  </span>
+                )}
+              </div>
+
+              <p style={{ fontSize: '0.77rem', color: 'var(--cs-text-muted)', lineHeight: 1.48 }}>
+                Hiển thị trên màn hình nhập Key của khách, Giấy chứng nhận quyền sử dụng và mẫu tin nhắn bàn giao Zalo.
+              </p>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                <div>
+                  <label className="field-label">Tên người cấp / Đơn vị phát hành</label>
+                  <input
+                    type="text"
+                    placeholder="Đỗ Văn Khoa / ChaoStudio"
+                    value={adminName}
+                    onChange={(e) => setAdminName(e.target.value)}
+                    className="control-input"
+                  />
+                </div>
+
+                <div className="responsive-2col" style={{ gap: '0.65rem' }}>
+                  <div>
+                    <label className="field-label">Số điện thoại / Zalo</label>
+                    <input
+                      type="text"
+                      data-no-vn-ime="true"
+                      placeholder="0912.345.678"
+                      value={phoneZalo}
+                      onChange={(e) => setPhoneZalo(e.target.value)}
+                      className="control-input"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="field-label">Email hoặc Website</label>
+                    <input
+                      type="text"
+                      data-no-vn-ime="true"
+                      placeholder="contact@chaostudio.vn"
+                      value={contactLink}
+                      onChange={(e) => setContactLink(e.target.value)}
+                      className="control-input"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '0.5rem',
+                  marginTop: '0.2rem',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={handleOpenSamplePreview}
+                  className="btn-secondary"
+                >
+                  <Eye size={14} />
+                  <span>Xem thử mẫu Chứng nhận</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSaveVendorContact}
+                  disabled={savingContact}
+                  className="btn-generate"
+                  style={{ width: 'auto', minHeight: '38px', padding: '0 1.1rem', fontSize: '0.81rem' }}
+                >
+                  {savingContact ? <Loader2 size={14} className="loader" /> : <Save size={14} />}
+                  <span>Lưu thông tin liên hệ</span>
+                </button>
+              </div>
+            </div>
+
+            {/* KHỐI BẢNG GIÁ MẶC ĐỊNH TỪNG GÓI (APP 1 MÁY & WEB LAN) */}
+            <div className="studio-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+              <div className="section-header" style={{ marginBottom: 0 }}>
+                <div className="section-title">
+                  <DollarSign size={16} style={{ color: 'var(--cs-primary-ink)' }} />
+                  <span>Bảng giá mặc định các gói (VNĐ)</span>
+                </div>
+                {pricingSaved && (
+                  <span className="readonly-badge" style={{ textTransform: 'none', color: 'var(--cs-success)' }}>
+                    <Check size={11} />
+                    <span>Đã lưu giá</span>
+                  </span>
+                )}
+              </div>
+
+              <div
+                className="segmented-tabs"
+                style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}
+              >
+                <button
+                  type="button"
+                  className={`segmented-btn ${pricingScopeTab === 'single_pc' ? 'active' : ''}`}
+                  onClick={() => setPricingScopeTab('single_pc')}
+                >
+                  Bản App 1 Máy
+                </button>
+                <button
+                  type="button"
+                  className={`segmented-btn ${pricingScopeTab === 'lan_server' ? 'active' : ''}`}
+                  onClick={() => setPricingScopeTab('lan_server')}
+                >
+                  Bản Web Mạng LAN
+                </button>
+              </div>
+
+              <div className="responsive-2col" style={{ gap: '0.6rem' }}>
+                {[
+                  ['days_3', 'Ngắn hạn 3 ngày'],
+                  ['trial', 'Dùng thử 7 ngày'],
+                  ['monthly', 'Gói 1 Tháng'],
+                  ['yearly', 'Gói 1 Năm'],
+                  ['lifetime', 'Vĩnh viễn'],
+                  ['custom', 'Tùy chỉnh ngày'],
+                ].map(([planKey, planTitle]) => {
+                  const curVal = Number(pricingDefaults?.[pricingScopeTab]?.[planKey] ?? 0);
+                  return (
+                    <div key={`${pricingScopeTab}-${planKey}`}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.24rem' }}>
+                        <label className="field-label" style={{ marginBottom: 0 }}>
+                          {planTitle}
+                        </label>
+                        <span className="mono" style={{ fontSize: '0.7rem', color: 'var(--cs-success)', fontWeight: 600 }}>
+                          {formatVnd(curVal)}
+                        </span>
+                      </div>
+                      <input
+                        type="number"
+                        min={0}
+                        step={10000}
+                        value={curVal}
+                        onChange={(e) => {
+                          const v = Math.max(0, parseInt(e.target.value || '0', 10));
+                          setPricingDefaults((prev) => ({
+                            ...prev,
+                            [pricingScopeTab]: {
+                              ...(prev?.[pricingScopeTab] || {}),
+                              [planKey]: v,
+                            },
+                          }));
+                        }}
+                        className="control-input mono"
+                        style={{ minHeight: '35px', fontSize: '0.8rem' }}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <span style={{ fontSize: '0.72rem', color: 'var(--cs-text-muted)' }}>
+                  Gói Cơ bản tự động tính bằng 70% mức giá Đầy đủ tính năng ở trên.
+                </span>
+
+                <button
+                  type="button"
+                  onClick={handleSavePricingTable}
+                  disabled={savingPricing}
+                  className="btn-secondary"
+                  style={{ borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
+                >
+                  {savingPricing ? <Loader2 size={14} className="loader" /> : <Save size={14} />}
+                  <span>Lưu bảng giá mặc định</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL XEM TRƯỚC & XUẤT GIẤY CHỨNG NHẬN (2 MẪU SÁNG / TỐI) */}
+      <LicenseCertificateModal
+        open={Boolean(certificateRecord)}
+        record={certificateRecord}
+        vendorInfo={vendorInfoObj}
+        onClose={() => setCertificateRecord(null)}
+      />
     </div>
   );
 }

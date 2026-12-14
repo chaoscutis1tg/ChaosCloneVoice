@@ -21,7 +21,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { ChaoLogo, ChaoMascot, ChaoIcon } from '../components/brand';
-import { apiFetch, buildBrowserLegalAckKey } from '../services/api';
+import { apiFetch, buildBrowserLegalAckKey, resolveDisplayBuildVersion } from '../services/api';
 import { attachGlobalVietnameseIme } from '../utils/vietnameseIme';
 import { useChaoTheme } from '../utils/theme';
 import LegalAndLicenseGate, { LegalTermsScrollModal } from '../components/LegalAndLicenseGate';
@@ -576,10 +576,7 @@ export default function DashboardLayout({ children }) {
                 }}
               />
               <span>
-                ChaoStudio{' '}
-                {(!updateInfo?.is_standalone_exe && !updateInfo?.update_available && updateInfo?.latest_version) ||
-                  buildVersion ||
-                  'v3.4.0'}
+                ChaoStudio {resolveDisplayBuildVersion(updateInfo, buildVersion, 'v3.5.0')}
               </span>
             </span>
             <span>Pastel Fox</span>
@@ -655,12 +652,7 @@ export default function DashboardLayout({ children }) {
                   title={
                     updateInfo?.update_available
                       ? `Đã có phiên bản mới ${updateInfo.latest_version} — Bấm để phần mềm tự động cập nhật ngay (không cần tải lại gói)`
-                      : `Phần mềm đang ở phiên bản mới nhất (${
-                          (!updateInfo?.is_standalone_exe && updateInfo?.latest_version) ||
-                          buildVersion ||
-                          updateInfo?.current_version ||
-                          'v3.4.0'
-                        }) — Nhấn để kiểm tra cập nhật`
+                      : `Phần mềm đang ở phiên bản mới nhất (${resolveDisplayBuildVersion(updateInfo, buildVersion, 'v3.5.0')}) — Nhấn để kiểm tra cập nhật`
                   }
                 >
                   {updateInfo?.update_available ? (
@@ -677,11 +669,7 @@ export default function DashboardLayout({ children }) {
                     <>
                       <CheckCircle2 size={12} />
                       <span>
-                        Latest{' '}
-                        {(!updateInfo?.is_standalone_exe && updateInfo?.latest_version) ||
-                          buildVersion ||
-                          updateInfo?.current_version ||
-                          'v3.3.0'}
+                        Latest {resolveDisplayBuildVersion(updateInfo, buildVersion, 'v3.5.0')}
                       </span>
                     </>
                   )}

@@ -37,7 +37,12 @@ from .audio_analyzer import (
     evaluate_voice_sample_quality,
     extract_golden_reference_segment,
 )
-from .audio_dsp import clean_and_trim_reference, encode_audio_bytes, load_mono_waveform
+from .audio_dsp import (
+    clean_and_trim_reference,
+    encode_audio_bytes,
+    isolate_vocal_from_background_music,
+    load_mono_waveform,
+)
 from .config import (
     APP_VERSION,
     BRAND_NAME,
@@ -54,6 +59,7 @@ from .config import (
     PRODUCTION_WEB_LAN_DIR,
     SAMPLES_DIR,
     SUPPORTED_LANGUAGES,
+    TARGET_LUFS,
     VOICE_STYLE_PRESETS,
     get_deployment_mode,
 )
@@ -94,6 +100,7 @@ from .script_importer import (
 )
 from .text_processor import (
     load_pronunciation_dict,
+    preview_spoken_script_lines,
     save_pronunciation_dict,
     split_long_story_into_chunks,
 )
@@ -155,6 +162,32 @@ class LicenseIssuePayload(BaseModel):
 
 class CustomerPriceUpdatePayload(BaseModel):
     price_vnd: int
+
+
+class CustomerProfileUpdatePayload(BaseModel):
+    customer_name: Optional[str] = None
+    customer_contact: Optional[str] = None
+    customer_note: Optional[str] = None
+
+
+class SellerBackupRestorePayload(BaseModel):
+    backup: Dict
+    merge: bool = True
+
+
+class ResumeJobPayload(BaseModel):
+    only_failed: bool = False
+
+
+class PreviewSpokenPayload(BaseModel):
+    text: str
+    language: str = "vi"
+    normalize_numbers: bool = True
+
+
+class BotConfigUpdatePayload(BaseModel):
+    lan_token_enabled: Optional[bool] = None
+    regenerate_token: bool = False
 
 
 class SellerPricingUpdatePayload(BaseModel):
@@ -634,6 +667,121 @@ def seller_update_customer_price_endpoint(
         "success": True,
         "customers_data": update_customer_order_price(customer_id, payload.price_vnd),
     }
+
+
+@router.patch("/seller/customers/{customer_id}/profile")
+def seller_update_customer_profile_endpoint(
+    customer_id: str,
+    payload: CustomerProfileUpdatePayload,
+    request: Request,
+):
+    _require_local_seller(request)
+    from .seller_crm import update_customer_profile_info
+
+    return {
+        "success": True,
+        "customers_data": update_customer_profile_info(
+            record_id=customer_id,
+            customer_name=payload.customer_name,
+            customer_contact=payload.customer_contact,
+            customer_note=payload.customer_note,
+        ),
+    }
+
+
+@router.get("/seller/backup/export")
+def seller_export_master_backup_endpoint(request: Request):
+    _require_local_seller(request)
+    from .seller_crm import export_seller_master_backup
+
+    raw_bytes, fname = export_seller_master_backup()
+    return Response(
+        content=raw_bytes,
+        media_type="application/json; charset=utf-8",
+        headers={
+            "Cache-Control": "no-cache",
+            "Content-Disposition": f'attachment; filename="{fname}"',
+        },
+    )
+
+
+@router.post("/seller/backup/restore")
+def seller_restore_master_backup_endpoint(
+    payload: SellerBackupRestorePayload,
+    request: Request,
+):
+    _require_local_seller(request)
+    from .seller_crm import restore_seller_master_backup
+
+    restored = restore_seller_master_backup(
+        bundle=payload.backup,
+        merge=bool(payload.merge),
+        all_profiles=voice_engine.load_profiles(),
+    )
+    return {"success": True, **restored}
+
+
+@router.get("/system/bot-monitor")
+def get_system_bot_api_monitor_endpoint(request: Request):
+    from .bot_api import get_bot_api_monitor_snapshot
+
+    client_ip = (request.client.host if request.client else "") or ""
+    is_local = client_ip in ("127.0.0.1", "::1", "localhost", "")
+    snap = get_bot_api_monitor_snapshot()
+    if not is_local and snap.get("config", {}).get("lan_access_token"):
+        # Ẩn chuỗi khóa bí mật nếu người xem đang truy cập từ máy trạm phụ trong mạng LAN
+        tok = str(snap["config"]["lan_access_token"])
+        snap["config"] = {
+            **snap["config"],
+            "lan_access_token": f"{tok[:11]}...{tok[-4:]}" if len(tok) > 15 else "***",
+            "masked_remote": True,
+        }
+    snap["can_edit_config"] = is_local
+    return snap
+
+
+@router.put("/system/bot-config")
+def update_system_bot_api_config_endpoint(
+    payload: BotConfigUpdatePayload,
+    request: Request,
+):
+    client_ip = (request.client.host if request.client else "") or ""
+    if client_ip not in ("127.0.0.1", "::1", "localhost", ""):
+        raise HTTPException(
+            status_code=403,
+            detail="Chỉ máy chủ gốc (localhost) mới được phép thay đổi cài đặt Mã khóa nội bộ LAN.",
+        )
+    from .bot_api import get_bot_api_monitor_snapshot, save_bot_api_config
+
+    save_bot_api_config(
+        lan_token_enabled=payload.lan_token_enabled,
+        regenerate_token=bool(payload.regenerate_token),
+    )
+    return {"success": True, "monitor": get_bot_api_monitor_snapshot()}
+
+
+@router.post("/system/bot-cache/clear")
+def clear_system_bot_api_cache_endpoint(request: Request):
+    client_ip = (request.client.host if request.client else "") or ""
+    if client_ip not in ("127.0.0.1", "::1", "localhost", ""):
+        raise HTTPException(
+            status_code=403,
+            detail="Chỉ máy chủ gốc (localhost) mới được phép xóa bộ nhớ đệm Bot API.",
+        )
+    from .bot_api import clear_bot_tts_cache, get_bot_api_monitor_snapshot
+
+    clear_bot_tts_cache()
+    return {"success": True, "monitor": get_bot_api_monitor_snapshot()}
+
+
+@router.post("/text/preview-spoken")
+def preview_spoken_vietnamese_text_endpoint(payload: PreviewSpokenPayload):
+    require_commercial_access()
+    return preview_spoken_script_lines(
+        raw_text=payload.text,
+        language=payload.language,
+        normalize_numbers=bool(payload.normalize_numbers),
+    )
 
 
 @router.put("/seller/pricing")
@@ -1280,8 +1428,9 @@ def optimize_uploaded_voice_sample(
     file: UploadFile = File(...),
     trim_start_sec: Optional[float] = Form(-1.0),
     trim_end_sec: Optional[float] = Form(-1.0),
+    clean_bgm: Optional[bool] = Form(False),
 ):
-    """Tự động cắt lấy 'Đoạn Mẫu Vàng 6–10 giây' sạch rõ nhất (hoặc cắt thủ công) và chấm điểm Trước -> Sau."""
+    """Tự động cắt lấy 'Đoạn Mẫu Vàng 6–10 giây' sạch rõ nhất (hỗ trợ lọc giảm tạp âm / nhạc nền) và chấm điểm Trước -> Sau."""
     require_commercial_access()
     raw_bytes = file.file.read(MAX_UPLOAD_BYTES + 1)
     if not raw_bytes:
@@ -1295,9 +1444,15 @@ def optimize_uploaded_voice_sample(
         tmp_path = tmp.name
 
     try:
-        mono_24k = load_mono_waveform(tmp_path, target_sr=DEFAULT_SAMPLE_RATE)
-        if len(mono_24k) < int(0.4 * DEFAULT_SAMPLE_RATE):
+        raw_mono_24k = load_mono_waveform(tmp_path, target_sr=DEFAULT_SAMPLE_RATE)
+        if len(raw_mono_24k) < int(0.4 * DEFAULT_SAMPLE_RATE):
             raise HTTPException(status_code=400, detail="File mẫu quá ngắn (dưới 0.4 giây) để tối ưu.")
+        orig_rep_before_clean = evaluate_voice_sample_quality(raw_mono_24k, sr=DEFAULT_SAMPLE_RATE)
+        if clean_bgm:
+            mono_24k = isolate_vocal_from_background_music(tmp_path, target_sr=DEFAULT_SAMPLE_RATE)
+            mono_24k = clean_and_trim_reference(mono_24k, sr=DEFAULT_SAMPLE_RATE, apply_denoise=True)
+        else:
+            mono_24k = raw_mono_24k
         t_start = float(trim_start_sec if trim_start_sec is not None else -1.0)
         t_end = float(trim_end_sec if trim_end_sec is not None else -1.0)
         opt = extract_golden_reference_segment(
@@ -1306,6 +1461,7 @@ def optimize_uploaded_voice_sample(
             trim_start_sec=t_start,
             trim_end_sec=t_end,
         )
+        opt["original_report"] = orig_rep_before_clean
         trimmed_arr = opt["trimmed_wav"]
         wav_buf = io.BytesIO()
         sf.write(wav_buf, trimmed_arr, DEFAULT_SAMPLE_RATE, format="WAV", subtype="PCM_16")
@@ -1314,6 +1470,7 @@ def optimize_uploaded_voice_sample(
         return {
             "success": True,
             "mode": "manual" if is_manual else "auto_golden",
+            "clean_bgm": bool(clean_bgm),
             "start_sec": opt["start_sec"],
             "end_sec": opt["end_sec"],
             "original_duration_sec": opt["original_duration_sec"],
@@ -1776,6 +1933,8 @@ def create_background_job(
     timbre_match: Optional[bool] = Form(True),
     normalize_numbers: Optional[bool] = Form(True),
     normalize_lufs: Optional[bool] = Form(True),
+    target_lufs: Optional[float] = Form(TARGET_LUFS),
+    pause_scale: Optional[float] = Form(1.0),
     voice_fx: Optional[str] = Form("clean"),
     dialogue_gap_sec: Optional[float] = Form(0.38),
     seed: Optional[int] = Form(42),
@@ -1813,6 +1972,8 @@ def create_background_job(
     safe_guidance = max(1.0, min(5.0, float(guidance_scale if guidance_scale is not None else 2.15)))
     safe_cls_temp = max(0.0, min(1.0, float(class_temperature if class_temperature is not None else 0.04)))
     safe_gap = max(0.0, min(5.0, float(dialogue_gap_sec if dialogue_gap_sec is not None else 0.38)))
+    safe_target_lufs = max(-24.0, min(-11.0, float(target_lufs if target_lufs is not None else TARGET_LUFS)))
+    safe_pause_scale = max(0.45, min(2.2, float(pause_scale if pause_scale is not None else 1.0)))
 
     job = job_manager.create_job(
         raw_text=filtered_text,
@@ -1830,6 +1991,8 @@ def create_background_job(
         timbre_match=True if timbre_match is None else bool(timbre_match),
         normalize_numbers=True if normalize_numbers is None else bool(normalize_numbers),
         normalize_lufs=True if normalize_lufs is None else bool(normalize_lufs),
+        target_lufs=safe_target_lufs,
+        pause_scale=safe_pause_scale,
         voice_fx=voice_fx or "clean",
         dialogue_gap_sec=safe_gap,
         seed=seed if seed is not None else 42,
@@ -1864,6 +2027,16 @@ def delete_background_job(job_id: str):
 def cancel_background_job(job_id: str):
     require_commercial_access()
     return {"job": job_manager.cancel_job(job_id)}
+
+
+@router.post("/jobs/{job_id}/resume")
+def resume_background_job(
+    job_id: str,
+    payload: Optional[ResumeJobPayload] = Body(default=None),
+):
+    require_commercial_access()
+    only_failed = bool(payload.only_failed) if payload else False
+    return {"job": job_manager.resume_job(job_id, only_failed=only_failed)}
 
 
 @router.get("/jobs/{job_id}/items/{item_index}/audio")
@@ -2276,6 +2449,8 @@ def clone_voice_endpoint(
     timbre_match: Optional[bool] = Form(True),
     normalize_numbers: Optional[bool] = Form(True),
     normalize_lufs: Optional[bool] = Form(True),
+    target_lufs: Optional[float] = Form(TARGET_LUFS),
+    pause_scale: Optional[float] = Form(1.0),
     voice_fx: Optional[str] = Form("clean"),
     output_format: Optional[str] = Form("wav"),
     seed: Optional[int] = Form(42),

@@ -23,7 +23,7 @@ import {
   Radio,
 } from 'lucide-react';
 import { ChaoIcon } from './brand';
-import { VOICE_FX_OPTIONS } from '../services/api';
+import { PAUSE_SCALE_OPTIONS, PLATFORM_LUFS_OPTIONS, VOICE_FX_OPTIONS } from '../services/api';
 
 const SMART_PRESETS = [
   {
@@ -91,6 +91,10 @@ export default function TuningPanel({
   setDenoise,
   normalizeLufs,
   setNormalizeLufs,
+  targetLufs = -16,
+  setTargetLufs,
+  pauseScale = 1.0,
+  setPauseScale,
   voiceFx,
   setVoiceFx,
   seedLocked,
@@ -123,7 +127,7 @@ export default function TuningPanel({
 
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
           <span className="cs-collapsible-summary">
-            {activePresetTitle} • {speed.toFixed(2)}x • {activeFxShort}
+            {activePresetTitle} • {speed.toFixed(2)}x • {normalizeLufs ? `${targetLufs} LUFS` : activeFxShort}
           </span>
           {isOpen ? (
             <ChevronUp size={16} style={{ color: 'var(--cs-text-muted)' }} />
@@ -199,7 +203,7 @@ export default function TuningPanel({
             </div>
           </div>
 
-          {/* Hiệu ứng Không gian Giọng */}
+          {/* Hiệu ứng Không gian Giọng, Chuẩn Âm lượng LUFS & Độ dài nhịp nghỉ */}
           <div>
             <label className="field-label" style={{ display: 'flex', alignItems: 'center', gap: '0.38rem' }}>
               <Radio size={13} style={{ color: 'var(--cs-primary-ink)' }} />
@@ -217,6 +221,52 @@ export default function TuningPanel({
                 </option>
               ))}
             </select>
+          </div>
+
+          <div className="responsive-2col" style={{ gap: '0.7rem' }}>
+            <div>
+              <label className="field-label" style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                <Volume2 size={13} style={{ color: 'var(--cs-primary-ink)' }} />
+                <span>Chuẩn âm lượng nền tảng</span>
+              </label>
+              <select
+                value={normalizeLufs ? String(targetLufs) : 'off'}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === 'off') {
+                    setNormalizeLufs(false);
+                  } else {
+                    setNormalizeLufs(true);
+                    setTargetLufs?.(Number(val));
+                  }
+                }}
+                className="control-select"
+                style={{ fontSize: '0.82rem' }}
+              >
+                {PLATFORM_LUFS_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={String(opt.value)}>
+                    {opt.label}
+                  </option>
+                ))}
+                <option value="off">Giữ biên độ thô (Tắt cân bằng LUFS)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="field-label">Độ dài nhịp nghỉ dấu câu</label>
+              <select
+                value={String(pauseScale)}
+                onChange={(e) => setPauseScale?.(parseFloat(e.target.value))}
+                className="control-select"
+                style={{ fontSize: '0.82rem' }}
+              >
+                {PAUSE_SCALE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={String(opt.value)}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           {/* Nút mở Ngăn Tùy chỉnh sâu */}

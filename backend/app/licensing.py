@@ -67,7 +67,7 @@ SIGNATURE_DOMAIN = b"ChaoStudio-Commercial-License-RSA2048-SHA256:"
 LEGAL_TERMS_VERSION = "2026.2"
 
 PLAN_LABELS = {
-    "demo": "Key Demo Chốt Khách (24 giờ)",
+    "demo": "Gói Trải nghiệm (24 giờ)",
     "days_3": "Gói 3 Ngày",
     "trial": "Gói Dùng thử (7 ngày)",
     "monthly": "Gói 1 Tháng",
@@ -101,8 +101,8 @@ SCOPE_LABELS = {
 }
 
 TIER_LABELS = {
-    "vip": "Gói VIP (Full tính năng)",
-    "basic": "Gói Cơ Bản",
+    "vip": "Đầy đủ tính năng",
+    "basic": "Gói Cơ bản",
 }
 
 KEY_PREFIX_BY_SCOPE = {

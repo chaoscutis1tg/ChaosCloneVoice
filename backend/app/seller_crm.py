@@ -307,6 +307,12 @@ def list_seller_customers() -> Dict:
     month_rev = 0
     today_rev = 0
     paid_orders = 0
+    month_orders = 0
+    today_orders = 0
+    app_rev = 0
+    web_rev = 0
+    app_customers = 0
+    web_customers = 0
 
     enriched = []
     for r in raw_list:
@@ -314,9 +320,15 @@ def list_seller_customers() -> Dict:
         item.setdefault("tier", "vip")
         item.setdefault(
             "tier_label",
-            "Gói Cơ Bản" if item["tier"] == "basic" else "Gói VIP (Full tính năng)",
+            "Gói Cơ bản" if item["tier"] == "basic" else "Đầy đủ tính năng",
         )
         item.setdefault("price_vnd", 0)
+        is_web_scope = str(item.get("scope") or "").lower() == "lan_server"
+        if is_web_scope:
+            web_customers += 1
+        else:
+            app_customers += 1
+
         orders = list(item.get("order_history") or [])
         if not orders and int(item.get("price_vnd") or 0) > 0:
             orders = [
@@ -327,6 +339,11 @@ def list_seller_customers() -> Dict:
             ]
         cust_cum = sum(max(0, int(o.get("price_vnd") or 0)) for o in orders)
         item["cumulative_revenue_vnd"] = cust_cum
+        if is_web_scope:
+            web_rev += cust_cum
+        else:
+            app_rev += cust_cum
+
         for o in orders:
             p_val = max(0, int(o.get("price_vnd") or 0))
             if p_val <= 0:
@@ -338,8 +355,10 @@ def list_seller_customers() -> Dict:
                 lt = time.localtime(o_ts)
                 if time.strftime("%Y-%m", lt) == cur_ym:
                     month_rev += p_val
+                    month_orders += 1
                 if time.strftime("%Y-%m-%d", lt) == cur_ymd:
                     today_rev += p_val
+                    today_orders += 1
         enriched.append(item)
 
     summary = {
@@ -351,7 +370,14 @@ def list_seller_customers() -> Dict:
         "month_revenue_vnd": month_rev,
         "today_revenue_vnd": today_rev,
         "paid_orders_count": paid_orders,
+        "month_orders_count": month_orders,
+        "today_orders_count": today_orders,
+        "app_revenue_vnd": app_rev,
+        "web_revenue_vnd": web_rev,
+        "app_customers_count": app_customers,
+        "web_customers_count": web_customers,
         "current_month_label": time.strftime("%m/%Y", time.localtime(now_ts)),
+        "current_day_label": time.strftime("%d/%m/%Y", time.localtime(now_ts)),
     }
     return {
         "customers": enriched,
@@ -563,7 +589,7 @@ def get_all_voice_combos(all_profiles: Dict) -> List[Dict]:
         },
         {
             "id": "builtin_vip_all",
-            "name": "Gói VIP Full Kho",
+            "name": "Toàn bộ kho giọng",
             "voices": all_names,
             "builtin": True,
         },
@@ -621,4 +647,120 @@ def delete_custom_voice_combo(combo_id: str, all_profiles: Dict) -> List[Dict]:
         next_list = [x for x in saved if str(x.get("id")) != clean_id]
         _save_json_list_unlocked(SELLER_COMBOS_FILE, next_list)
     return get_all_voice_combos(all_profiles)
+
+
+def update_customer_profile_info(
+    record_id: str,
+    customer_name: Optional[str] = None,
+    customer_contact: Optional[str] = None,
+    customer_note: Optional[str] = None,
+) -> Dict:
+    """Sửa trực tiếp Tên khách, SĐT/Zalo và Ghi chú trên Sổ Khách Hàng mà không cần cấp lại Key mới."""
+    clean_id = (record_id or "").strip()
+    with _CRM_LOCK:
+        records = _load_json_list_unlocked(SELLER_CUSTOMERS_FILE)
+        found = False
+        for rec in records:
+            if str(rec.get("id")) == clean_id:
+                found = True
+                if customer_name is not None:
+                    nm = re.sub(r"\s+", " ", customer_name.strip())[:80]
+                    if nm:
+                        rec["customer_name"] = nm
+                if customer_contact is not None:
+                    rec["customer_contact"] = customer_contact.strip()[:120]
+                if customer_note is not None:
+                    rec["customer_note"] = customer_note.strip()[:200]
+                break
+        if not found:
+            raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ khách hàng cần chỉnh sửa.")
+        _save_json_list_unlocked(SELLER_CUSTOMERS_FILE, records)
+    return list_seller_customers()
+
+
+def export_seller_master_backup() -> Tuple[bytes, str]:
+    """Đóng gói toàn bộ Sổ Khách Hàng, Nhóm Giọng tự lưu, Bảng Giá & Liên hệ Admin ra 1 file JSON dự phòng."""
+    from .licensing import get_vendor_contact
+
+    with _CRM_LOCK:
+        customers = _load_json_list_unlocked(SELLER_CUSTOMERS_FILE)
+        custom_combos = _load_json_list_unlocked(SELLER_COMBOS_FILE)
+        pricing = get_seller_pricing()
+        contact = get_vendor_contact()
+
+    bundle = {
+        "schema": "chaostudio_seller_backup_v1",
+        "exported_at": int(time.time()),
+        "exported_date_vn": time.strftime("%d/%m/%Y %H:%M:%S"),
+        "customers_count": len(customers),
+        "customers": customers,
+        "custom_combos": custom_combos,
+        "pricing_defaults": pricing,
+        "vendor_contact": contact,
+    }
+    raw_bytes = json.dumps(bundle, ensure_ascii=False, indent=2).encode("utf-8")
+    fname = f"ChaoStudio_SaoLuuQuanTri_{time.strftime('%Y%m%d_%H%M')}.json"
+    return raw_bytes, fname
+
+
+def restore_seller_master_backup(bundle: Dict, merge: bool = True, all_profiles: Optional[Dict] = None) -> Dict:
+    """Khôi phục an toàn Sổ Khách Hàng, Nhóm Giọng, Bảng Giá & Liên hệ Admin từ file JSON dự phòng."""
+    from .licensing import get_vendor_contact, save_vendor_contact
+
+    if not isinstance(bundle, dict) or bundle.get("schema") != "chaostudio_seller_backup_v1":
+        raise HTTPException(
+            status_code=400,
+            detail="Tệp sao lưu không đúng định dạng quản trị ChaoStudio (chaostudio_seller_backup_v1).",
+        )
+
+    in_customers = [c for c in (bundle.get("customers") or []) if isinstance(c, dict) and c.get("id") and c.get("hwid")]
+    in_combos = [cb for cb in (bundle.get("custom_combos") or []) if isinstance(cb, dict) and cb.get("name")]
+    in_pricing = bundle.get("pricing_defaults")
+    in_contact = bundle.get("vendor_contact")
+
+    with _CRM_LOCK:
+        if merge:
+            cur_customers = _load_json_list_unlocked(SELLER_CUSTOMERS_FILE)
+            by_id = {str(c["id"]): c for c in cur_customers if c.get("id")}
+            for inc in in_customers:
+                cid = str(inc["id"])
+                if cid not in by_id or int(inc.get("issued_at") or 0) >= int(by_id[cid].get("issued_at") or 0):
+                    by_id[cid] = inc
+            merged_customers = sorted(by_id.values(), key=lambda x: int(x.get("issued_at") or 0), reverse=True)[:500]
+            _save_json_list_unlocked(SELLER_CUSTOMERS_FILE, merged_customers)
+
+            cur_combos = _load_json_list_unlocked(SELLER_COMBOS_FILE)
+            cb_by_name = {str(x.get("name", "")).lower(): x for x in cur_combos if x.get("name")}
+            for inc_cb in in_combos:
+                k_low = str(inc_cb.get("name", "")).lower()
+                if k_low:
+                    cb_by_name[k_low] = {
+                        "id": str(inc_cb.get("id") or f"custom_{uuid.uuid4().hex[:8]}"),
+                        "name": str(inc_cb["name"])[:50],
+                        "voices": list(inc_cb.get("voices") or []),
+                    }
+            _save_json_list_unlocked(SELLER_COMBOS_FILE, list(cb_by_name.values()))
+        else:
+            _save_json_list_unlocked(SELLER_CUSTOMERS_FILE, in_customers[:500])
+            _save_json_list_unlocked(SELLER_COMBOS_FILE, in_combos[:100])
+
+    if isinstance(in_pricing, dict):
+        save_seller_pricing(in_pricing)
+
+    if isinstance(in_contact, dict) and (in_contact.get("admin_name") or in_contact.get("phone_zalo")):
+        save_vendor_contact(
+            admin_name=str(in_contact.get("admin_name") or "Admin ChaoStudio"),
+            phone_zalo=str(in_contact.get("phone_zalo") or ""),
+            contact_link=str(in_contact.get("contact_link") or ""),
+            support_note=str(in_contact.get("support_note") or ""),
+        )
+
+    profs = all_profiles if isinstance(all_profiles, dict) else {}
+    return {
+        "customers_data": list_seller_customers(),
+        "pricing_defaults": get_seller_pricing(),
+        "vendor_contact": get_vendor_contact(),
+        "voice_combos": get_all_voice_combos(profs) if profs else [],
+        "restored_customers_count": len(in_customers),
+    }
 

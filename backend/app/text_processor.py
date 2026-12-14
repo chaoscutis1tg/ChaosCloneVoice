@@ -183,18 +183,95 @@ _VIET_DIACRITIC_UPPER_RE = re.compile(
 _ABBREVIATION_MAP = [
     (re.compile(r"\bTP\s*\.\s*HCM\b", re.IGNORECASE), "Thành phố Hồ Chí Minh"),
     (re.compile(r"\bTPHCM\b", re.IGNORECASE), "Thành phố Hồ Chí Minh"),
+    (re.compile(r"\bPGS\s*\.\s*TS\b", re.IGNORECASE), "Phó giáo sư Tiến sĩ"),
+    (re.compile(r"\bGS\s*\.\s*TS\b", re.IGNORECASE), "Giáo sư Tiến sĩ"),
+    (re.compile(r"\bThS\.", re.UNICODE), "Thạc sĩ "),
+    (re.compile(r"\bTS\.", re.UNICODE), "Tiến sĩ "),
+    (re.compile(r"\bBS\.", re.UNICODE), "Bác sĩ "),
+    (re.compile(r"\bGS\.", re.UNICODE), "Giáo sư "),
+    (re.compile(r"\bQ\s*\.\s*(\d{1,2})\b"), r"Quận \1"),
+    (re.compile(r"\bP\s*\.\s*(\d{1,2})\b"), r"Phường \1"),
+    (re.compile(r"\bTP\s*\.\s*(?=[A-ZÀ-Ỹ])"), "Thành phố "),
+    (re.compile(r"\bTT\s*\.\s*(?=[A-ZÀ-Ỹ])"), "Thị trấn "),
     (re.compile(r"\bUBND\b"), "Ủy ban nhân dân"),
     (re.compile(r"\bHĐND\b"), "Hội đồng nhân dân"),
     (re.compile(r"\bBHYT\b"), "Bảo hiểm y tế"),
     (re.compile(r"\bBHXH\b"), "Bảo hiểm xã hội"),
     (re.compile(r"\bTHPT\b"), "Trung học phổ thông"),
     (re.compile(r"\bTHCS\b"), "Trung học cơ sở"),
+    (re.compile(r"\bBĐS\b"), "Bất động sản"),
+    (re.compile(r"\bMXH\b"), "Mạng xã hội"),
+    (re.compile(r"\bNXB\b"), "Nhà xuất bản"),
+    (re.compile(r"\bTW\b"), "Trung ương"),
+    (re.compile(r"\bv\.v\.{0,3}", re.IGNORECASE), "vân vân"),
     (re.compile(r"\bVNĐ\b", re.IGNORECASE), "đồng"),
     (re.compile(r"\bVND\b"), "đồng"),
+    (re.compile(r"\bUSD\b"), "đô la"),
     (re.compile(r"\bko\b", re.IGNORECASE), "không"),
     (re.compile(r"\bk0\b", re.IGNORECASE), "không"),
     (re.compile(r"\bđc\b", re.IGNORECASE), "được"),
 ]
+
+_ROMAN_VALUES = {"I": 1, "V": 5, "X": 10, "L": 50}
+_ROMAN_CONTEXT_RE = re.compile(
+    r"\b(chương|phần|tập|mục|điều|khoản|thế\s+kỷ|quý|cấp|loại|hạng|lần\s+thứ|thứ|vành\s+đai)\s+"
+    r"(XXXIX|XXXVIII|XXXVII|XXXVI|XXXV|XXXIV|XXXIII|XXXII|XXXI|XXX|"
+    r"XXIX|XXVIII|XXVII|XXVI|XXV|XXIV|XXIII|XXII|XXI|XX|"
+    r"XIX|XVIII|XVII|XVI|XV|XIV|XIII|XII|XI|X|"
+    r"IX|VIII|VII|VI|V|IV|III|II|I)\b",
+    flags=re.IGNORECASE | re.UNICODE,
+)
+
+
+def _roman_to_int(roman: str) -> int:
+    s = (roman or "").strip().upper()
+    total = 0
+    prev = 0
+    for ch in reversed(s):
+        val = _ROMAN_VALUES.get(ch, 0)
+        if val < prev:
+            total -= val
+        else:
+            total += val
+            prev = val
+    return total
+
+
+def _expand_vietnamese_roman_numerals(text: str) -> str:
+    """Đọc chuẩn chữ số La Mã đi sau danh từ phân mục Tiếng Việt (VD: 'Chương IV' -> 'Chương bốn', 'Thế kỷ XXI' -> 'Thế kỷ hai mươi mốt')."""
+    def _repl(m: re.Match) -> str:
+        prefix = m.group(1)
+        val = _roman_to_int(m.group(2))
+        if 1 <= val <= 39:
+            return f"{prefix} {int_to_vietnamese(val)}"
+        return m.group(0)
+
+    return _ROMAN_CONTEXT_RE.sub(_repl, text)
+
+
+def _read_digits_individually_vi(digits_str: str) -> str:
+    return " ".join(_DIGITS_VI[int(ch)] for ch in digits_str if ch.isdigit())
+
+
+def _expand_vietnamese_phone_numbers(text: str) -> str:
+    """Đọc số điện thoại Việt Nam theo từng chữ số tự nhiên thay vì đọc nhầm thành hàng trăm triệu."""
+    # Dạng có dấu chấm/gạch/cách như 0988.123.456 hoặc 0912 345 678
+    def _repl_grouped_phone(m: re.Match) -> str:
+        g1, g2, g3 = m.group(1), m.group(2), m.group(3)
+        return f"{_read_digits_individually_vi(g1)}, {_read_digits_individually_vi(g2)}, {_read_digits_individually_vi(g3)}"
+
+    text = re.sub(
+        r"\b(0[235789]\d{1,2})[.\-\s](\d{3,4})[.\-\s](\d{3,4})\b",
+        _repl_grouped_phone,
+        text,
+    )
+    # Dạng viết liền 10 chữ số di động VN (03x, 05x, 07x, 08x, 09x)
+    text = re.sub(
+        r"\b(0[35789]\d{2})(\d{3})(\d{3})\b",
+        _repl_grouped_phone,
+        text,
+    )
+    return text
 
 _DIGITS_VI = ["không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"]
 
@@ -264,10 +341,39 @@ def int_to_vietnamese(n: int) -> str:
 
 
 def expand_vietnamese_numbers_and_symbols(text: str) -> str:
-    """Mở rộng ngày tháng, giờ phút, tiền tệ, phần trăm và con số sang lời đọc tự nhiên."""
+    """Mở rộng ngày tháng, giờ phút, số điện thoại, số La Mã, đơn vị đo, tiền tệ, phần trăm và con số sang lời đọc tự nhiên."""
+    # 0. Chữ số La Mã theo ngữ cảnh Tiếng Việt & Số điện thoại di động (xử lý trước khi đọc số hàng triệu)
+    text = _expand_vietnamese_roman_numerals(text)
+    text = _expand_vietnamese_phone_numbers(text)
+
     # 1. Từ viết tắt phổ biến
     for regex, replacement in _ABBREVIATION_MAP:
         text = regex.sub(replacement, text)
+
+    # 1b. Ký hiệu tiền tệ đô la viết trước số ($50 -> 50 đô la)
+    text = re.sub(r"\$\s*(\d+(?:[.,]\d+)?)\b", r"\1 đô la", text)
+
+    # 1c. Đơn vị đo lường thông dụng đi kèm con số
+    _unit_rules = [
+        (r"(\d)\s*km/h\b", r"\1 ki lô mét trên giờ"),
+        (r"(\d)\s*m/s\b", r"\1 mét trên giây"),
+        (r"(\d)\s*(?:km2|km²)\b", r"\1 ki lô mét vuông"),
+        (r"(\d)\s*(?:m2|m²)\b", r"\1 mét vuông"),
+        (r"(\d)\s*(?:m3|m³)\b", r"\1 mét khối"),
+        (r"(\d)\s*°\s*C\b", r"\1 độ xê"),
+        (r"(\d)\s*kHz\b", r"\1 ki lô héc"),
+        (r"(\d)\s*Hz\b", r"\1 héc"),
+        (r"(\d)\s*GB\b", r"\1 ghi ga bai"),
+        (r"(\d)\s*MB\b", r"\1 mê ga bai"),
+        (r"(\d)\s*kg\b", r"\1 ki lô gam"),
+        (r"(\d)\s*mg\b", r"\1 mi li gam"),
+        (r"(\d)\s*km\b", r"\1 ki lô mét"),
+        (r"(\d)\s*cm\b", r"\1 xen ti mét"),
+        (r"(\d)\s*mm\b", r"\1 mi li mét"),
+        (r"(\d)\s*tr\b", r"\1 triệu"),
+    ]
+    for u_pat, u_rep in _unit_rules:
+        text = re.sub(u_pat, u_rep, text, flags=re.IGNORECASE)
 
     # 2. Ngày đầy đủ dd/mm/yyyy hoặc dd-mm-yyyy (tránh lặp chữ "ngày ngày" nếu trước đó đã có chữ "ngày")
     def _repl_full_date(m: re.Match) -> str:
@@ -306,6 +412,9 @@ def expand_vietnamese_numbers_and_symbols(text: str) -> str:
         return f"{int_to_vietnamese(hr)} giờ"
 
     text = re.sub(r"\b(\d{1,2})[hg](\d{1,2})?\b", _repl_time, text, flags=re.IGNORECASE)
+
+    # 4b. Khoảng giá trị số (VD: 10-15 ngày, 2020 - 2026 -> 10 đến 15 ngày) sau khi đã xử lý xong ngày dd-mm-yyyy
+    text = re.sub(r"\b(\d{1,4})\s*[–-]\s*(\d{1,4})\b", r"\1 đến \2", text)
 
     # 5. Tiền tệ viết gọn (VD: 150k -> một trăm năm mươi nghìn, 500.000đ -> năm trăm nghìn đồng)
     text = re.sub(
@@ -503,7 +612,12 @@ def sanitize_vietnamese_text(
     return merged
 
 
-def _split_text_clauses_by_emotion(text_piece: str, emo_cfg: Dict, tremor_flag: bool) -> List[Dict]:
+def _split_text_clauses_by_emotion(
+    text_piece: str,
+    emo_cfg: Dict,
+    tremor_flag: bool,
+    pause_scale: float = 1.0,
+) -> List[Dict]:
     """
     Tách một đoạn văn bản thành các vế câu cảm xúc kèm khoảng nghỉ chính xác theo dấu câu (`…`, `.`, `!`, `?`, `,`).
     """
@@ -511,6 +625,7 @@ def _split_text_clauses_by_emotion(text_piece: str, emo_cfg: Dict, tremor_flag: 
     if not piece:
         return []
 
+    p_mul = max(0.45, min(2.2, float(pause_scale or 1.0)))
     comma_split_min_len = 40 if emo_cfg.get("tremor") or emo_cfg.get("speed_mul", 1.0) < 0.95 else 68
     events: List[Dict] = []
     buf: List[str] = []
@@ -539,26 +654,26 @@ def _split_text_clauses_by_emotion(text_piece: str, emo_cfg: Dict, tremor_flag: 
             if clause:
                 events.append({"type": "speech", "text": clause, "tremor": tremor_flag})
                 if emo_cfg.get("auto_sniffle"):
-                    events.append({"type": "pause", "duration": 0.16})
+                    events.append({"type": "pause", "duration": round(0.16 * p_mul, 3)})
                     events.append({"type": "sniffle", "duration": 0.25})
-                    events.append({"type": "pause", "duration": round(emo_cfg["ellipsis_pause"] * 0.55, 3)})
+                    events.append({"type": "pause", "duration": round(emo_cfg["ellipsis_pause"] * 0.55 * p_mul, 3)})
                 else:
-                    events.append({"type": "pause", "duration": emo_cfg["ellipsis_pause"]})
+                    events.append({"type": "pause", "duration": round(emo_cfg["ellipsis_pause"] * p_mul, 3)})
             buf = []
         elif ch in ("!", "?", "！", "？") and vis_len >= 4:
             clause = "".join(buf).strip()
             events.append({"type": "speech", "text": clause, "tremor": tremor_flag})
-            events.append({"type": "pause", "duration": emo_cfg["exclaim_pause"]})
+            events.append({"type": "pause", "duration": round(emo_cfg["exclaim_pause"] * p_mul, 3)})
             buf = []
         elif ch in (".", ";", "。", "；") and vis_len >= 5:
             clause = "".join(buf).strip()
             events.append({"type": "speech", "text": clause, "tremor": tremor_flag})
-            events.append({"type": "pause", "duration": emo_cfg["period_pause"]})
+            events.append({"type": "pause", "duration": round(emo_cfg["period_pause"] * p_mul, 3)})
             buf = []
         elif ch in (",", "，", "、") and vis_len >= (22 if ch in ("，", "、") else comma_split_min_len):
             clause = "".join(buf).strip()
             events.append({"type": "speech", "text": clause, "tremor": tremor_flag})
-            events.append({"type": "pause", "duration": emo_cfg["comma_pause"]})
+            events.append({"type": "pause", "duration": round(emo_cfg["comma_pause"] * p_mul, 3)})
             buf = []
 
         i += 1
@@ -578,6 +693,7 @@ def parse_emotional_script_segments(
     emotion: str = "normal",
     normalize_numbers: bool = True,
     language: str = "vi",
+    pause_scale: float = 1.0,
 ) -> List[Dict]:
     """
     Phân tách kịch bản (Tiếng Việt / Anh / Trung / Nhật) thành chuỗi sự kiện âm thanh có kiểm soát nhịp chính xác:
@@ -607,7 +723,7 @@ def parse_emotional_script_segments(
         if m.start() > last_pos:
             chunk = sanitized[last_pos : m.start()].strip()
             if chunk:
-                sub_ev = _split_text_clauses_by_emotion(chunk, emo_cfg, next_clause_tremor)
+                sub_ev = _split_text_clauses_by_emotion(chunk, emo_cfg, next_clause_tremor, pause_scale=pause_scale)
                 raw_events.extend(sub_ev)
                 next_clause_tremor = default_tremor
 
@@ -630,7 +746,9 @@ def parse_emotional_script_segments(
     if last_pos < len(sanitized):
         rem_chunk = sanitized[last_pos:].strip()
         if rem_chunk:
-            raw_events.extend(_split_text_clauses_by_emotion(rem_chunk, emo_cfg, next_clause_tremor))
+            raw_events.extend(
+                _split_text_clauses_by_emotion(rem_chunk, emo_cfg, next_clause_tremor, pause_scale=pause_scale)
+            )
 
     # Gộp các câu chỉ chứa duy nhất thẻ `[sigh]` / `[laughter]` (không có chữ) vào câu liền kề
     merged_speech: List[Dict] = []
@@ -1047,3 +1165,68 @@ def split_long_story_into_chunks(raw_text: str, max_chars: int = 240) -> List[st
             chunks.append(cur)
 
     return [c for c in chunks if re.search(r"[^\W_]", c, flags=re.UNICODE) or "[" in c]
+
+
+def preview_spoken_script_lines(
+    raw_text: str,
+    language: str = "vi",
+    normalize_numbers: bool = True,
+) -> Dict:
+    """
+    Xem trước văn bản thực tế AI sẽ phát âm theo từng dòng (sau khi áp dụng Từ điển phát âm riêng,
+    đọc số nguyên/thập phân, ngày giờ, tiền tệ, số điện thoại, số La Mã, đơn vị đo và từ viết tắt).
+    """
+    if not raw_text or not raw_text.strip():
+        return {"lines": [], "total_lines": 0, "changed_count": 0}
+
+    lang_code = (language or "vi").strip().lower()
+    items_out: List[Dict] = []
+    changed_count = 0
+
+    if is_srt_formatted_text(raw_text):
+        source_rows = [c["text"] for c in parse_srt_subtitles(raw_text)]
+    else:
+        source_rows = [ln.strip() for ln in raw_text.splitlines() if ln.strip()]
+
+    speaker_tag_re = re.compile(r"^\s*\[([^\[\]\n]{1,70})\]\s*[:：]\s*(.+)$")
+    for idx, row in enumerate(source_rows[:120]):
+        speaker = ""
+        body = row
+        m_sp = speaker_tag_re.match(row)
+        if m_sp:
+            speaker = m_sp.group(1).strip()
+            body = m_sp.group(2).strip()
+
+        spoken = sanitize_vietnamese_text(
+            body,
+            normalize_numbers=(normalize_numbers and lang_code == "vi"),
+            preserve_control_tags=False,
+            language=lang_code,
+        )
+        # Hiển thị thân thiện các thẻ diễn xuất phổ biến trong bản xem trước
+        spoken_friendly = (
+            spoken.replace("[sigh]", "[thở dài]")
+            .replace("[laughter]", "[cười]")
+            .replace("[gasp]", "[ngạc nhiên]")
+            .replace("[groan]", "[hừ giọng]")
+        )
+        norm_orig = re.sub(r"\s+", " ", body).strip().rstrip(".!?…")
+        norm_spok = re.sub(r"\s+", " ", spoken_friendly).strip().rstrip(".!?…")
+        is_changed = norm_orig.lower() != norm_spok.lower()
+        if is_changed:
+            changed_count += 1
+        items_out.append(
+            {
+                "index": idx + 1,
+                "speaker": speaker,
+                "original": body,
+                "spoken": spoken_friendly,
+                "changed": is_changed,
+            }
+        )
+
+    return {
+        "lines": items_out,
+        "total_lines": len(items_out),
+        "changed_count": changed_count,
+    }

@@ -39,6 +39,8 @@ import {
   Globe,
   Layers,
   Plus,
+  Eye,
+  RotateCcw,
 } from 'lucide-react';
 
 import { ChaoMascot, ChaoIcon } from '../components/brand';
@@ -133,6 +135,8 @@ export default function VoiceStudio() {
   const [timbreMatch, setTimbreMatch] = useState(initialPrefs.timbreMatch ?? true);
   const [normalizeNumbers, setNormalizeNumbers] = useState(initialPrefs.normalizeNumbers ?? true);
   const [normalizeLufs, setNormalizeLufs] = useState(initialPrefs.normalizeLufs ?? true);
+  const [targetLufs, setTargetLufs] = useState(initialPrefs.targetLufs ?? -16);
+  const [pauseScale, setPauseScale] = useState(initialPrefs.pauseScale ?? 1.0);
   const [voiceFx, setVoiceFx] = useState(initialPrefs.defaultVoiceFx || 'clean');
   const [denoise, setDenoise] = useState(initialPrefs.denoise ?? true);
   const [seedLocked, setSeedLocked] = useState(initialPrefs.seedLocked ?? true);
@@ -156,6 +160,9 @@ export default function VoiceStudio() {
   const [savingDraft, setSavingDraft] = useState(false);
   const [scanReport, setScanReport] = useState(null);
   const [isScanningText, setIsScanningText] = useState(false);
+  const [spokenPreview, setSpokenPreview] = useState(null);
+  const [isPreviewingSpoken, setIsPreviewingSpoken] = useState(false);
+  const [isResumingJob, setIsResumingJob] = useState(false);
   const [singleTakesSession, setSingleTakesSession] = useState(null);
   const [isGeneratingSingleTakes, setIsGeneratingSingleTakes] = useState(false);
   const [applyingSingleTakeIdx, setApplyingSingleTakeIdx] = useState(-1);
@@ -308,6 +315,8 @@ export default function VoiceStudio() {
     if (typeof params.timbre_match === 'boolean') setTimbreMatch(params.timbre_match);
     if (typeof params.normalize_numbers === 'boolean') setNormalizeNumbers(params.normalize_numbers);
     if (typeof params.normalize_lufs === 'boolean') setNormalizeLufs(params.normalize_lufs);
+    if (typeof params.target_lufs === 'number') setTargetLufs(params.target_lufs);
+    if (typeof params.pause_scale === 'number') setPauseScale(params.pause_scale);
     if (params.voice_fx) setVoiceFx(params.voice_fx);
     if (typeof params.dialogue_gap_sec === 'number') setDialogueGapSec(params.dialogue_gap_sec);
     if (typeof params.denoise === 'boolean') setDenoise(params.denoise);
@@ -1098,6 +1107,57 @@ export default function VoiceStudio() {
     }
   };
 
+  const handlePreviewSpokenScript = async () => {
+    if (!text.trim() || isPreviewingSpoken) return;
+    if (spokenPreview) {
+      setSpokenPreview(null);
+      return;
+    }
+    setIsPreviewingSpoken(true);
+    setStudioNotice('');
+    try {
+      const res = await apiFetch('/api/text/preview-spoken', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text,
+          language,
+          normalize_numbers: normalizeNumbers,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Không thể xem trước văn bản đọc.');
+      setSpokenPreview(data);
+    } catch (err) {
+      setStudioNotice(err.message || 'Lỗi khi tạo bản xem trước văn bản đọc.');
+    } finally {
+      setIsPreviewingSpoken(false);
+    }
+  };
+
+  const handleResumeIncompleteJob = async (onlyFailed = false) => {
+    if (!currentJob?.job_id || isResumingJob || isJobRunning) return;
+    setIsResumingJob(true);
+    setStudioNotice('');
+    try {
+      const res = await apiFetch(`/api/jobs/${currentJob.job_id}/resume`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ only_failed: Boolean(onlyFailed) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Không thể tiếp tục tiến trình này.');
+      if (data.job) {
+        userInitiatedJobIdRef.current = data.job.job_id;
+        setCurrentJob(data.job);
+      }
+    } catch (err) {
+      setStudioNotice(err.message || 'Lỗi khi tiếp tục tiến trình.');
+    } finally {
+      setIsResumingJob(false);
+    }
+  };
+
   const handleGenerateSingleThreeTakes = async () => {
     const targetTxt = (currentDisplay?.textLine || text || '').trim();
     const sp = selectedProfile || profileKeys[0] || '';
@@ -1350,6 +1410,8 @@ export default function VoiceStudio() {
     formData.append('timbre_match', timbreMatch ? 'true' : 'false');
     formData.append('normalize_numbers', normalizeNumbers ? 'true' : 'false');
     formData.append('normalize_lufs', normalizeLufs ? 'true' : 'false');
+    formData.append('target_lufs', String(targetLufs));
+    formData.append('pause_scale', String(pauseScale));
     formData.append('voice_fx', voiceFx);
     formData.append('dialogue_gap_sec', String(dialogueGapSec));
     formData.append('denoise', denoise ? 'true' : 'false');
@@ -1906,22 +1968,43 @@ export default function VoiceStudio() {
                 </button>
 
                 {text.trim().length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleScanScriptSafety}
-                    disabled={isScanningText || isJobRunning}
-                    className="btn-secondary"
-                    style={{
-                      padding: '0.22rem 0.54rem',
-                      minHeight: '30px',
-                      fontSize: '0.73rem',
-                      color: 'var(--cs-primary-ink)',
-                    }}
-                    title="Quét nhanh các từ nhạy cảm TikTok/YouTube/FB và kiểm tra an toàn nội dung"
-                  >
-                    {isScanningText ? <Loader2 size={12} className="loader" /> : <ShieldAlert size={13} />}
-                    <span>Quét từ nhạy cảm</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={handlePreviewSpokenScript}
+                      disabled={isPreviewingSpoken || isJobRunning}
+                      className="btn-secondary"
+                      style={{
+                        padding: '0.22rem 0.54rem',
+                        minHeight: '30px',
+                        fontSize: '0.73rem',
+                        borderColor: spokenPreview ? 'var(--cs-primary)' : undefined,
+                        background: spokenPreview ? 'var(--cs-primary-soft)' : undefined,
+                        color: 'var(--cs-primary-ink)',
+                      }}
+                      title="Xem trước cách hệ thống đọc số, ngày giờ, tiền tệ, số La Mã, đơn vị đo và từ viết tắt"
+                    >
+                      {isPreviewingSpoken ? <Loader2 size={12} className="loader" /> : <Eye size={13} />}
+                      <span>Xem văn bản đọc</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleScanScriptSafety}
+                      disabled={isScanningText || isJobRunning}
+                      className="btn-secondary"
+                      style={{
+                        padding: '0.22rem 0.54rem',
+                        minHeight: '30px',
+                        fontSize: '0.73rem',
+                        color: 'var(--cs-primary-ink)',
+                      }}
+                      title="Quét nhanh các từ nhạy cảm TikTok/YouTube/FB và kiểm tra an toàn nội dung"
+                    >
+                      {isScanningText ? <Loader2 size={12} className="loader" /> : <ShieldAlert size={13} />}
+                      <span>Quét từ nhạy cảm</span>
+                    </button>
+                  </>
                 )}
 
                 <input
@@ -2346,6 +2429,59 @@ export default function VoiceStudio() {
                     ))}
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Khung Xem Trước Văn Bản Đọc Thực Tế (Số, Ngày tháng, Tiền tệ, Số La Mã, Từ điển) */}
+            {spokenPreview && (
+              <div
+                className="sub-drawer"
+                style={{
+                  marginBottom: '0.65rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.45rem',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  <strong style={{ fontSize: '0.79rem', color: 'var(--cs-primary-ink)' }}>
+                    Xem trước văn bản phát âm ({spokenPreview.total_lines} câu • {spokenPreview.changed_count} câu đã chuẩn hóa số/viết tắt)
+                  </strong>
+                  <button
+                    type="button"
+                    onClick={() => setSpokenPreview(null)}
+                    className="tag-pill"
+                    style={{ padding: '0.14rem 0.38rem' }}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+
+                <div className="cs-scroll-stack" style={{ gap: '0.36rem', maxHeight: '210px' }}>
+                  {(spokenPreview.lines || []).map((ln) => (
+                    <div
+                      key={ln.index}
+                      style={{
+                        padding: '0.4rem 0.6rem',
+                        borderRadius: '8px',
+                        background: 'var(--cs-card-bg)',
+                        border: `1px solid ${ln.changed ? 'color-mix(in srgb, var(--cs-primary) 42%, var(--cs-border))' : 'var(--cs-border)'}`,
+                        fontSize: '0.75rem',
+                        lineHeight: 1.46,
+                      }}
+                    >
+                      <span className="mono" style={{ color: 'var(--cs-text-subtle)', marginRight: '0.4rem' }}>
+                        #{ln.index}
+                      </span>
+                      {ln.speaker && (
+                        <strong style={{ color: 'var(--cs-primary-ink)', marginRight: '0.35rem' }}>
+                          [{ln.speaker}]
+                        </strong>
+                      )}
+                      <span style={{ color: 'var(--cs-text)' }}>{ln.spoken}</span>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -2940,6 +3076,10 @@ export default function VoiceStudio() {
             setNormalizeNumbers={setNormalizeNumbers}
             normalizeLufs={normalizeLufs}
             setNormalizeLufs={setNormalizeLufs}
+            targetLufs={targetLufs}
+            setTargetLufs={setTargetLufs}
+            pauseScale={pauseScale}
+            setPauseScale={setPauseScale}
             voiceFx={voiceFx}
             setVoiceFx={setVoiceFx}
             denoise={denoise}
@@ -2977,6 +3117,49 @@ export default function VoiceStudio() {
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.32rem', minWidth: 0 }}>
+                  {!isJobRunning && currentJob?.job_id && (currentJob?.resumable_items_count > 0 || currentJob?.failed_items_count > 0) && (
+                    <>
+                      {currentJob.resumable_items_count > (currentJob.failed_items_count || 0) && (
+                        <button
+                          type="button"
+                          onClick={() => handleResumeIncompleteJob(false)}
+                          disabled={isResumingJob}
+                          className="btn-generate"
+                          style={{
+                            width: 'auto',
+                            minHeight: '29px',
+                            padding: '0 0.65rem',
+                            fontSize: '0.73rem',
+                          }}
+                          title="Tiếp tục tạo nốt các câu chưa hoàn tất (giữ nguyên toàn bộ câu đã xong)"
+                        >
+                          {isResumingJob ? <Loader2 size={12} className="loader" /> : <Play size={11} />}
+                          <span>Tiếp tục ({currentJob.resumable_items_count} câu)</span>
+                        </button>
+                      )}
+
+                      {currentJob.failed_items_count > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleResumeIncompleteJob(true)}
+                          disabled={isResumingJob}
+                          className="btn-secondary"
+                          style={{
+                            minHeight: '29px',
+                            padding: '0.2rem 0.56rem',
+                            fontSize: '0.72rem',
+                            borderColor: 'var(--cs-warning)',
+                            color: 'var(--cs-warning)',
+                          }}
+                          title="Chỉ tạo lại riêng những câu gặp lỗi trong phiên này"
+                        >
+                          {isResumingJob ? <Loader2 size={11} className="loader" /> : <RotateCcw size={11} />}
+                          <span>Tạo lại {currentJob.failed_items_count} câu lỗi</span>
+                        </button>
+                      )}
+                    </>
+                  )}
+
                   {completedBatchCount > 1 && (
                     <button
                       type="button"

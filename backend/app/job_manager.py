@@ -13,6 +13,8 @@ MODULE: job_manager.py (Điều phối Chạy Ngầm, Hội Thoại Đa Vai, Mas
 ================================================================================
 """
 
+import hashlib
+import hmac
 import io
 import json
 import os
@@ -22,6 +24,7 @@ import shutil
 import threading
 import time
 import unicodedata
+import urllib.request
 import uuid
 import zipfile
 from typing import Dict, List, Optional, Tuple
@@ -42,16 +45,20 @@ from .audio_dsp import (
 )
 from .config import (
     BRAND_NAME,
+    DEFAULT_APP_PORT,
     DEFAULT_SAMPLE_RATE,
     EMOTION_PROFILES,
+    EXPORTS_DIR,
     JOBS_DIR,
     MAX_SCRIPT_CHARS,
     MAX_SCRIPT_LINES,
     MAX_STORED_JOBS,
     OUTPUT_PEAK_LIMIT,
     OUTPUT_SAMPLE_RATE,
+    SAMPLES_DIR,
     STUDIO_ROOM_TONE_DBFS,
     SUPPORTED_LANGUAGES,
+    TARGET_LUFS,
 )
 from .engine import JobCancelledException, voice_engine
 from .licensing import filter_profiles_by_license, get_license_status, is_voice_permitted_by_license
@@ -174,8 +181,10 @@ class BackgroundJobManager:
         self.jobs: Dict[str, Dict] = {}
         self.job_order: List[str] = []
         self._cancel_requested: set[str] = set()
+        self._hygiene_counter: int = 0
 
         self._load_persisted_jobs()
+        self.cleanup_stale_temp_files()
 
         self._worker = threading.Thread(
             target=self._worker_loop,
@@ -201,16 +210,62 @@ class BackgroundJobManager:
                 if not job:
                     continue
                 if job.get("status") in ("queued", "running"):
-                    if job.get("completed_items", 0) > 0:
-                        job["status"] = "completed"
-                        job["error"] = "Máy chủ từng khởi động lại giữa chừng (đã giữ lại các câu hoàn tất)."
+                    done_cnt = 0
+                    for it in job.get("items") or []:
+                        if it.get("status") == "completed":
+                            done_cnt += 1
+                        elif it.get("status") in ("pending", "running"):
+                            it["status"] = "cancelled"
+                            it["error"] = "Tạm dừng do máy chủ tắt — bấm Tiếp tục để tạo nốt"
+                    job["completed_items"] = done_cnt
+                    job["current_index"] = 0
+                    if done_cnt > 0:
+                        job["status"] = "cancelled"
+                        job["error"] = f"Phiên thu bị tạm dừng khi tắt máy (đã giữ {done_cnt}/{len(job.get('items') or [])} câu — có thể bấm Tiếp tục)."
                     else:
                         job["status"] = "failed"
-                        job["error"] = "Tiến trình bị dừng do máy chủ tắt trước khi hoàn thành."
+                        job["error"] = "Tiến trình bị ngắt trước khi hoàn thành — bấm Tiếp tục để tạo lại."
                 self.jobs[jid] = job
                 self.job_order.append(jid)
         except Exception as exc:
             print(f"[JobManager] Khong the doc jobs_index.json cu: {exc}")
+
+    def cleanup_stale_temp_files(self, max_age_sec: float = 86400.0) -> int:
+        """Tự động dọn các file xuất tạm cũ (> 24 giờ) để giữ ổ cứng sạch khi chạy Server 24/7."""
+        removed = 0
+        now_ts = time.time()
+        try:
+            for folder in (EXPORTS_DIR, os.path.join(JOBS_DIR, "_takes")):
+                if not os.path.isdir(folder):
+                    continue
+                for name in os.listdir(folder):
+                    fpath = os.path.join(folder, name)
+                    try:
+                        st = os.stat(fpath)
+                        if (now_ts - st.st_mtime) > max_age_sec:
+                            if os.path.isdir(fpath):
+                                shutil.rmtree(fpath, ignore_errors=True)
+                            else:
+                                os.remove(fpath)
+                            removed += 1
+                    except OSError:
+                        pass
+            if os.path.isdir(SAMPLES_DIR):
+                for name in os.listdir(SAMPLES_DIR):
+                    if name.endswith(".tmp"):
+                        fpath = os.path.join(SAMPLES_DIR, name)
+                        try:
+                            if (now_ts - os.stat(fpath).st_mtime) > 21600.0:
+                                os.remove(fpath)
+                                removed += 1
+                        except OSError:
+                            pass
+        except Exception:
+            pass
+        return removed
+
+    def get_queue_depth(self) -> int:
+        return int(self._queue.qsize())
 
     def _save_persisted_jobs_unlocked(self) -> None:
         tmp_path = f"{self._index_file}.tmp"
@@ -265,12 +320,17 @@ class BackgroundJobManager:
         uploaded_ext: str = ".wav",
         script_mode: Optional[str] = None,
         normalize_lufs: bool = True,
+        target_lufs: float = TARGET_LUFS,
+        pause_scale: float = 1.0,
         voice_fx: str = "clean",
         dialogue_gap_sec: float = 0.38,
         language: str = "vi",
         batch_group_id: Optional[str] = None,
         episode_title: Optional[str] = None,
         episode_index: Optional[int] = None,
+        webhook_url: Optional[str] = None,
+        webhook_secret: Optional[str] = None,
+        webhook_base_url: Optional[str] = None,
     ) -> Dict:
         if not raw_text or not raw_text.strip():
             raise HTTPException(status_code=400, detail="Vui lòng nhập nội dung kịch bản lồng tiếng.")
@@ -488,6 +548,11 @@ class BackgroundJobManager:
             voice_label = distinct_speakers[0] if distinct_speakers else base_voice_label
 
         clamped_gap = float(np.clip(float(dialogue_gap_sec if dialogue_gap_sec is not None else 0.38), 0.08, 2.5))
+        clamped_target_lufs = float(np.clip(float(target_lufs if target_lufs is not None else TARGET_LUFS), -24.0, -11.0))
+        clamped_pause_scale = float(np.clip(float(pause_scale if pause_scale is not None else 1.0), 0.45, 2.2))
+        clean_webhook_url = (webhook_url or "").strip()[:600]
+        if clean_webhook_url and not clean_webhook_url.lower().startswith(("http://", "https://")):
+            raise HTTPException(status_code=400, detail="Địa chỉ webhook_url phải bắt đầu bằng http:// hoặc https://.")
 
         job_record = {
             "job_id": job_id,
@@ -507,6 +572,10 @@ class BackgroundJobManager:
             "srt_url": None,
             "master_metrics": None,
             "master_version": 0,
+            "webhook_url": clean_webhook_url or None,
+            "webhook_secret": (webhook_secret or "").strip()[:200] or None,
+            "webhook_base_url": (webhook_base_url or "").strip()[:260] or None,
+            "webhook_delivery": None,
             "params": {
                 "raw_text": raw_text,
                 "is_batch": req_mode in ("batch", "dialogue", "srt"),
@@ -523,6 +592,8 @@ class BackgroundJobManager:
                 "timbre_match": bool(timbre_match),
                 "normalize_numbers": bool(normalize_numbers),
                 "normalize_lufs": bool(normalize_lufs),
+                "target_lufs": clamped_target_lufs,
+                "pause_scale": clamped_pause_scale,
                 "voice_fx": (voice_fx or "clean").strip().lower(),
                 "language": resolved_lang,
                 "dialogue_gap_sec": clamped_gap,
@@ -542,6 +613,11 @@ class BackgroundJobManager:
             self.job_order.append(job_id)
             self._prune_old_jobs_unlocked()
             self._save_persisted_jobs_unlocked()
+
+        self._hygiene_counter += 1
+        if self._hygiene_counter >= 25:
+            self._hygiene_counter = 0
+            threading.Thread(target=self.cleanup_stale_temp_files, daemon=True).start()
 
         self._queue.put(job_id)
         return self._public_view(job_record)
@@ -696,6 +772,8 @@ class BackgroundJobManager:
                     seed=effective_seed,
                     custom_ref_text=item_ref_text,
                     normalize_lufs=bool(params.get("normalize_lufs", True)),
+                    target_lufs=float(params.get("target_lufs", TARGET_LUFS)),
+                    pause_scale=float(params.get("pause_scale", 1.0)),
                     voice_fx=params.get("voice_fx", "clean"),
                     language=params.get("language", "vi"),
                     cancel_check=_is_cancelled,
@@ -801,7 +879,148 @@ class BackgroundJobManager:
                 job["error"] = last_err or "Không thể tạo giọng nói."
             job["current_index"] = 0
             job["updated_at"] = time.time()
+            has_webhook = bool(job.get("webhook_url"))
             self._save_persisted_jobs_unlocked()
+
+        if has_webhook:
+            threading.Thread(
+                target=self._dispatch_job_webhook_worker,
+                args=(job_id,),
+                name=f"ChaosWebhook-{job_id[-6:]}",
+                daemon=True,
+            ).start()
+
+    def _dispatch_job_webhook_worker(self, job_id: str) -> None:
+        """Gửi kết quả tự động qua HTTP POST Webhook cho n8n / Make / Bot Server khi tiến trình kết thúc."""
+        with self._lock:
+            job = self.jobs.get(job_id)
+            if not job or not job.get("webhook_url"):
+                return
+            wh_url = str(job["webhook_url"])
+            wh_secret = str(job.get("webhook_secret") or "")
+            base_url = str(job.get("webhook_base_url") or f"http://127.0.0.1:{DEFAULT_APP_PORT}").rstrip("/")
+            done_cnt = int(job.get("completed_items") or 0)
+            payload_obj = {
+                "event": "chaostudio.job.finished",
+                "job_id": job_id,
+                "status": job.get("status"),
+                "mode": job.get("mode"),
+                "voice_label": job.get("voice_label"),
+                "total_items": job.get("total_items", 0),
+                "completed_items": done_cnt,
+                "duration_sec": (job.get("master_metrics") or {}).get("duration_sec", 0.0),
+                "error": job.get("error"),
+                "downloads": (
+                    {
+                        "master_mp3_url": f"{base_url}/api/v1/jobs/{job_id}/master?format=mp3",
+                        "master_wav_url": f"{base_url}/api/v1/jobs/{job_id}/master?format=wav",
+                        "srt_standard_url": f"{base_url}/api/v1/jobs/{job_id}/srt?style=standard",
+                        "srt_tiktok_url": f"{base_url}/api/v1/jobs/{job_id}/srt?style=short",
+                        "zip_mp3_url": f"{base_url}/api/v1/jobs/{job_id}/zip?format=mp3",
+                        "zip_wav_url": f"{base_url}/api/v1/jobs/{job_id}/zip?format=wav",
+                    }
+                    if done_cnt > 0
+                    else {}
+                ),
+                "timestamp": int(time.time()),
+            }
+
+        body_bytes = json.dumps(payload_obj, ensure_ascii=False).encode("utf-8")
+        headers = {
+            "Content-Type": "application/json; charset=utf-8",
+            "User-Agent": f"{BRAND_NAME}-Webhook/3.5",
+        }
+        if wh_secret:
+            sig = hmac.new(wh_secret.encode("utf-8"), body_bytes, hashlib.sha256).hexdigest()
+            headers["X-ChaoStudio-Signature"] = f"sha256={sig}"
+
+        delivery_info = {"sent": False, "status_code": 0, "attempts": 0, "error": ""}
+        is_local = any(h in wh_url for h in ("127.0.0.1", "localhost", "192.168.", "10.", "172."))
+        opener = (
+            urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            if is_local
+            else urllib.request.build_opener()
+        )
+
+        for attempt in range(1, 3):
+            delivery_info["attempts"] = attempt
+            try:
+                req = urllib.request.Request(wh_url, data=body_bytes, headers=headers, method="POST")
+                with opener.open(req, timeout=12) as resp:
+                    delivery_info["status_code"] = int(getattr(resp, "status", 200) or 200)
+                    delivery_info["sent"] = 200 <= delivery_info["status_code"] < 300
+                    delivery_info["error"] = ""
+                    if delivery_info["sent"]:
+                        break
+            except Exception as exc:
+                delivery_info["error"] = str(exc)[:160]
+                if attempt < 2:
+                    time.sleep(1.5)
+
+        with self._lock:
+            live = self.jobs.get(job_id)
+            if live:
+                live["webhook_delivery"] = delivery_info
+                self._save_persisted_jobs_unlocked()
+
+    def resume_job(self, job_id: str, only_failed: bool = False) -> Dict:
+        """
+        Phục hồi tiến trình dài bị gián đoạn (tắt máy, mất điện, bấm dừng tạm) hoặc chỉ tạo lại riêng các câu bị lỗi:
+        - Giữ nguyên 100% các câu đã `completed` trên ổ cứng, không tốn thời gian tạo lại từ đầu.
+        - Sau khi hoàn tất các câu còn lại sẽ tự động ghép lại `master_full.wav` và `subtitles.srt`.
+        """
+        with self._lock:
+            job = self.jobs.get(job_id)
+            if not job:
+                raise HTTPException(status_code=404, detail="Không tìm thấy tiến trình cần phục hồi.")
+            if job.get("status") in ("queued", "running"):
+                return json.loads(json.dumps(self._public_view(job)))
+
+            items = job.get("items") or []
+            if not items:
+                raise HTTPException(status_code=400, detail="Tiến trình không có câu thoại nào để tiếp tục.")
+
+            target_indices: List[int] = []
+            for idx, it in enumerate(items):
+                st = it.get("status")
+                if only_failed:
+                    if st == "failed":
+                        target_indices.append(idx)
+                else:
+                    if st != "completed":
+                        target_indices.append(idx)
+
+            if not target_indices:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Tất cả các câu trong phiên này đã hoàn tất, không còn câu dở dang hoặc câu lỗi.",
+                )
+
+            if any(not items[i].get("speaker") for i in target_indices) and not os.path.exists(job.get("ref_path", "")):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Mẫu giọng tạm của phiên này không còn trên đĩa, vui lòng bấm Tạo mới.",
+                )
+
+            for i in target_indices:
+                it = items[i]
+                if it.get("status") == "failed":
+                    it["retry_count"] = int(it.get("retry_count", 0)) + 1
+                it["status"] = "pending"
+                it["error"] = None
+
+            self._cancel_requested.discard(job_id)
+            job["cancel_requested"] = False
+            job["status"] = "queued"
+            job["error"] = None
+            job["current_index"] = target_indices[0] + 1
+            job["completed_items"] = sum(1 for x in items if x.get("status") == "completed")
+            job["updated_at"] = time.time()
+            self._save_persisted_jobs_unlocked()
+            pub = json.loads(json.dumps(self._public_view(job)))
+
+        self._queue.put(job_id)
+        return pub
 
     def _build_master_and_srt(self, job_id: str) -> None:
         """
@@ -948,8 +1167,17 @@ class BackgroundJobManager:
 
     @staticmethod
     def _public_view(job: Dict) -> Dict:
-        """Ẩn đường dẫn nội bộ máy chủ (`ref_path`) khi trả JSON về trình duyệt."""
-        return {k: v for k, v in job.items() if k not in ("ref_path", "is_temp_ref")}
+        """Ẩn đường dẫn nội bộ máy chủ (`ref_path`, `webhook_secret`) và đính kèm số câu có thể tiếp tục/thử lại."""
+        out = {
+            k: v
+            for k, v in job.items()
+            if k not in ("ref_path", "is_temp_ref", "webhook_secret", "webhook_base_url")
+        }
+        items = job.get("items") or []
+        is_busy = job.get("status") in ("queued", "running")
+        out["failed_items_count"] = 0 if is_busy else sum(1 for it in items if it.get("status") == "failed")
+        out["resumable_items_count"] = 0 if is_busy else sum(1 for it in items if it.get("status") != "completed")
+        return out
 
     def get_job(self, job_id: str) -> Dict:
         with self._lock:
@@ -1019,6 +1247,16 @@ class BackgroundJobManager:
                         "speakers": jb.get("speakers") or [],
                         "total_items": jb.get("total_items", 1),
                         "completed_items": jb.get("completed_items", 0),
+                        "failed_items_count": (
+                            0
+                            if jb.get("status") in ("queued", "running")
+                            else sum(1 for it in (jb.get("items") or []) if it.get("status") == "failed")
+                        ),
+                        "resumable_items_count": (
+                            0
+                            if jb.get("status") in ("queued", "running")
+                            else sum(1 for it in (jb.get("items") or []) if it.get("status") != "completed")
+                        ),
                         "duration_sec": round(dur_sec, 1),
                         "emotion": params.get("emotion", "normal"),
                         "voice_fx": params.get("voice_fx", "clean"),

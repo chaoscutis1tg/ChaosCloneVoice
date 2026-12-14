@@ -78,7 +78,7 @@ export default function AutoUpdateModal({
     }, 1000);
   }, []);
 
-  const currentVer = updateInfo?.current_version || 'v3.4.0';
+  const currentVer = updateInfo?.current_version || 'v3.5.0';
   const latestVer = updateInfo?.latest_version || '';
   const hasUpdate = Boolean(updateInfo?.update_available && latestVer);
   const isOffline = Boolean(updateInfo?.offline);

@@ -50,12 +50,14 @@ from .config import (
     BRAND_NAME,
     DEFAULT_SAMPLE_RATE,
     EMOTION_PROFILES,
+    MAX_CONCURRENT_INFERENCE_WAITERS,
     OUTPUT_SAMPLE_RATE,
     PROFILES_FILE,
     PROMPT_CACHE_DIR,
     PROMPT_CACHE_VERSION,
     SAMPLES_DIR,
     SUPPORTED_LANGUAGES,
+    TARGET_LUFS,
     VOICE_CATEGORIES,
     WHISPER_HALLUCINATION_PATTERNS,
 )
@@ -105,11 +107,21 @@ class VoiceCloneEngine:
         self.inference_lock = threading.Lock()
         self._asr_lock = threading.Lock()
         self.profile_lock = threading.RLock()
+        self._queue_meta_lock = threading.Lock()
+        self._waiting_inferences: int = 0
+        self._cuda_synth_counter: int = 0
         self._init_started: bool = False
         self._last_vault_sync_sig = None
         self.max_memory_cached_voices: int = 16
         self.prompt_memory_cache: Dict[str, object] = {}
         self.ref_wav_memory_cache: Dict[str, np.ndarray] = {}
+
+    def get_inference_queue_stats(self) -> Dict[str, int]:
+        with self._queue_meta_lock:
+            return {
+                "waiting_inferences": int(self._waiting_inferences),
+                "max_waiters": int(MAX_CONCURRENT_INFERENCE_WAITERS),
+            }
 
     def start_background_load(self) -> None:
         """Khởi chạy nạp OmniVoice trên luồng nền an toàn (chỉ chạy 1 lần duy nhất)."""
@@ -1143,6 +1155,31 @@ class VoiceCloneEngine:
                 score -= min(32.0, (0.40 - active_ratio) * 95.0)
                 reasons.append("fragmented_dropouts")
 
+            # Phát hiện đứt chữ đột ngột ở cuối câu (biên độ khung cuối còn đang cao nhưng câu bị cắt ngắn)
+            if n_win >= 8 and n_words >= 3:
+                tail_rms = float(np.mean(frms[-2:]))
+                spd_chk = max(0.5, float(effective_speed))
+                if tail_rms > p90 * 0.74 and dur_s < (n_words * 0.16) / spd_chk:
+                    score -= 26.0
+                    reasons.append("abrupt_clipped_tail")
+
+            # Phát hiện vòng lặp vấp/lặp âm tiết tuần hoàn trên câu bị kéo dài bất thường
+            if n_win >= 42 and n_words >= 3:
+                spd_chk = max(0.5, float(effective_speed))
+                expected_mid = (n_words * 0.34 + 0.35) / spd_chk
+                if dur_s > expected_mid * 1.32:
+                    env_centered = frms - float(np.mean(frms))
+                    denom = float(np.dot(env_centered, env_centered)) + 1e-9
+                    max_lag_chk = min(34, n_win // 2)
+                    if max_lag_chk > 12 and denom > 1e-7:
+                        periodic_peaks = [
+                            float(np.dot(env_centered[:-lg], env_centered[lg:])) / denom
+                            for lg in range(12, max_lag_chk)
+                        ]
+                        if periodic_peaks and max(periodic_peaks) > 0.82:
+                            score -= 34.0
+                            reasons.append("repetitive_stutter_loop")
+
         # 4. Kiểm tra Độ phẳng phổ Wiener (Spectral Flatness 200–4500 Hz) chống tạp âm xì/rè điện tử
         if len(trimmed_wav) >= 1024:
             from scipy import signal as sp_sig
@@ -1531,6 +1568,8 @@ class VoiceCloneEngine:
         seed: Optional[int] = 42,
         custom_ref_text: Optional[str] = None,
         normalize_lufs: bool = True,
+        target_lufs: float = TARGET_LUFS,
+        pause_scale: float = 1.0,
         voice_fx: str = "clean",
         language: str = "vi",
         cancel_check: Optional[Callable[[], bool]] = None,
@@ -1558,11 +1597,14 @@ class VoiceCloneEngine:
             resolved_lang = "vi"
         emo_key = (emotion or "normal").strip().lower()
         emo_cfg = EMOTION_PROFILES.get(emo_key, EMOTION_PROFILES["normal"])
+        clamped_pause_scale = float(np.clip(float(pause_scale if pause_scale is not None else 1.0), 0.45, 2.2))
+        clamped_target_lufs = float(np.clip(float(target_lufs if target_lufs is not None else TARGET_LUFS), -24.0, -11.0))
         events = parse_emotional_script_segments(
             raw_text,
             emotion=emo_key,
             normalize_numbers=(normalize_numbers and resolved_lang == "vi"),
             language=resolved_lang,
+            pause_scale=clamped_pause_scale,
         )
         if not events or not any(ev["type"] in ("speech", "sniffle", "shaky_breath") for ev in events):
             raise HTTPException(status_code=400, detail="Kịch bản lồng tiếng không hợp lệ.")
@@ -1593,7 +1635,23 @@ class VoiceCloneEngine:
         if cancel_check is not None and cancel_check():
             raise JobCancelledException("Tiến trình đã dừng theo yêu cầu.")
 
-        with self.inference_lock:
+        with self._queue_meta_lock:
+            if self._waiting_inferences >= MAX_CONCURRENT_INFERENCE_WAITERS:
+                raise HTTPException(
+                    status_code=429,
+                    detail="Hàng đợi xử lý giọng nói đang đầy tải. Vui lòng thử lại sau vài giây.",
+                )
+            self._waiting_inferences += 1
+
+        acquired_lock = False
+        try:
+            acquired_lock = self.inference_lock.acquire(timeout=180.0)
+            if not acquired_lock:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Máy chủ đang bận xử lý tác vụ dài trước đó. Vui lòng thử lại sau giây lát.",
+                )
+
             if cancel_check is not None and cancel_check():
                 raise JobCancelledException("Tiến trình đã dừng theo yêu cầu.")
             active_dev = self._switch_device_if_needed(render_device)
@@ -1701,14 +1759,33 @@ class VoiceCloneEngine:
                             gc.collect()
                             if torch.cuda.is_available():
                                 torch.cuda.empty_cache()
-                            raise HTTPException(
-                                status_code=507,
-                                detail=(
-                                    "Bộ nhớ Card đồ họa (VRAM) tạm đầy. Hệ thống đã tự động giải phóng bộ đệm — "
-                                    "vui lòng bấm thử lại hoặc tách ngắn câu thoại."
-                                ),
-                            ) from exc
-                        raise
+                            # Tự phục hồi lần 1 ngay lập tức với phân đoạn ngắn hơn trước khi báo lỗi
+                            try:
+                                gen_config.audio_chunk_duration = 7.0
+                                gen_config.audio_chunk_threshold = 9.5
+                                audios = self.model.generate(
+                                    text=clause_txt,
+                                    language=resolved_lang,
+                                    voice_clone_prompt=voice_prompt,
+                                    instruct=emo_instruct,
+                                    duration=dur_cap_override,
+                                    speed=effective_speed,
+                                    generation_config=gen_config,
+                                    normalize_text=False,
+                                )
+                            except RuntimeError as retry_exc:
+                                gc.collect()
+                                if torch.cuda.is_available():
+                                    torch.cuda.empty_cache()
+                                raise HTTPException(
+                                    status_code=507,
+                                    detail=(
+                                        "Bộ nhớ Card đồ họa (VRAM) tạm đầy. Hệ thống đã tự động giải phóng bộ đệm — "
+                                        "vui lòng bấm thử lại hoặc tách ngắn câu thoại."
+                                    ),
+                                ) from retry_exc
+                        else:
+                            raise
 
                     raw_clause = audios[0]
                     del audios
@@ -1745,8 +1822,17 @@ class VoiceCloneEngine:
                 rendered_speech_map[idx] = clause_wav
                 speech_count += 1
 
-            if speech_count >= 4 and active_dev.startswith("cuda") and torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            if active_dev.startswith("cuda") and torch.cuda.is_available():
+                self._cuda_synth_counter += max(1, speech_count)
+                if speech_count >= 4 or self._cuda_synth_counter >= 12:
+                    self._cuda_synth_counter = 0
+                    gc.collect()
+                    torch.cuda.empty_cache()
+        finally:
+            if acquired_lock:
+                self.inference_lock.release()
+            with self._queue_meta_lock:
+                self._waiting_inferences = max(0, self._waiting_inferences - 1)
 
         if rendered_speech_map:
             rms_vals = [
@@ -1823,6 +1909,7 @@ class VoiceCloneEngine:
             preserve_lead_pause=lead_pause,
             preserve_trail_pause=trail_pause,
             normalize_lufs=normalize_lufs,
+            target_lufs=clamped_target_lufs,
             voice_fx=voice_fx,
             output_sr=out_sr,
             humanize=True,

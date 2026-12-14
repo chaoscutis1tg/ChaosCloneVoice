@@ -28,13 +28,15 @@ PROJECT_ROOT = os.path.abspath(os.environ.get("CHAOS_APP_ROOT") or _DEFAULT_ROOT
 
 # Thương hiệu sản phẩm thương mại thống nhất
 BRAND_NAME = "ChaoStudio"
-APP_VERSION = "3.4 Commercial"
-APP_BUILD_TAG = "v3.4.0"
+APP_VERSION = "3.5 Commercial"
+APP_BUILD_TAG = "v3.5.0"
 GITHUB_RELEASE_REPO = os.environ.get("CHAOS_UPDATE_REPO", "chaoscutis1tg/ChaosCloneVoice").strip()
 
 # Đường dẫn kho mẫu giọng (.wav), file cấu hình nhân vật, bản quyền, pháp lý & cập nhật tự động
 SAMPLES_DIR = os.path.join(PROJECT_ROOT, "samples")
 PROMPT_CACHE_DIR = os.path.join(SAMPLES_DIR, ".prompt_cache")
+BOT_TTS_CACHE_DIR = os.path.join(SAMPLES_DIR, ".bot_tts_cache")
+BOT_API_CONFIG_FILE = os.path.join(SAMPLES_DIR, ".bot_api_config.json")
 JOBS_DIR = os.path.join(SAMPLES_DIR, ".jobs")
 LOGS_DIR = os.path.join(SAMPLES_DIR, ".logs")
 EXPORTS_DIR = os.path.join(SAMPLES_DIR, ".exports")
@@ -111,6 +113,8 @@ def get_active_legal_consent_file(deployment_mode: str = "") -> str:
 # Giới hạn an toàn Production chống quá tải RAM / VRAM khi chạy thương mại dài ngày
 MAX_SCRIPT_CHARS = 45000
 MAX_SCRIPT_LINES = 300
+MAX_CONCURRENT_INFERENCE_WAITERS = 18
+MAX_BOT_TTS_CACHE_ITEMS = 120
 MAX_UPLOAD_BYTES = 30 * 1024 * 1024  # 30 MB (giọng mẫu tham chiếu)
 MAX_TRANSCRIBE_UPLOAD_BYTES = 120 * 1024 * 1024  # 120 MB (file âm thanh/video dài cần tách lời)
 

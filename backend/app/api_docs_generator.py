@@ -18,12 +18,12 @@ API_INTEGRATION_MD_FILENAME = "API_INTEGRATION.md"
 
 
 def build_api_integration_markdown(
-    version_tag: str = "v3.4.0",
+    version_tag: str = "v3.5.0",
     base_url: str = "http://<IP_LAN_MAY_CHU>:5173",
     sample_voice: str = "Thanh Lương",
 ) -> str:
     """Sinh nội dung đầy đủ của tệp tài liệu `API_INTEGRATION.md` cho Bản Web Mạng LAN."""
-    clean_ver = (version_tag or "v3.4.0").strip()
+    clean_ver = (version_tag or "v3.5.0").strip()
     clean_base = (base_url or "http://<IP_LAN_MAY_CHU>:5173").rstrip("/")
     clean_voice = (sample_voice or "Thanh Lương").strip()
     updated_date = datetime.now(timezone.utc).strftime("%d/%m/%Y")
@@ -33,7 +33,7 @@ def build_api_integration_markdown(
 - **Phiên bản phát hành:** `{clean_ver}` *(Cập nhật: {updated_date})*
 - **Phạm vi áp dụng:** Dành riêng cho **Bản Web Phòng Thu Mạng LAN (`ChaoStudio_WebLAN.exe`)**
 - **Địa chỉ gốc (Base URL):** `{clean_base}` *(Cổng mặc định cố định: `5173`)*
-- **Cơ chế xác thực:** **Gọi tự do trong mạng nội bộ LAN (Không cần mã API Key)** — chỉ cần máy chủ `ChaoStudio_WebLAN.exe` đang mở và còn thời hạn **License Key Bản Web (`CHAO1-WEB...`)**.
+- **Cơ chế xác thực:** **Gọi tự do trong mạng nội bộ LAN (Mặc định không cần API Key)** — chỉ cần máy chủ `ChaoStudio_WebLAN.exe` đang mở và còn thời hạn **License Key Bản Web (`CHAO1-WEB...`)**. *(Nếu chạy trên mạng Wi-Fi dùng chung nhiều phòng ban, quản trị viên có thể tùy chọn bật `X-LAN-Token` trong mục Cài đặt hệ thống).*
 
 ---
 
@@ -56,8 +56,9 @@ def build_api_integration_markdown(
 | `GET /api/v1/health` | Kiểm tra máy chủ AI sẵn sàng, phần cứng GPU/CPU & thời hạn License | Trả về `JSON` |
 | `GET /api/v1/voices` | Lấy danh sách toàn bộ Giọng nhân vật, Sắc thái, Ngôn ngữ đang mở khóa | Trả về `JSON` |
 | `GET /api/v1/styles` | Lấy 9 kiểu Phong cách chuyển đổi giọng (`Style Transfer`) | Trả về `JSON` |
-| `POST /api/v1/tts` | **Tạo giọng trực tiếp 1 lệnh** (Bot Telegram, Discord, AI Agent) | Gửi `JSON` -> Nhận `.MP3`/`.WAV` hoặc `Base64` |
-| `POST /api/v1/jobs` | **Dựng kịch bản Hàng loạt / Đa vai / `.SRT`** (n8n, Make, Auto-Video) | Gửi `JSON` -> Hỗ trợ `wait: true` hoặc chạy ngầm |
+| `POST /api/v1/tts` | **Tạo giọng trực tiếp 1 lệnh** (có `use_cache` phản hồi tức thì cho câu lặp) | Gửi `JSON` -> Nhận `.MP3`/`.WAV` hoặc `Base64` |
+| `POST /api/v1/jobs` | **Dựng kịch bản Hàng loạt / Đa vai / `.SRT`** (hỗ trợ `wait` & `webhook_url`) | Gửi `JSON` -> Nhận `JSON` tiến trình / kết quả |
+| `POST /api/v1/jobs/{{job_id}}/resume` | **Phục hồi tiếp kịch bản dở dang** hoặc chỉ tạo lại riêng các câu bị lỗi | Gửi `JSON` -> Nhận `JSON` |
 | `GET /api/v1/jobs/{{job_id}}` | Tra cứu tiến độ, mốc thời gian từng câu & link tải của phiên `job_id` | Trả về `JSON` |
 | `GET /api/v1/jobs/{{job_id}}/master` | Tải tệp âm thanh **Master ghép tổng** (`?format=wav` hoặc `mp3`) | Trả về tệp âm thanh nhị phân |
 | `GET /api/v1/jobs/{{job_id}}/items/{{index}}/audio` | Tải tệp âm thanh lẻ của câu thứ `index` (`0, 1, 2...`) | Trả về tệp âm thanh nhị phân |
@@ -132,11 +133,17 @@ Phù hợp nhất cho **Bot Telegram, Bot Discord, Trợ lý ảo AI, Tổng đ�
     "voice_fx": "clean",
     "normalize_numbers": true,
     "normalize_lufs": true,
+    "target_lufs": -16.0,
+    "pause_scale": 1.0,
+    "use_cache": true,
     "denoise": true,
     "seed": 42
   }}
   ```
-- **Giải thích tham số:**
+- **Giải thích tham số nâng cao:**
+  - `target_lufs`: Chuẩn độ lớn âm thanh theo nền tảng: `-14.0` (TikTok / Shorts / Reels nổi bật), `-16.0` (YouTube / Podcast tiêu chuẩn - mặc định), `-18.0` (Sách nói êm dịu).
+  - `pause_scale`: Hệ số độ dài nhịp nghỉ tại dấu câu (`0.7` nhịp nhanh, `1.0` chuẩn tự nhiên, `1.35` chậm sâu lắng).
+  - `use_cache`: `true` *(mặc định)* — Các câu thông báo/lời chào trùng lặp sẽ trả về ngay trong `< 5 ms` từ bộ nhớ đệm (`X-Cache: HIT`) mà không tốn tài nguyên GPU.
   - `text` *(bắt buộc)*: Nội dung cần đọc. Hỗ trợ chèn thẻ diễn xuất tự nhiên như `[cười]`, `[thở dài]`, `[sụt sịt]`, `[nghẹn giọng]`, `[hừ giọng]`, `[nghỉ 0.5s]`, `[nghỉ 1s]`.
   - `voice` *(tùy chọn)*: Tên giọng trong `/api/v1/voices` (bỏ trống sẽ tự lấy giọng mặc định đầu tiên).
   - `emotion`: `"normal"` (Bình thường), `"happy"` (Vui vẻ), `"angry"` (Tức giận), `"sad"` (Buồn trầm), `"crying"` (Khóc sụt sịt), `"surprised"` (Ngạc nhiên), `"whisper"` (Thì thầm).
@@ -165,12 +172,19 @@ Phù hợp nhất cho **n8n, Make.com, Tool sản xuất Video Review Phim / K�
     "language": "vi",
     "speed": 1.0,
     "dialogue_gap_sec": 0.38,
+    "target_lufs": -16.0,
+    "pause_scale": 1.0,
     "voice_fx": "clean",
     "preset_id": "natural",
     "wait": true,
-    "timeout_sec": 300
+    "timeout_sec": 300,
+    "webhook_url": null,
+    "webhook_secret": null
   }}
   ```
+- **Hỗ trợ Webhook tự động (`webhook_url`):**
+  - Với kịch bản dài hàng trăm câu (`"wait": false`), bạn có thể truyền `"webhook_url": "http://<IP_N8N>:5678/webhook/chaostudio-done"`. Ngay khi render xong, máy chủ ChaoStudio sẽ tự động gửi HTTP `POST` kèm toàn bộ link tải `downloads` (và chữ ký `X-ChaoStudio-Signature: sha256=...` nếu bạn truyền `webhook_secret`).
+  - Nếu tiến trình bị ngắt giữa chừng, gọi `POST {clean_base}/api/v1/jobs/{{job_id}}/resume` với `{{"only_failed": false}}` để tạo tiếp các câu còn lại mà không phải chạy lại từ đầu.
 - **Chế độ `mode` thông minh:**
   - `"auto"` *(khuyên dùng)*: Tự nhận diện `"srt"` (nếu có mốc `00:00:01,000 --> ...`), `"dialogue"` (nếu có thẻ `[Tên Vai]: ...`), `"batch"` (nếu có nhiều dòng), hoặc `"single"`.
   - Cú pháp **Đa Vai** hỗ trợ chỉ định tốc độ và âm lượng riêng từng câu: `[Tên Vai | sắc thái | 1.1x | +2dB]: Nội dung câu thoại`.

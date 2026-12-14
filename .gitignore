@@ -44,6 +44,8 @@ samples/.jobs/
 samples/.logs/
 samples/.exports/
 samples/.updates/
+samples/.bot_tts_cache/
+samples/.bot_api_config.json
 samples/.license*.json
 samples/.legal_consent*.json
 samples/.production_manifest.json

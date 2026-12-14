@@ -20,7 +20,9 @@ export const DEFAULT_STUDIO_PREFS = {
   defaultSpeed: 1.0,             // 0.6 .. 1.6
   autoPlaySingle: true,          // Tự phát âm thanh khi tạo xong câu đơn
   normalizeNumbers: true,        // Tự đọc số, ngày tháng, tiền tệ Tiếng Việt
-  normalizeLufs: true,           // Chuẩn hóa âm lượng đồng đều -16 LUFS giữa các nhân vật
+  normalizeLufs: true,           // Chuẩn hóa âm lượng đồng đều theo nền tảng
+  targetLufs: -16,               // -14 (TikTok/Shorts) | -16 (YouTube/Podcast) | -18 (Sách nói)
+  pauseScale: 1.0,               // 0.72 (Nhanh) | 1.0 (Chuẩn) | 1.32 (Chậm sâu lắng)
   defaultVoiceFx: 'clean',       // 'clean' | 'broadcast' | 'mythic' | 'telephone'
   timbreMatch: true,             // Khớp độ ấm âm sắc mẫu gốc chống tiếng kim loại
   denoise: true,                 // Lọc nhiễu nền thông minh & giữ âm trầm 55Hz
@@ -42,6 +44,18 @@ export const VOICE_FX_OPTIONS = [
   { id: 'broadcast', label: 'Phát thanh ấm (Podcast / Radio)' },
   { id: 'mythic', label: 'Vang thần thoại (Cổ trang / Sử thi)' },
   { id: 'telephone', label: 'Bộ đàm / Điện thoại xa' },
+];
+
+export const PLATFORM_LUFS_OPTIONS = [
+  { value: -14, shortLabel: '-14 LUFS', label: '-14 LUFS • TikTok / Reels / Shorts (Nổi bật)' },
+  { value: -16, shortLabel: '-16 LUFS', label: '-16 LUFS • YouTube / Podcast (Chuẩn phòng thu)' },
+  { value: -18, shortLabel: '-18 LUFS', label: '-18 LUFS • Sách nói / Kể chuyện đêm (Êm dịu)' },
+];
+
+export const PAUSE_SCALE_OPTIONS = [
+  { value: 0.72, label: 'Nhịp nhanh (0.72x — Review ngắn / TikTok)' },
+  { value: 1.0, label: 'Nhịp tự nhiên (1.0x — Mặc định)' },
+  { value: 1.32, label: 'Nhịp chậm sâu lắng (1.32x — Truyện / Podcast)' },
 ];
 
 export const EMOTION_OPTIONS = [
@@ -288,4 +302,31 @@ export function sortWithFavoritesFirst(keys, favoriteList) {
     const fb = favSet.has(b) ? 0 : 1;
     return fa - fb;
   });
+}
+
+function parseSemverParts(tag) {
+  const nums = String(tag || '')
+    .replace(/^[^0-9]*/, '')
+    .match(/\d+/g);
+  return nums ? nums.slice(0, 4).map((n) => Number(n) || 0) : [0, 0, 0];
+}
+
+export function resolveDisplayBuildVersion(updateObj, localBuildVer, fallback = 'v3.5.0') {
+  const cur = String(localBuildVer || updateObj?.current_version || '').trim();
+  if (updateObj?.is_standalone_exe || updateObj?.update_available) {
+    return cur || String(updateObj?.latest_version || '').trim() || fallback;
+  }
+  const remote = String(updateObj?.latest_version || '').trim();
+  if (!cur) return remote || fallback;
+  if (!remote) return cur || fallback;
+  const a = parseSemverParts(cur);
+  const b = parseSemverParts(remote);
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i += 1) {
+    const av = a[i] || 0;
+    const bv = b[i] || 0;
+    if (av > bv) return cur;
+    if (bv > av) return remote;
+  }
+  return cur;
 }

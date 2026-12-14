@@ -282,7 +282,7 @@ export default function VoiceSelector({
     [setFile]
   );
 
-  const handleOptimizeGoldenSample = async (manualMode = false) => {
+  const handleOptimizeGoldenSample = async (manualMode = false, cleanBgm = false) => {
     const sourceFile = rawBackupFile || file;
     if (!sourceFile || isOptimizingSample) return;
     setIsOptimizingSample(true);
@@ -290,6 +290,9 @@ export default function VoiceSelector({
     try {
       const fd = new FormData();
       fd.append('file', sourceFile);
+      if (cleanBgm) {
+        fd.append('clean_bgm', 'true');
+      }
       if (manualMode) {
         fd.append('trim_start_sec', String(parseFloat(trimStartInput) || 0));
         fd.append('trim_end_sec', String(parseFloat(trimEndInput) || 8));
@@ -1461,6 +1464,7 @@ export default function VoiceSelector({
                 </span>
                 <span className="mono" style={{ fontSize: '0.7rem', color: 'var(--cs-text-muted)' }}>
                   Thoại: {sampleReport.speech_sec}s • Sạch: {sampleReport.snr_db}dB
+                  {sampleReport.f0_hz > 0 ? ` • ${Math.round(sampleReport.f0_hz)}Hz` : ''}
                 </span>
               </div>
 
@@ -1508,7 +1512,7 @@ export default function VoiceSelector({
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem', flexWrap: 'wrap' }}>
                     <button
                       type="button"
-                      onClick={() => handleOptimizeGoldenSample(false)}
+                      onClick={() => handleOptimizeGoldenSample(false, false)}
                       disabled={isOptimizingSample}
                       className="btn-secondary"
                       style={{
@@ -1523,6 +1527,25 @@ export default function VoiceSelector({
                     >
                       {isOptimizingSample ? <Loader2 size={12} className="loader" /> : <Scissors size={12} />}
                       <span>Tự cắt Mẫu Vàng 6–10s</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleOptimizeGoldenSample(false, true)}
+                      disabled={isOptimizingSample}
+                      className="btn-secondary"
+                      style={{
+                        minHeight: '28px',
+                        padding: '0.18rem 0.54rem',
+                        fontSize: '0.71rem',
+                        borderColor: sampleReport.snr_db < 22 ? 'var(--cs-warning)' : undefined,
+                        color: sampleReport.snr_db < 22 ? 'var(--cs-warning)' : 'var(--cs-primary-ink)',
+                        background: 'var(--cs-card-bg)',
+                      }}
+                      title="Lọc giảm tạp âm môi trường / nhạc nền vướng trong mẫu và trích đoạn 6–10 giây sạch nhất"
+                    >
+                      <Sparkles size={11} />
+                      <span>Lọc tạp âm & Tối ưu</span>
                     </button>
 
                     <button

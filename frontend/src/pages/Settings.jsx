@@ -42,6 +42,9 @@ import {
   copyTextSafe,
   DEFAULT_STUDIO_PREFS,
   loadStudioPreferences,
+  PAUSE_SCALE_OPTIONS,
+  PLATFORM_LUFS_OPTIONS,
+  resolveDisplayBuildVersion,
   saveStudioPreferences,
   VOICE_FX_OPTIONS,
 } from '../services/api';
@@ -99,6 +102,10 @@ export default function Settings() {
   const [showApiMdPreview, setShowApiMdPreview] = useState(false);
   const [apiMdContent, setApiMdContent] = useState('');
   const [loadingApiMd, setLoadingApiMd] = useState(false);
+  const [botMonitor, setBotMonitor] = useState(null);
+  const [showBotLogs, setShowBotLogs] = useState(false);
+  const [updatingBotCfg, setUpdatingBotCfg] = useState(false);
+  const [clearingBotCache, setClearingBotCache] = useState(false);
 
   const fetchStatusData = useCallback(async () => {
     try {
@@ -124,6 +131,15 @@ export default function Settings() {
       if (active) {
         setStatus(data);
         setLoading(false);
+      }
+      try {
+        const mRes = await apiFetch('/api/system/bot-monitor');
+        if (active && mRes.ok) {
+          const mData = await mRes.json();
+          setBotMonitor(mData);
+        }
+      } catch {
+        // ignore
       }
     };
     const loadDict = async () => {
@@ -736,10 +752,7 @@ await fs.writeFile("bot_voice.mp3", buf);`,
               <div style={{ minWidth: 0 }}>
                 <strong style={{ display: 'block', fontSize: '0.84rem', color: 'var(--cs-text)' }}>
                   Phiên bản & Cập nhật Tự động (
-                  {(!updateSummary?.is_standalone_exe && !updateSummary?.update_available && updateSummary?.latest_version) ||
-                    status?.build_version ||
-                    updateSummary?.current_version ||
-                    'v3.4.0'}
+                  {resolveDisplayBuildVersion(updateSummary, status?.build_version, 'v3.5.0')}
                   )
                 </strong>
                 <span style={{ fontSize: '0.75rem', color: updateSummary?.update_available ? 'var(--cs-success)' : 'var(--cs-text-muted)' }}>
@@ -1303,16 +1316,231 @@ await fs.writeFile("bot_voice.mp3", buf);`,
                   <Code2 size={17} style={{ color: 'var(--cs-primary-ink)' }} />
                   <span>3. Tích Hợp Bot & Tự Động Hóa REST API (/api/v1)</span>
                 </div>
-                <span className="readonly-badge" style={{ textTransform: 'none', color: 'var(--cs-success)' }}>
+                <span
+                  className="readonly-badge"
+                  style={{
+                    textTransform: 'none',
+                    color: botMonitor?.config?.lan_token_enabled ? 'var(--cs-primary-ink)' : 'var(--cs-success)',
+                  }}
+                >
                   <ShieldCheck size={11} />
-                  <span>Gọi tự do trong LAN</span>
+                  <span>{botMonitor?.config?.lan_token_enabled ? 'Bảo vệ LAN Token' : 'Gọi tự do trong LAN'}</span>
                 </span>
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.72rem' }}>
                 <p style={{ fontSize: '0.8rem', color: 'var(--cs-text-muted)', lineHeight: 1.52 }}>
-                  Cho phép <strong>Bot Telegram, Discord, AI Agent, n8n, Make, Python/Node.js</strong> trong mạng LAN gọi thẳng vào máy chủ tạo giọng & phụ đề <code>.SRT</code> mà <strong>không cần mã API Key</strong> (tự mở theo hạn Key <code>CHAO1-WEB</code>). Tài liệu <code>API_INTEGRATION.md</code> được đóng gói sẵn và tự động cập nhật mỗi khi bấm Update.
+                  Cho phép <strong>Bot Telegram, Discord, AI Agent, n8n, Make, Python/Node.js</strong> trong mạng LAN gọi thẳng vào máy chủ tạo giọng & phụ đề <code>.SRT</code> (tích hợp sẵn bộ nhớ đệm câu lặp phản hồi tức thì &amp; Webhook).
                 </p>
+
+                {/* Bảng theo dõi hoạt động Bot API & Bộ nhớ đệm thời gian thực */}
+                {botMonitor && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.52rem',
+                      padding: '0.62rem 0.78rem',
+                      borderRadius: '11px',
+                      background: 'var(--cs-well-bg)',
+                      border: '1px solid var(--cs-border)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.65rem', fontSize: '0.75rem' }}>
+                        <span>
+                          Hôm nay: <strong className="mono">{botMonitor.today_calls}</strong> lượt
+                        </span>
+                        <span>
+                          Trả từ Đệm: <strong className="mono" style={{ color: 'var(--cs-success)' }}>{botMonitor.cache_hits}</strong>
+                        </span>
+                        <span>
+                          Đang xử lý:{' '}
+                          <strong className="mono" style={{ color: 'var(--cs-primary-ink)' }}>
+                            {botMonitor.waiting_inferences}/{botMonitor.max_waiters}
+                          </strong>
+                        </span>
+                        <span>
+                          Đệm lưu: <strong className="mono">{botMonitor.cached_items}</strong> câu ({botMonitor.cached_size_mb} MB)
+                        </span>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={() => setShowBotLogs((v) => !v)}
+                          className="tag-pill"
+                          style={{ fontSize: '0.71rem', background: 'var(--cs-card-bg)' }}
+                        >
+                          {showBotLogs ? 'Ẩn nhật ký' : `Nhật ký (${botMonitor.recent_logs?.length || 0})`}
+                        </button>
+
+                        {botMonitor.can_edit_config && botMonitor.cached_items > 0 && (
+                          <button
+                            type="button"
+                            disabled={clearingBotCache}
+                            onClick={async () => {
+                              setClearingBotCache(true);
+                              try {
+                                const r = await apiFetch('/api/system/bot-cache/clear', { method: 'POST' });
+                                const d = await r.json().catch(() => ({}));
+                                if (r.ok && d.monitor) setBotMonitor(d.monitor);
+                              } finally {
+                                setClearingBotCache(false);
+                              }
+                            }}
+                            className="tag-pill"
+                            style={{ fontSize: '0.71rem', background: 'var(--cs-card-bg)' }}
+                          >
+                            {clearingBotCache ? 'Đang xóa...' : 'Xóa đệm Bot'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {showBotLogs && (
+                      <div
+                        className="cs-scroll-stack"
+                        style={{
+                          maxHeight: '165px',
+                          gap: '0.28rem',
+                          paddingTop: '0.35rem',
+                          borderTop: '1px dashed var(--cs-border)',
+                        }}
+                      >
+                        {(botMonitor.recent_logs || []).length === 0 ? (
+                          <span style={{ fontSize: '0.73rem', color: 'var(--cs-text-muted)' }}>
+                            Chưa có lượt gọi Bot API nào trong phiên chạy này.
+                          </span>
+                        ) : (
+                          botMonitor.recent_logs.map((lg) => (
+                            <div
+                              key={lg.id}
+                              className="mono"
+                              style={{
+                                fontSize: '0.7rem',
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                gap: '0.45rem',
+                                flexWrap: 'wrap',
+                                padding: '0.24rem 0.45rem',
+                                borderRadius: '6px',
+                                background: 'var(--cs-card-bg)',
+                              }}
+                            >
+                              <span>
+                                [{lg.time_vn}] {lg.client_ip} • {lg.endpoint}
+                                {lg.voice ? ` (${lg.voice})` : ''}
+                              </span>
+                              <span style={{ color: lg.status === 'ok' ? 'var(--cs-success)' : 'var(--cs-error)' }}>
+                                {lg.cached ? 'CACHE ' : ''}
+                                {lg.latency_ms}ms
+                              </span>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
+
+                    {/* Tùy chọn bật Mã khóa nội bộ (LAN Access Token) cho Wi-Fi dùng chung */}
+                    <div
+                      style={{
+                        paddingTop: '0.38rem',
+                        borderTop: '1px dashed var(--cs-border)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.4rem',
+                      }}
+                    >
+                      <label
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '0.5rem',
+                          fontSize: '0.75rem',
+                          cursor: botMonitor.can_edit_config ? 'pointer' : 'not-allowed',
+                        }}
+                      >
+                        <span style={{ color: 'var(--cs-text)' }}>
+                          Yêu cầu Mã khóa nội bộ (<code>X-LAN-Token</code>) khi chạy Wi-Fi dùng chung
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(botMonitor.config?.lan_token_enabled)}
+                          disabled={!botMonitor.can_edit_config || updatingBotCfg}
+                          onChange={async (e) => {
+                            setUpdatingBotCfg(true);
+                            try {
+                              const r = await apiFetch('/api/system/bot-config', {
+                                method: 'PUT',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ lan_token_enabled: e.target.checked }),
+                              });
+                              const d = await r.json().catch(() => ({}));
+                              if (r.ok && d.monitor) setBotMonitor(d.monitor);
+                            } finally {
+                              setUpdatingBotCfg(false);
+                            }
+                          }}
+                          style={{ width: '15px', height: '15px', accentColor: 'var(--cs-primary)' }}
+                        />
+                      </label>
+
+                      {botMonitor.config?.lan_token_enabled && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                          <code
+                            style={{
+                              flex: '1 1 180px',
+                              padding: '0.32rem 0.55rem',
+                              borderRadius: '7px',
+                              background: 'var(--cs-card-bg)',
+                              border: '1px solid var(--cs-border)',
+                              fontSize: '0.73rem',
+                              wordBreak: 'break-all',
+                            }}
+                          >
+                            {botMonitor.config.lan_access_token}
+                          </code>
+                          {botMonitor.can_edit_config && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleCopy(botMonitor.config.lan_access_token, 'lan_tok')}
+                                className="btn-secondary"
+                                style={{ minHeight: '28px', padding: '0.16rem 0.5rem', fontSize: '0.71rem' }}
+                              >
+                                {copiedText === 'lan_tok' ? 'Đã chép' : 'Chép mã'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={updatingBotCfg}
+                                onClick={async () => {
+                                  setUpdatingBotCfg(true);
+                                  try {
+                                    const r = await apiFetch('/api/system/bot-config', {
+                                      method: 'PUT',
+                                      headers: { 'Content-Type': 'application/json' },
+                                      body: JSON.stringify({ regenerate_token: true }),
+                                    });
+                                    const d = await r.json().catch(() => ({}));
+                                    if (r.ok && d.monitor) setBotMonitor(d.monitor);
+                                  } finally {
+                                    setUpdatingBotCfg(false);
+                                  }
+                                }}
+                                className="btn-secondary"
+                                style={{ minHeight: '28px', padding: '0.16rem 0.5rem', fontSize: '0.71rem' }}
+                              >
+                                Đổi mã
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {/* Hộp Base URL */}
                 <div
@@ -1519,6 +1747,46 @@ await fs.writeFile("bot_voice.mp3", buf);`,
                     </option>
                   ))}
                 </select>
+              </div>
+
+              <div className="responsive-2col" style={{ gap: '0.65rem' }}>
+                <div>
+                  <label className="field-label">Chuẩn âm lượng nền tảng mặc định</label>
+                  <select
+                    className="control-select"
+                    value={prefs.normalizeLufs === false ? 'off' : String(prefs.targetLufs ?? -16)}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (v === 'off') {
+                        setPrefs((p) => ({ ...p, normalizeLufs: false }));
+                      } else {
+                        setPrefs((p) => ({ ...p, normalizeLufs: true, targetLufs: Number(v) }));
+                      }
+                    }}
+                  >
+                    {PLATFORM_LUFS_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={String(opt.value)}>
+                        {opt.label}
+                      </option>
+                    ))}
+                    <option value="off">Giữ biên độ thô (Tắt cân bằng LUFS)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="field-label">Nhịp nghỉ dấu câu mặc định</label>
+                  <select
+                    className="control-select"
+                    value={String(prefs.pauseScale ?? 1.0)}
+                    onChange={(e) => setPrefs((p) => ({ ...p, pauseScale: parseFloat(e.target.value) }))}
+                  >
+                    {PAUSE_SCALE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={String(opt.value)}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div>
