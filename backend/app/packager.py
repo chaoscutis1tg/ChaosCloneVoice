@@ -2379,9 +2379,20 @@ def build_ci_release_assets(version_tag: str, out_dir: str) -> Dict[str, str]:
                                 ci_catalog_wav_bytes[wfn] = _build_compact_demo_wav_bytes(full_wp)
                     if clean_emos:
                         is_rf = bool(pdata.get("royalty_free"))
+                        raw_emo_labels = pdata.get("emotion_labels") or {}
+                        clean_emo_labels = (
+                            {
+                                str(ek_l): dict(meta_l)
+                                for ek_l, meta_l in raw_emo_labels.items()
+                                if str(ek_l) in clean_emos and isinstance(meta_l, dict)
+                            }
+                            if isinstance(raw_emo_labels, dict)
+                            else {}
+                        )
                         prof_obj = {
                             "emotions": clean_emos,
                             "transcripts": dict(pdata.get("transcripts") or {}),
+                            "emotion_labels": clean_emo_labels,
                             "category": pdata.get("category", ""),
                             "royalty_free": is_rf,
                             "bundled_demo": True,

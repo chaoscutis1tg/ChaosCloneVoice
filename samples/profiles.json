@@ -3,25 +3,16 @@
     "emotions": {
       "normal": "Thanh_Lương_normal.wav"
     },
-    "category": "",
+    "category": "female",
     "transcripts": {
       "normal": "Nhân vật mở màn vai cực cuốn tối nay đã sẵn sàng. Một tràng pháo tay cho Thanh Ngân cùng ca khúc Thanh Ngân ca nào."
-    }
-  },
-  "Độ Mixi": {
-    "emotions": {
-      "normal": "Độ_Mixi_normal.wav"
-    },
-    "category": "",
-    "transcripts": {
-      "normal": "Alo Công à em, dạo này anh thấy em hơi ốm yếu đấy, có muốn anh tặng vài hộp khô gà đè tem, à không khô gà loại một ăn vỗ béo không em?"
     }
   },
   "Ông già nghiêm túc": {
     "emotions": {
       "normal": "Ông_già_nghiêm_túc_normal.wav"
     },
-    "category": "",
+    "category": "male",
     "transcripts": {
       "normal": "Tên nghe khá lớn, ngươi đến thi kén rể hay đến lập nước thế?"
     }
@@ -46,18 +37,28 @@
   },
   "Ngọc Hoa": {
     "emotions": {
-      "normal": "Ngọc_Hoa_normal.wav"
+      "normal": "Ngọc_Hoa_normal.wav",
+      "gentle": "Ngọc_Hoa_gentle.wav"
     },
-    "category": "historical",
+    "category": "female",
     "transcripts": {
       "normal": "Nếu hai người muốn giúp dân thì phải nghe theo ý kiến ta, không phải cứ thể hiện sức mạnh với phép thuật là tốt."
-    }
+    },
+    "emotion_labels": {
+      "gentle": {
+        "label": "Nhẹ nhàng",
+        "base_emotion": "gentle",
+        "source": "direct_file",
+        "updated_at": 1797251334
+      }
+    },
+    "consent_verified_at": 1797251338
   },
   "Thủy tinh": {
     "emotions": {
       "normal": "Thủy_tinh_normal.wav"
     },
-    "category": "historical",
+    "category": "male",
     "transcripts": {
       "normal": "Các ngươi đã đi tìm lễ vật đến đâu rồi? Có chuyện gì mà ngươi chạy vội vàng thế? Các ngươi cứ tiếp tục tìm kiếm cho ta."
     }
@@ -66,7 +67,7 @@
     "emotions": {
       "normal": "Dẫn_chuyện_normal.wav"
     },
-    "category": "narrator",
+    "category": "npc",
     "transcripts": {
       "normal": "Và tạo nên một câu chuyện được lưu truyền hàng ngàn năm qua, về một tình bạn."
     }
@@ -75,7 +76,7 @@
     "emotions": {
       "normal": "Minh_Hùng_normal.wav"
     },
-    "category": "",
+    "category": "male",
     "transcripts": {
       "normal": "Họ đang nắm giữ hơn hai mươi phần trăm giải Nobel, kiểm soát một tỷ lệ khổng lồ của nền kinh tế toàn cầu và từ hàng nghìn năm nay."
     }
@@ -84,7 +85,7 @@
     "emotions": {
       "normal": "Vua_Hùng_normal.wav"
     },
-    "category": "historical",
+    "category": "male",
     "transcripts": {
       "normal": "Ta chỉ đặt thử thách xem ai mới là người được chọn. Ta không muốn con bé bị nước mang đi xa."
     }
@@ -93,7 +94,7 @@
     "emotions": {
       "normal": "Mẫu_hậu_normal.wav"
     },
-    "category": "historical",
+    "category": "female",
     "transcripts": {
       "normal": "Thì nó phải rời xa chúng ta, xa đất liền, người còn nhớ con bé đã từng gặp nguy với nước chứ?"
     }
@@ -102,7 +103,7 @@
     "emotions": {
       "normal": "Anh_Núi_normal.wav"
     },
-    "category": "",
+    "category": "male",
     "transcripts": {
       "normal": "Ta biết ngươi, ngươi được lắm. Biết Thủy Tinh là một vị thần mà ngươi vẫn dám đánh tay đôi với hắn."
     }
@@ -111,7 +112,7 @@
     "emotions": {
       "normal": "Thục_Phán_normal.wav"
     },
-    "category": "historical",
+    "category": "male",
     "transcripts": {
       "normal": "Ta đã thấy hậu quả rất nghiêm trọng. Nếu hai vị thần không kiểm soát được sức mạnh, thì một lần nữa, dân chúng sẽ lầm than."
     }
@@ -120,7 +121,7 @@
     "emotions": {
       "normal": "Nồi_Hầu_normal.wav"
     },
-    "category": "",
+    "category": "npc",
     "transcripts": {
       "normal": "Để xem hôm nay các người trốn như nào. Bà già kia thế có biết hôm nay ngày bao nhiêu rồi không? Còn chưa đóng tiền cho ta."
     }
@@ -129,7 +130,7 @@
     "emotions": {
       "normal": "Dẫn_chuyện_2_normal.wav"
     },
-    "category": "narrator",
+    "category": "npc",
     "transcripts": {
       "normal": "Thế kỷ thứ ba trước Công Nguyên, đất nước Văn Lang suy yếu phải nhiều lần đối diện với thiên tai và sự xâm lược từ các nước phương Bắc."
     }
@@ -138,7 +139,7 @@
     "emotions": {
       "normal": "Sứ_giả_normal.wav"
     },
-    "category": "historical",
+    "category": "male",
     "transcripts": {
       "normal": "Muôn tâu bệ hạ, quân Âu Lạc hiện tại rất hùng mạnh, lại thêm thành Cổ Loa kiên cố, việc cứng chọi cứng lúc này thật quá mạo hiểm."
     }
@@ -156,7 +157,7 @@
     "emotions": {
       "normal": "Mỵ_Châu_normal.wav"
     },
-    "category": "historical",
+    "category": "female",
     "transcripts": {
       "normal": "Có lẽ chúng ta nên bắt đầu tin tưởng nhau rồi đó. Muội chưa từng nghĩ đến ngày này."
     }
@@ -174,7 +175,7 @@
     "emotions": {
       "normal": "Triệu_Hồ_normal.wav"
     },
-    "category": "",
+    "category": "male",
     "transcripts": {
       "normal": "Bẩm bệ hạ, con Triệu Hồ xin được nhận trọng trách này. Bệ hạ anh minh, Triệu quốc phồn thịnh."
     }
@@ -336,5 +337,23 @@
     "category": "female",
     "royalty_free": true,
     "license_note": "100% Synthetic AI Voice Design (Apache-2.0, Zero Human Sample, Commercial Safe)"
+  },
+  "Adam": {
+    "emotions": {
+      "normal": "Adam_normal.wav"
+    },
+    "transcripts": {},
+    "category": "npc",
+    "user_created": true,
+    "consent_verified_at": 1797249543
+  },
+  "Thuyết Minh Phim Nữ": {
+    "emotions": {
+      "normal": "Thuyết_Minh_Phim_Nữ_normal.wav"
+    },
+    "transcripts": {},
+    "category": "female",
+    "user_created": true,
+    "consent_verified_at": 1797251681
   }
 }

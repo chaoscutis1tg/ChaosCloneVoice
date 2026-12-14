@@ -75,6 +75,7 @@ from .engine import voice_engine
 from .job_manager import job_manager
 from .licensing import (
     accept_legal_terms,
+    acknowledge_ui_notice,
     activate_license_key,
     check_and_consume_license_quota,
     deactivate_license_key,
@@ -143,6 +144,10 @@ class LicenseActivatePayload(BaseModel):
     accept_legal: bool = False
 
 
+class AckUiNoticePayload(BaseModel):
+    notice_id: str
+
+
 class LicenseIssuePayload(BaseModel):
     target_hwid: str
     customer_name: str = "Khách hàng ChaoStudio"
@@ -153,6 +158,7 @@ class LicenseIssuePayload(BaseModel):
     duration_days: Optional[int] = None
     duration_seconds: Optional[int] = None
     allowed_voices: Optional[List[str]] = None
+    allowed_voice_emotions: Optional[Dict[str, List[str]]] = None
     max_chars_per_job: Optional[int] = None
     max_renders: Optional[int] = None
     force_anti_scam: bool = False
@@ -264,6 +270,7 @@ class ApplyTakePayload(BaseModel):
 class VoiceComboSavePayload(BaseModel):
     name: str
     voices: List[str]
+    voice_emotions: Optional[Dict[str, List[str]]] = None
 
 
 class RetrySingleItemPayload(BaseModel):
@@ -549,6 +556,12 @@ def deactivate_commercial_license(request: Request):
     return {"success": True, "license": info}
 
 
+@router.post("/license/ack-notice")
+def acknowledge_ui_notice_endpoint(payload: AckUiNoticePayload):
+    acked = acknowledge_ui_notice(payload.notice_id)
+    return {"success": True, "acknowledged_notices": acked}
+
+
 @router.get("/seller/info")
 def seller_management_info(request: Request):
     _require_local_seller(request)
@@ -556,6 +569,38 @@ def seller_management_info(request: Request):
     from .seller_crm import get_all_voice_combos, get_seller_pricing, list_seller_customers
 
     profs = voice_engine.load_profiles()
+    voice_catalog_details: Dict[str, Dict] = {}
+    for k, v in profs.items():
+        if not isinstance(v, dict):
+            continue
+        emos_map = v.get("emotions") if isinstance(v.get("emotions"), dict) else {}
+        labels_map = v.get("emotion_labels") if isinstance(v.get("emotion_labels"), dict) else {}
+        emo_keys = list(emos_map.keys())
+        base_ek = "normal" if "normal" in emos_map else (emo_keys[0] if emo_keys else "normal")
+        emo_items = []
+        # Đưa giọng gốc lên vị trí đầu tiên để Admin nhìn rõ nhất
+        ordered_keys = ([base_ek] + [ek for ek in emo_keys if ek != base_ek]) if emo_keys else ["normal"]
+        for ek in ordered_keys:
+            custom_meta = labels_map.get(ek) if isinstance(labels_map.get(ek), dict) else {}
+            lbl = (
+                str(custom_meta.get("label") or "").strip()
+                or str((EMOTION_PROFILES.get(ek) or {}).get("label") or "")
+                or ("Bình thường" if ek == "normal" else ek)
+            )
+            emo_items.append(
+                {
+                    "id": str(ek),
+                    "label": lbl,
+                    "is_base": str(ek) == str(base_ek),
+                }
+            )
+        voice_catalog_details[k] = {
+            "category": str(v.get("category") or ""),
+            "royalty_free": bool(v.get("royalty_free")),
+            "base_emotion": str(base_ek),
+            "emotions": emo_items,
+        }
+
     return {
         "hwid": get_machine_hwid(),
         "deployment_mode": get_deployment_mode(),
@@ -565,6 +610,7 @@ def seller_management_info(request: Request):
             for k, v in profs.items()
             if isinstance(v, dict)
         },
+        "voice_catalog_details": voice_catalog_details,
         "royalty_free_voices": [
             k for k, v in profs.items() if isinstance(v, dict) and v.get("royalty_free")
         ],
@@ -603,6 +649,7 @@ def seller_issue_commercial_license(payload: LicenseIssuePayload, request: Reque
         duration_days=payload.duration_days,
         duration_seconds=payload.duration_seconds,
         allowed_voices=payload.allowed_voices,
+        allowed_voice_emotions=payload.allowed_voice_emotions,
         max_chars_per_job=payload.max_chars_per_job,
         max_renders=payload.max_renders,
         force_anti_scam=bool(payload.force_anti_scam),
@@ -834,7 +881,12 @@ def seller_save_voice_combo_endpoint(payload: VoiceComboSavePayload, request: Re
     _require_local_seller(request)
     from .seller_crm import save_custom_voice_combo
 
-    combos = save_custom_voice_combo(payload.name, payload.voices, voice_engine.load_profiles())
+    combos = save_custom_voice_combo(
+        payload.name,
+        payload.voices,
+        voice_engine.load_profiles(),
+        voice_emotions=payload.voice_emotions,
+    )
     return {"success": True, "voice_combos": combos}
 
 

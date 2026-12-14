@@ -37,6 +37,7 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Upload,
   Users,
@@ -48,7 +49,13 @@ import {
   formatDateTimeVnConsistent,
   normalizePlanDisplayName,
 } from '../services/licenseCertificate';
-import { apiFetch, buildApiUrl, copyTextSafe, PREMIUM_FEATURES_LIST } from '../services/api';
+import {
+  apiFetch,
+  buildApiUrl,
+  copyTextSafe,
+  PREMIUM_FEATURES_LIST,
+  VOICE_CATEGORY_OPTIONS,
+} from '../services/api';
 
 const EVERGREEN_RELEASE_URL = 'https://github.com/chaoscutis1tg/ChaosCloneVoice/releases/latest';
 
@@ -75,6 +82,11 @@ function buildZaloHandoverText(rec, vendorInfo) {
   const planName = normalizePlanDisplayName(rec);
   const scopeFeature = rec.tier === 'basic' ? 'Gói Cơ bản' : 'Đầy đủ tính năng';
   const voicesCount = rec.voice_count ?? rec.allowed_voices?.length ?? 0;
+  const extraEmoCnt = Number(rec.extra_emotion_count || 0);
+  const voiceSummaryLine =
+    extraEmoCnt > 0
+      ? `${voicesCount} nhân vật (+${extraEmoCnt} sắc thái cảm xúc mở rộng)`
+      : `${voicesCount} giọng chuẩn`;
   const expText = formatExpiryNatural(rec);
   const supportParts = [vendorInfo?.admin_name, vendorInfo?.phone_zalo].filter(Boolean);
 
@@ -85,7 +97,7 @@ function buildZaloHandoverText(rec, vendorInfo) {
     `- Gói đăng ký: ${planName} (${scopeFeature})`,
     `- Thời hạn: ${expText}`,
     `- Mã thiết bị: ${rec.hwid}`,
-    `- Giọng mẫu đi kèm: ${voicesCount} giọng`,
+    `- Giọng mẫu đi kèm: ${voiceSummaryLine}`,
     ``,
     `1. Link tải bộ cài:`,
     `${EVERGREEN_RELEASE_URL}`,
@@ -134,6 +146,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
   const [serverDeploymentMode, setServerDeploymentMode] = useState('web_lan');
   const [allVoices, setAllVoices] = useState([]);
   const [voiceEmotionCounts, setVoiceEmotionCounts] = useState({});
+  const [voiceCatalogDetails, setVoiceCatalogDetails] = useState({});
   const [royaltyFreeVoices, setRoyaltyFreeVoices] = useState([]);
 
   // Form cấp Key (Tab 1)
@@ -156,9 +169,11 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
   const [demoMaxRenders, setDemoMaxRenders] = useState(15);
   const [forceAntiScam, setForceAntiScam] = useState(false);
 
-  // Kho giọng mở khóa theo Key
+  // Kho giọng & sắc thái mở khóa theo Key
   const [keyAllowedVoices, setKeyAllowedVoices] = useState([]);
+  const [keyVoiceEmotions, setKeyVoiceEmotions] = useState({});
   const [voiceSearch, setVoiceSearch] = useState('');
+  const [voiceGroupFilter, setVoiceGroupFilter] = useState('all');
   const [voiceCombos, setVoiceCombos] = useState([]);
   const [showNewComboInput, setShowNewComboInput] = useState(false);
   const [newComboName, setNewComboName] = useState('');
@@ -232,13 +247,27 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
 
         const voicesList = Array.isArray(data.voices) ? data.voices : [];
         const rfList = Array.isArray(data.royalty_free_voices) ? data.royalty_free_voices : [];
+        const detailsMap =
+          data.voice_catalog_details && typeof data.voice_catalog_details === 'object'
+            ? data.voice_catalog_details
+            : {};
         setAllVoices(voicesList);
+        setVoiceCatalogDetails(detailsMap);
         if (data.voice_emotion_counts && typeof data.voice_emotion_counts === 'object') {
           setVoiceEmotionCounts(data.voice_emotion_counts);
         }
         setRoyaltyFreeVoices(rfList);
         const defaultVoices = rfList.length > 0 ? rfList : voicesList.slice(0, 5);
         setKeyAllowedVoices((prev) => (prev.length > 0 ? prev : defaultVoices));
+        setKeyVoiceEmotions((prev) => {
+          if (Object.keys(prev).length > 0) return prev;
+          const initMap = {};
+          for (const vn of defaultVoices) {
+            const baseEk = detailsMap[vn]?.base_emotion || 'normal';
+            initMap[vn] = [baseEk];
+          }
+          return initMap;
+        });
 
         if (data.vendor_contact) {
           setAdminName(data.vendor_contact.admin_name || 'Admin ChaoStudio');
@@ -279,11 +308,124 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
     contact_link: contactLink.trim(),
   };
 
-  const toggleKeyAllowedVoice = (vName) => {
-    setKeyAllowedVoices((prev) =>
-      prev.includes(vName) ? prev.filter((x) => x !== vName) : [...prev, vName]
-    );
+  const getBaseEmotionForVoice = (vName) => voiceCatalogDetails?.[vName]?.base_emotion || 'normal';
+
+  const getVoiceEmotionItems = (vName) => {
+    const items = voiceCatalogDetails?.[vName]?.emotions;
+    if (Array.isArray(items) && items.length > 0) return items;
+    return [{ id: 'normal', label: 'Bình thường', is_base: true }];
   };
+
+  const getSelectedEmotionsForVoice = (vName) => {
+    if (!keyAllowedVoices.includes(vName)) return [];
+    const saved = keyVoiceEmotions[vName];
+    if (Array.isArray(saved) && saved.length > 0) return saved;
+    return [getBaseEmotionForVoice(vName)];
+  };
+
+  const applyVoiceSelectionPreset = (
+    voicesArray,
+    includeAllEmotions = false,
+    explicitVoiceEmotions = null
+  ) => {
+    const validSet = new Set(allVoices);
+    const cleanList = Array.from(new Set((voicesArray || []).filter((v) => validSet.has(v))));
+    const nextEmoMap = {};
+    for (const vn of cleanList) {
+      const baseEk = getBaseEmotionForVoice(vn);
+      const validEmoIds = new Set(getVoiceEmotionItems(vn).map((e) => e.id));
+      if (
+        explicitVoiceEmotions &&
+        typeof explicitVoiceEmotions === 'object' &&
+        Array.isArray(explicitVoiceEmotions[vn]) &&
+        explicitVoiceEmotions[vn].length > 0
+      ) {
+        const filteredIds = explicitVoiceEmotions[vn].filter((ek) => validEmoIds.has(ek));
+        nextEmoMap[vn] = filteredIds.length > 0 ? filteredIds : [baseEk];
+      } else if (includeAllEmotions) {
+        nextEmoMap[vn] = getVoiceEmotionItems(vn).map((e) => e.id);
+      } else {
+        // Mặc định: tích nhân vật chỉ mở giọng gốc Bình thường, KHÔNG tự mở các cảm xúc phụ
+        nextEmoMap[vn] = [baseEk];
+      }
+    }
+    setKeyAllowedVoices(cleanList);
+    setKeyVoiceEmotions(nextEmoMap);
+  };
+
+  const toggleKeyAllowedVoice = (vName) => {
+    const baseEk = getBaseEmotionForVoice(vName);
+    if (keyAllowedVoices.includes(vName)) {
+      setKeyAllowedVoices((prev) => prev.filter((x) => x !== vName));
+      setKeyVoiceEmotions((prev) => {
+        const next = { ...prev };
+        delete next[vName];
+        return next;
+      });
+    } else {
+      setKeyAllowedVoices((prev) => [...prev, vName]);
+      setKeyVoiceEmotions((prev) => ({
+        ...prev,
+        [vName]: [baseEk],
+      }));
+    }
+  };
+
+  const toggleSingleVoiceEmotion = (vName, emoId) => {
+    const baseEk = getBaseEmotionForVoice(vName);
+    const isPicked = keyAllowedVoices.includes(vName);
+    if (!isPicked) {
+      const initEmos = emoId === baseEk ? [baseEk] : [baseEk, emoId];
+      setKeyAllowedVoices((prev) => [...prev, vName]);
+      setKeyVoiceEmotions((prev) => ({ ...prev, [vName]: initEmos }));
+      return;
+    }
+
+    const curEmos = getSelectedEmotionsForVoice(vName);
+    if (curEmos.includes(emoId)) {
+      const nextEmos = curEmos.filter((x) => x !== emoId);
+      if (nextEmos.length === 0) {
+        setKeyAllowedVoices((prev) => prev.filter((x) => x !== vName));
+        setKeyVoiceEmotions((prev) => {
+          const next = { ...prev };
+          delete next[vName];
+          return next;
+        });
+      } else {
+        setKeyVoiceEmotions((prev) => ({ ...prev, [vName]: nextEmos }));
+      }
+    } else {
+      setKeyVoiceEmotions((prev) => ({ ...prev, [vName]: [...curEmos, emoId] }));
+    }
+  };
+
+  const setAllEmotionsOnSingleVoice = (vName, unlockAll) => {
+    const baseEk = getBaseEmotionForVoice(vName);
+    const nextEmos = unlockAll ? getVoiceEmotionItems(vName).map((e) => e.id) : [baseEk];
+    if (!keyAllowedVoices.includes(vName)) {
+      setKeyAllowedVoices((prev) => [...prev, vName]);
+    }
+    setKeyVoiceEmotions((prev) => ({ ...prev, [vName]: nextEmos }));
+  };
+
+  const buildPayloadVoiceEmotions = () => {
+    const out = {};
+    for (const vn of keyAllowedVoices) {
+      out[vn] = getSelectedEmotionsForVoice(vn);
+    }
+    return out;
+  };
+
+  const selectedExtraEmotionCount = keyAllowedVoices.reduce((acc, vn) => {
+    const baseEk = getBaseEmotionForVoice(vn);
+    const pickedEmos = getSelectedEmotionsForVoice(vn);
+    return acc + pickedEmos.filter((ek) => ek !== baseEk).length;
+  }, 0);
+
+  const totalCatalogExtraEmotions = allVoices.reduce((acc, vn) => {
+    const cnt = getVoiceEmotionItems(vn).length;
+    return acc + Math.max(0, cnt - 1);
+  }, 0);
 
   const handleIssueKey = async () => {
     if (!buyerHwid.trim() || issuingKey) return;
@@ -302,6 +444,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
         allowed_features: buyerTier === 'vip' ? null : buyerFeatures,
         price_vnd: Math.max(0, Math.round(Number(effectiveBuyerPriceVnd) || 0)),
         allowed_voices: keyAllowedVoices,
+        allowed_voice_emotions: buildPayloadVoiceEmotions(),
         force_anti_scam: Boolean(forceAntiScam),
       };
       if (buyerPlan === 'custom') {
@@ -480,7 +623,11 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
       const res = await apiFetch('/api/seller/combos', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: clean, voices: keyAllowedVoices }),
+        body: JSON.stringify({
+          name: clean,
+          voices: keyAllowedVoices,
+          voice_emotions: buildPayloadVoiceEmotions(),
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || 'Không thể lưu nhóm giọng.');
@@ -524,9 +671,19 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
 
     const validSet = new Set(allVoices);
     const restoredVoices = (cust.allowed_voices || []).filter((v) => validSet.has(v));
-    setKeyAllowedVoices(restoredVoices);
+    const hasSavedGranular =
+      Boolean(cust.emotion_granular) ||
+      (cust.allowed_voice_emotions &&
+        typeof cust.allowed_voice_emotions === 'object' &&
+        Object.keys(cust.allowed_voice_emotions).length > 0);
+    applyVoiceSelectionPreset(
+      restoredVoices,
+      false,
+      hasSavedGranular ? cust.allowed_voice_emotions : null
+    );
+    const extraCnt = Number(cust.extra_emotion_count || 0);
     setPrefilledNotice(
-      `Đang nạp hồ sơ khách "${cust.customer_name}" (${cust.hwid} • ${restoredVoices.length} giọng mẫu). Kiểm tra lại thời hạn hoặc giọng rồi bấm Tạo mã kích hoạt.`
+      `Đang nạp hồ sơ khách "${cust.customer_name}" (${cust.hwid} • ${restoredVoices.length} nhân vật${extraCnt > 0 ? ` + ${extraCnt} cảm xúc phụ` : ''}). Kiểm tra lại thời hạn hoặc sắc thái rồi bấm Tạo mã kích hoạt.`
     );
     setActiveTab('issue');
     const scroller = document.querySelector('.cs-workspace-scroll');
@@ -709,10 +866,59 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
     isIssuedForCurrentPc && issuedResult?.scope === currentRunningScope
   );
 
-  const filteredVoices = allVoices.filter((vName) => {
-    const q = voiceSearch.trim().toLowerCase();
-    return !q || vName.toLowerCase().includes(q);
+  const multiEmotionVoices = allVoices.filter(
+    (vName) => (voiceEmotionCounts[vName] || getVoiceEmotionItems(vName).length) > 1
+  );
+
+  const categoryLabelById = Object.fromEntries(
+    VOICE_CATEGORY_OPTIONS.map((c) => [c.id, c.label])
+  );
+
+  const availableCategoryTabs = VOICE_CATEGORY_OPTIONS.filter((c) => {
+    if (c.id === 'all') return false;
+    return allVoices.some((v) => (voiceCatalogDetails?.[v]?.category || '') === c.id);
   });
+
+  const filteredVoices = allVoices.filter((vName) => {
+    const meta = voiceCatalogDetails?.[vName] || {};
+    const emoItems = getVoiceEmotionItems(vName);
+    if (voiceGroupFilter === 'selected' && !keyAllowedVoices.includes(vName)) return false;
+    if (voiceGroupFilter === 'multi_emotion' && emoItems.length <= 1) return false;
+    if (voiceGroupFilter === 'royalty_free' && !royaltyFreeVoices.includes(vName)) return false;
+    if (
+      !['all', 'selected', 'multi_emotion', 'royalty_free'].includes(voiceGroupFilter) &&
+      (meta.category || '') !== voiceGroupFilter
+    ) {
+      return false;
+    }
+
+    const q = voiceSearch.trim().toLowerCase();
+    if (!q) return true;
+    if (vName.toLowerCase().includes(q)) return true;
+    return emoItems.some((e) => (e.label || '').toLowerCase().includes(q));
+  });
+
+  const handleBatchToggleFilteredVoices = (selectFlag) => {
+    if (selectFlag) {
+      const merged = Array.from(new Set([...keyAllowedVoices, ...filteredVoices]));
+      const nextMap = { ...keyVoiceEmotions };
+      for (const vn of filteredVoices) {
+        if (!Array.isArray(nextMap[vn]) || nextMap[vn].length === 0) {
+          nextMap[vn] = [getBaseEmotionForVoice(vn)];
+        }
+      }
+      setKeyAllowedVoices(merged);
+      setKeyVoiceEmotions(nextMap);
+    } else {
+      const removeSet = new Set(filteredVoices);
+      setKeyAllowedVoices((prev) => prev.filter((v) => !removeSet.has(v)));
+      setKeyVoiceEmotions((prev) => {
+        const next = { ...prev };
+        for (const vn of filteredVoices) delete next[vn];
+        return next;
+      });
+    }
+  };
 
   const filteredCustomers = (customersData?.customers || []).filter((c) => {
     if (crmFilter === 'active' && c.status !== 'active' && c.status !== 'lifetime') return false;
@@ -1226,7 +1432,10 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                 className="btn-generate"
               >
                 {issuingKey ? <Loader2 size={16} className="loader" /> : <KeyRound size={16} />}
-                <span>Tạo mã kích hoạt ({keyAllowedVoices.length} giọng mẫu)</span>
+                <span>
+                  Tạo mã kích hoạt ({keyAllowedVoices.length} giọng
+                  {selectedExtraEmotionCount > 0 ? ` • +${selectedExtraEmotionCount} cảm xúc` : ' • chỉ gốc'})
+                </span>
               </button>
 
               {issueErr && (
@@ -1276,6 +1485,12 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                       <span className="mono">{issuedResult.hwid}</span>
                       <span>• {normalizePlanDisplayName(issuedResult)}</span>
                       <span>• {formatExpiryNatural(issuedResult)}</span>
+                      <span>
+                        • {(issuedResult.allowed_voices || []).length} giọng
+                        {Number(issuedResult.extra_emotion_count || 0) > 0
+                          ? ` (+${issuedResult.extra_emotion_count} cảm xúc)`
+                          : ' (chỉ gốc)'}
+                      </span>
                       <span className="mono">• Mã CN: {buildCertificateSerial(issuedResult)}</span>
                     </div>
                   </div>
@@ -1370,35 +1585,102 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
               </div>
             )}
 
-            {/* KHUNG PHÂN QUYỀN KHO GIỌNG MẪU */}
-            <div className="studio-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.62rem' }}>
-              <div className="section-header" style={{ marginBottom: 0 }}>
-                <div className="section-title">
-                  <span>Giọng mẫu đi kèm Key ({keyAllowedVoices.length}/{allVoices.length})</span>
+            {/* KHUNG PHÂN QUYỀN KHO GIỌNG MẪU & SẮC THÁI CẢM XÚC THÔNG MINH */}
+            <div className="studio-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.68rem' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'flex-start',
+                  gap: '0.55rem',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div className="section-title" style={{ gap: '0.45rem', flexWrap: 'wrap' }}>
+                    <span>Phân quyền Giọng &amp; Cảm xúc theo Key</span>
+                    <span
+                      className="readonly-badge mono"
+                      style={{
+                        fontSize: '0.7rem',
+                        color: 'var(--cs-primary-ink)',
+                        fontWeight: 700,
+                      }}
+                    >
+                      {keyAllowedVoices.length}/{allVoices.length} nhân vật
+                    </span>
+                    <span
+                      className="readonly-badge"
+                      style={{
+                        fontSize: '0.69rem',
+                        color: selectedExtraEmotionCount > 0 ? 'var(--cs-success)' : 'var(--cs-text-muted)',
+                        borderColor:
+                          selectedExtraEmotionCount > 0
+                            ? 'color-mix(in srgb, var(--cs-success) 45%, var(--cs-border))'
+                            : undefined,
+                        background: selectedExtraEmotionCount > 0 ? 'var(--cs-success-surface)' : undefined,
+                        fontWeight: selectedExtraEmotionCount > 0 ? 700 : 500,
+                      }}
+                    >
+                      {selectedExtraEmotionCount > 0
+                        ? `+${selectedExtraEmotionCount} cảm xúc phụ`
+                        : 'Chỉ giọng gốc Bình thường'}
+                    </span>
+                  </div>
+                  <p style={{ fontSize: '0.73rem', color: 'var(--cs-text-muted)', margin: '0.16rem 0 0', lineHeight: 1.44 }}>
+                    Tích nhân vật mặc định chỉ mở giọng <strong>Bình thường (Gốc)</strong>. Nhân vật nào có thêm cảm xúc phụ, bạn tích cảm xúc nào Key mới mở cảm xúc đó.
+                  </p>
                 </div>
+
                 <div style={{ display: 'flex', gap: '0.32rem', flexWrap: 'wrap' }}>
                   {royaltyFreeVoices.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => setKeyAllowedVoices(royaltyFreeVoices)}
+                      onClick={() => applyVoiceSelectionPreset(royaltyFreeVoices, false)}
                       className="tag-pill"
                       style={{ fontSize: '0.72rem' }}
+                      title="Chọn bộ giọng miễn bản quyền mặc định (chỉ mở giọng gốc Bình thường)"
                     >
                       Mặc định ({royaltyFreeVoices.length})
                     </button>
                   )}
                   <button
                     type="button"
-                    onClick={() => setKeyAllowedVoices(allVoices)}
+                    onClick={() => applyVoiceSelectionPreset(allVoices, false)}
                     className="tag-pill"
                     style={{ fontSize: '0.72rem' }}
+                    title="Chọn toàn bộ nhân vật nhưng chỉ cấp giọng gốc Bình thường (khóa các cảm xúc phụ)"
                   >
-                    Chọn hết ({allVoices.length})
+                    Chọn hết • Chỉ gốc ({allVoices.length})
                   </button>
+                  {totalCatalogExtraEmotions > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => applyVoiceSelectionPreset(allVoices, true)}
+                      className="tag-pill"
+                      style={{
+                        fontSize: '0.72rem',
+                        color:
+                          keyAllowedVoices.length === allVoices.length &&
+                          selectedExtraEmotionCount === totalCatalogExtraEmotions
+                            ? 'var(--cs-success)'
+                            : 'var(--cs-primary-ink)',
+                        borderColor:
+                          keyAllowedVoices.length === allVoices.length &&
+                          selectedExtraEmotionCount === totalCatalogExtraEmotions
+                            ? 'var(--cs-success)'
+                            : undefined,
+                      }}
+                      title="Mở toàn bộ nhân vật kèm tất cả sắc thái cảm xúc mở rộng"
+                    >
+                      <Sparkles size={11} />
+                      <span>Full + Cảm xúc (+{totalCatalogExtraEmotions})</span>
+                    </button>
+                  )}
                   {keyAllowedVoices.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => setKeyAllowedVoices([])}
+                      onClick={() => applyVoiceSelectionPreset([], false)}
                       className="tag-pill"
                       style={{ fontSize: '0.72rem' }}
                     >
@@ -1424,22 +1706,38 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
               {/* Nhóm giọng lưu nhanh */}
               {voiceCombos.length > 0 && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.32rem', alignItems: 'center' }}>
-                  <span style={{ fontSize: '0.72rem', color: 'var(--cs-text-muted)', marginRight: '0.15rem' }}>
-                    Nhóm nhanh:
+                  <span style={{ fontSize: '0.71rem', color: 'var(--cs-text-muted)', marginRight: '0.12rem', fontWeight: 600 }}>
+                    Combo nhanh:
                   </span>
                   {voiceCombos.map((cb) => {
                     const cbVoices = Array.isArray(cb.voices) ? cb.voices : [];
-                    const isExactMatch =
+                    const cbAllEmo = Boolean(cb.include_all_emotions);
+                    const isVoiceSetMatch =
                       cbVoices.length === keyAllowedVoices.length &&
                       cbVoices.every((v) => keyAllowedVoices.includes(v));
+                    const isExactMatch =
+                      isVoiceSetMatch &&
+                      (cbAllEmo
+                        ? selectedExtraEmotionCount === totalCatalogExtraEmotions
+                        : !cb.voice_emotions || Object.keys(cb.voice_emotions).length === 0
+                          ? selectedExtraEmotionCount === 0
+                          : true);
                     return (
                       <span key={cb.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.12rem' }}>
                         <button
                           type="button"
-                          onClick={() => setKeyAllowedVoices(cbVoices)}
+                          onClick={() =>
+                            applyVoiceSelectionPreset(
+                              cbVoices,
+                              cbAllEmo,
+                              cb.voice_emotions && Object.keys(cb.voice_emotions).length > 0
+                                ? cb.voice_emotions
+                                : null
+                            )
+                          }
                           className="tag-pill"
                           style={{
-                            fontSize: '0.72rem',
+                            fontSize: '0.71rem',
                             padding: '0.18rem 0.52rem',
                             background: isExactMatch ? 'var(--cs-primary-soft)' : 'var(--cs-well-bg)',
                             borderColor: isExactMatch ? 'var(--cs-primary)' : 'var(--cs-border)',
@@ -1490,7 +1788,7 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') handleSaveNewCombo();
                     }}
-                    placeholder={`Tên nhóm cho ${keyAllowedVoices.length} giọng đang chọn...`}
+                    placeholder={`Tên nhóm (${keyAllowedVoices.length} giọng${selectedExtraEmotionCount > 0 ? ` + ${selectedExtraEmotionCount} cảm xúc` : ''})...`}
                     className="control-input"
                     style={{ flex: '1 1 180px', minHeight: '34px', fontSize: '0.78rem' }}
                   />
@@ -1502,31 +1800,145 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                     style={{ minHeight: '34px', fontSize: '0.76rem' }}
                   >
                     {savingCombo ? <Loader2 size={13} className="loader" /> : <Save size={13} />}
-                    <span>Lưu</span>
+                    <span>Lưu nhóm</span>
                   </button>
                 </div>
               )}
 
-              <div style={{ position: 'relative' }}>
-                <Search
-                  size={13}
-                  style={{
-                    position: 'absolute',
-                    left: '0.7rem',
-                    top: '50%',
-                    transform: 'translateY(-50%)',
-                    color: 'var(--cs-text-subtle)',
-                    pointerEvents: 'none',
-                  }}
-                />
-                <input
-                  type="text"
-                  value={voiceSearch}
-                  onChange={(e) => setVoiceSearch(e.target.value)}
-                  placeholder="Lọc nhanh tên giọng..."
-                  className="control-input"
-                  style={{ minHeight: '34px', fontSize: '0.78rem', paddingLeft: '2rem' }}
-                />
+              {/* Thanh tìm kiếm + Tab lọc thông minh theo nhóm và Đa cảm xúc */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.42rem' }}>
+                <div style={{ position: 'relative' }}>
+                  <Search
+                    size={13}
+                    style={{
+                      position: 'absolute',
+                      left: '0.7rem',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      color: 'var(--cs-text-subtle)',
+                      pointerEvents: 'none',
+                    }}
+                  />
+                  <input
+                    type="text"
+                    value={voiceSearch}
+                    onChange={(e) => setVoiceSearch(e.target.value)}
+                    placeholder="Tìm tên nhân vật hoặc sắc thái cảm xúc (VD: Ngọc Hoa, Nhẹ nhàng...)"
+                    className="control-input"
+                    style={{
+                      minHeight: '35px',
+                      fontSize: '0.78rem',
+                      paddingLeft: '2rem',
+                      paddingRight: voiceSearch ? '2rem' : '0.75rem',
+                    }}
+                  />
+                  {voiceSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setVoiceSearch('')}
+                      style={{
+                        position: 'absolute',
+                        right: '0.5rem',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        background: 'transparent',
+                        border: 'none',
+                        color: 'var(--cs-text-subtle)',
+                        cursor: 'pointer',
+                        display: 'flex',
+                      }}
+                      aria-label="Xóa tìm kiếm giọng"
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.28rem', alignItems: 'center' }}>
+                  {[
+                    { id: 'all', label: `Tất cả (${allVoices.length})` },
+                    { id: 'selected', label: `Đã chọn (${keyAllowedVoices.length})` },
+                    ...(multiEmotionVoices.length > 0
+                      ? [{ id: 'multi_emotion', label: `Đa cảm xúc (${multiEmotionVoices.length})`, accent: true }]
+                      : []),
+                    ...(royaltyFreeVoices.length > 0
+                      ? [{ id: 'royalty_free', label: `Miễn BQ (${royaltyFreeVoices.length})` }]
+                      : []),
+                    ...availableCategoryTabs.map((cat) => ({
+                      id: cat.id,
+                      label: `${cat.label} (${allVoices.filter((v) => (voiceCatalogDetails?.[v]?.category || '') === cat.id).length})`,
+                    })),
+                  ].map((tab) => {
+                    const active = voiceGroupFilter === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setVoiceGroupFilter(tab.id)}
+                        className="tag-pill"
+                        style={{
+                          fontSize: '0.7rem',
+                          padding: '0.16rem 0.5rem',
+                          background: active
+                            ? 'var(--cs-primary-soft)'
+                            : tab.accent
+                              ? 'var(--cs-success-surface)'
+                              : 'var(--cs-well-bg)',
+                          borderColor: active
+                            ? 'var(--cs-primary)'
+                            : tab.accent
+                              ? 'color-mix(in srgb, var(--cs-success) 40%, var(--cs-border))'
+                              : 'var(--cs-border)',
+                          color: active
+                            ? 'var(--cs-primary-ink)'
+                            : tab.accent
+                              ? 'var(--cs-success)'
+                              : 'var(--cs-text-muted)',
+                          fontWeight: active || tab.accent ? 700 : 500,
+                        }}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {(voiceGroupFilter !== 'all' || voiceSearch.trim()) && filteredVoices.length > 0 && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '0.4rem',
+                      flexWrap: 'wrap',
+                      fontSize: '0.72rem',
+                      color: 'var(--cs-text-muted)',
+                      padding: '0.25rem 0.45rem',
+                      borderRadius: '8px',
+                      background: 'var(--cs-well-bg)',
+                    }}
+                  >
+                    <span>Đang hiển thị {filteredVoices.length} nhân vật theo bộ lọc</span>
+                    <div style={{ display: 'flex', gap: '0.3rem' }}>
+                      <button
+                        type="button"
+                        onClick={() => handleBatchToggleFilteredVoices(true)}
+                        className="tag-pill"
+                        style={{ fontSize: '0.69rem', padding: '0.12rem 0.45rem', color: 'var(--cs-primary-ink)' }}
+                      >
+                        + Chọn nhóm này (Chỉ gốc)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleBatchToggleFilteredVoices(false)}
+                        className="tag-pill"
+                        style={{ fontSize: '0.69rem', padding: '0.12rem 0.45rem' }}
+                      >
+                        Bỏ nhóm này
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {keyAllowedVoices.length === 0 && (
@@ -1559,49 +1971,268 @@ export default function SellerAdmin({ licenseInfo, onLicenseUpdated }) {
                 </div>
               )}
 
+              {/* LƯỚI THẺ NHÂN VẬT 2 CỘT + KHAY TÍCH CHỌN TỪNG SẮC THÁI CẢM XÚC */}
               <div
                 style={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  gap: '0.35rem',
-                  maxHeight: '290px',
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))',
+                  gap: '0.42rem',
+                  maxHeight: '390px',
                   overflowY: 'auto',
-                  padding: '0.58rem',
-                  borderRadius: '10px',
+                  padding: '0.55rem',
+                  borderRadius: '11px',
                   background: 'var(--cs-well-bg)',
                   border: '1px solid var(--cs-border)',
                 }}
               >
-                {filteredVoices.map((vName) => {
-                  const picked = keyAllowedVoices.includes(vName);
-                  const emoCnt = voiceEmotionCounts[vName] || 1;
-                  return (
-                    <button
-                      key={vName}
-                      type="button"
-                      onClick={() => toggleKeyAllowedVoice(vName)}
-                      className="tag-pill"
-                      style={{
-                        fontSize: '0.74rem',
-                        background: picked ? 'var(--cs-success-surface)' : 'var(--cs-card-bg)',
-                        borderColor: picked
-                          ? 'color-mix(in srgb, var(--cs-success) 52%, var(--cs-border))'
-                          : 'var(--cs-border)',
-                        color: picked ? 'var(--cs-success)' : 'var(--cs-text-muted)',
-                        fontWeight: picked ? 700 : 500,
-                      }}
-                      title={
-                        emoCnt > 1
-                          ? `${vName} — Đã nhúng sẵn ${emoCnt} sắc thái cảm xúc đi kèm khi cấp Key`
-                          : vName
-                      }
-                    >
-                      {picked ? '✓ ' : ''}
-                      {vName}
-                      {emoCnt > 1 ? ` (${emoCnt} sắc thái)` : ''}
-                    </button>
-                  );
-                })}
+                {filteredVoices.length === 0 ? (
+                  <div
+                    style={{
+                      gridColumn: '1 / -1',
+                      padding: '1.1rem 0.8rem',
+                      textAlign: 'center',
+                      fontSize: '0.77rem',
+                      color: 'var(--cs-text-muted)',
+                    }}
+                  >
+                    Không có nhân vật nào khớp bộ lọc hiện tại.
+                  </div>
+                ) : (
+                  filteredVoices.map((vName) => {
+                    const picked = keyAllowedVoices.includes(vName);
+                    const emoItems = getVoiceEmotionItems(vName);
+                    const hasMultiEmotions = emoItems.length > 1;
+                    const pickedEmos = getSelectedEmotionsForVoice(vName);
+                    const baseEk = getBaseEmotionForVoice(vName);
+                    const pickedExtraCount = pickedEmos.filter((ek) => ek !== baseEk).length;
+                    const isRf = royaltyFreeVoices.includes(vName);
+                    const catCode = voiceCatalogDetails?.[vName]?.category || '';
+                    const catLabel = categoryLabelById[catCode] || '';
+                    const allEmosUnlocked = picked && pickedEmos.length === emoItems.length;
+
+                    return (
+                      <div
+                        key={vName}
+                        style={{
+                          gridColumn: hasMultiEmotions ? '1 / -1' : undefined,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '0.42rem',
+                          padding: '0.46rem 0.6rem',
+                          borderRadius: '10px',
+                          background: picked ? 'var(--cs-card-bg)' : 'color-mix(in srgb, var(--cs-card-bg) 55%, transparent)',
+                          border: `1px solid ${
+                            picked
+                              ? pickedExtraCount > 0
+                                ? 'color-mix(in srgb, var(--cs-success) 58%, var(--cs-border))'
+                                : 'color-mix(in srgb, var(--cs-primary) 55%, var(--cs-border))'
+                              : 'var(--cs-border)'
+                          }`,
+                          transition: 'border-color 140ms ease, background 140ms ease',
+                          minWidth: 0,
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '0.45rem',
+                            minWidth: 0,
+                          }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => toggleKeyAllowedVoice(vName)}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '0.45rem',
+                              background: 'transparent',
+                              border: 'none',
+                              padding: 0,
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                              flex: 1,
+                              minWidth: 0,
+                              color: picked ? 'var(--cs-text)' : 'var(--cs-text-muted)',
+                            }}
+                            title={
+                              hasMultiEmotions
+                                ? `Tích "${vName}" sẽ chỉ mở giọng gốc Bình thường. Hãy tích thêm từng cảm xúc phụ bên dưới nếu muốn cấp kèm Key.`
+                                : `Bật / tắt quyền sử dụng giọng "${vName}"`
+                            }
+                          >
+                            <span
+                              style={{
+                                width: '17px',
+                                height: '17px',
+                                borderRadius: '5px',
+                                flexShrink: 0,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                background: picked
+                                  ? pickedExtraCount > 0
+                                    ? 'var(--cs-success)'
+                                    : 'var(--cs-primary)'
+                                  : 'var(--cs-well-bg)',
+                                border: `1px solid ${
+                                  picked
+                                    ? pickedExtraCount > 0
+                                      ? 'var(--cs-success)'
+                                      : 'var(--cs-primary)'
+                                    : 'var(--cs-border-control)'
+                                }`,
+                                color: '#fff',
+                              }}
+                            >
+                              {picked && <Check size={11} strokeWidth={3} />}
+                            </span>
+                            <span
+                              style={{
+                                fontSize: '0.77rem',
+                                fontWeight: picked ? 700 : 550,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {vName}
+                            </span>
+                          </button>
+
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.28rem', flexShrink: 0 }}>
+                            {isRf && !hasMultiEmotions && (
+                              <span
+                                style={{
+                                  fontSize: '0.64rem',
+                                  padding: '0.08rem 0.36rem',
+                                  borderRadius: '999px',
+                                  background: 'var(--cs-well-bg)',
+                                  color: 'var(--cs-text-subtle)',
+                                  fontWeight: 600,
+                                }}
+                              >
+                                Miễn BQ
+                              </span>
+                            )}
+                            {!isRf && catLabel && !hasMultiEmotions && (
+                              <span
+                                style={{
+                                  fontSize: '0.64rem',
+                                  padding: '0.08rem 0.36rem',
+                                  borderRadius: '999px',
+                                  background: 'var(--cs-well-bg)',
+                                  color: 'var(--cs-text-subtle)',
+                                }}
+                              >
+                                {catLabel}
+                              </span>
+                            )}
+                            {hasMultiEmotions && (
+                              <>
+                                <span
+                                  style={{
+                                    fontSize: '0.68rem',
+                                    padding: '0.1rem 0.44rem',
+                                    borderRadius: '999px',
+                                    fontWeight: 700,
+                                    background: !picked
+                                      ? 'var(--cs-well-bg)'
+                                      : pickedExtraCount > 0
+                                        ? 'var(--cs-success-surface)'
+                                        : 'var(--cs-primary-soft)',
+                                    color: !picked
+                                      ? 'var(--cs-text-muted)'
+                                      : pickedExtraCount > 0
+                                        ? 'var(--cs-success)'
+                                        : 'var(--cs-primary-ink)',
+                                  }}
+                                >
+                                  {picked
+                                    ? `${pickedEmos.length}/${emoItems.length} sắc thái`
+                                    : `${emoItems.length} sắc thái`}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setAllEmotionsOnSingleVoice(vName, !allEmosUnlocked)}
+                                  className="tag-pill"
+                                  style={{
+                                    fontSize: '0.67rem',
+                                    padding: '0.1rem 0.42rem',
+                                    color: allEmosUnlocked ? 'var(--cs-text-muted)' : 'var(--cs-primary-ink)',
+                                  }}
+                                  title={
+                                    allEmosUnlocked
+                                      ? 'Thu về chỉ mở giọng gốc Bình thường'
+                                      : `Mở toàn bộ ${emoItems.length} sắc thái của ${vName}`
+                                  }
+                                >
+                                  {allEmosUnlocked ? 'Chỉ gốc' : 'Mở đủ sắc thái'}
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        {hasMultiEmotions && (
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              flexWrap: 'wrap',
+                              gap: '0.32rem',
+                              paddingTop: '0.34rem',
+                              borderTop: '1px dashed var(--cs-border)',
+                            }}
+                          >
+                            <span style={{ fontSize: '0.69rem', color: 'var(--cs-text-subtle)', marginRight: '0.1rem' }}>
+                              Sắc thái cấp kèm Key:
+                            </span>
+                            {emoItems.map((em) => {
+                              const emoChecked = picked && pickedEmos.includes(em.id);
+                              return (
+                                <button
+                                  key={em.id}
+                                  type="button"
+                                  onClick={() => toggleSingleVoiceEmotion(vName, em.id)}
+                                  className="tag-pill"
+                                  style={{
+                                    fontSize: '0.71rem',
+                                    padding: '0.15rem 0.5rem',
+                                    background: emoChecked
+                                      ? em.is_base
+                                        ? 'var(--cs-primary-soft)'
+                                        : 'var(--cs-success-surface)'
+                                      : 'var(--cs-well-bg)',
+                                    borderColor: emoChecked
+                                      ? em.is_base
+                                        ? 'var(--cs-primary)'
+                                        : 'color-mix(in srgb, var(--cs-success) 52%, var(--cs-border))'
+                                      : 'var(--cs-border)',
+                                    color: emoChecked
+                                      ? em.is_base
+                                        ? 'var(--cs-primary-ink)'
+                                        : 'var(--cs-success)'
+                                      : 'var(--cs-text-muted)',
+                                    fontWeight: emoChecked ? 700 : 500,
+                                  }}
+                                >
+                                  <span>{emoChecked ? '✓' : '+'}</span>
+                                  <span>
+                                    {em.label}
+                                    {em.is_base ? ' (Gốc)' : ''}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
           </div>

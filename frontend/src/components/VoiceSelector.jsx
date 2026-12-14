@@ -81,6 +81,83 @@ export default function VoiceSelector({
     licenseInfo?.allowed_voices_mode === 'selected' && Array.isArray(licenseInfo?.allowed_voices)
       ? licenseInfo.allowed_voices.filter((v) => v && !existingNormSet.has(String(v).trim().toLowerCase()))
       : [];
+
+  const missingNoticeId =
+    missingKeyVoices.length > 0
+      ? `key_missing_voices:${licenseInfo?.key_fingerprint || 'default'}:${[...missingKeyVoices]
+          .map((v) => String(v).trim().toLowerCase())
+          .sort()
+          .join('|')}`
+      : '';
+
+  const [dismissedNoticeIds, setDismissedNoticeIds] = useState(() => {
+    try {
+      const raw = localStorage.getItem('chaostudio_acked_key_notices_v1');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [sessionKeptNoticeIds, setSessionKeptNoticeIds] = useState([]);
+
+  const serverAckedNotices = Array.isArray(licenseInfo?.acknowledged_notices)
+    ? licenseInfo.acknowledged_notices
+    : [];
+
+  const isMissingNoticeHidden =
+    !missingNoticeId ||
+    dismissedNoticeIds.includes(missingNoticeId) ||
+    (serverAckedNotices.includes(missingNoticeId) && !sessionKeptNoticeIds.includes(missingNoticeId));
+
+  const persistNoticeAckToDisk = useCallback((noticeId, hideImmediately = false) => {
+    if (!noticeId) return;
+    if (hideImmediately) {
+      setSessionKeptNoticeIds((prev) => prev.filter((id) => id !== noticeId));
+      setDismissedNoticeIds((prev) => {
+        const next = prev.includes(noticeId) ? prev : [noticeId, ...prev].slice(0, 80);
+        try {
+          localStorage.setItem('chaostudio_acked_key_notices_v1', JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    } else {
+      setSessionKeptNoticeIds((prev) => (prev.includes(noticeId) ? prev : [...prev, noticeId]));
+      try {
+        const raw = localStorage.getItem('chaostudio_acked_key_notices_v1');
+        const prev = raw ? JSON.parse(raw) : [];
+        const arr = Array.isArray(prev) ? prev : [];
+        if (!arr.includes(noticeId)) {
+          localStorage.setItem(
+            'chaostudio_acked_key_notices_v1',
+            JSON.stringify([noticeId, ...arr].slice(0, 80))
+          );
+        }
+      } catch {
+        // ignore
+      }
+    }
+    apiFetch('/api/license/ack-notice', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ notice_id: noticeId }),
+    }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!missingNoticeId || isMissingNoticeHidden || !connected || profileKeys.length === 0) {
+      return undefined;
+    }
+    // Sau khi đã hiển thị rõ trên màn hình lần đầu (~1.5s), tự động lưu dấu đã thông báo xuống ổ cứng
+    // để lần sau tắt App mở lại không còn hiện lặp lại gây phiền.
+    const timer = setTimeout(() => {
+      persistNoticeAckToDisk(missingNoticeId, false);
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [missingNoticeId, isMissingNoticeHidden, connected, profileKeys.length, persistNoticeAckToDisk]);
   const [searchTerm, setSearchTerm] = useState('');
   const [activeCategory, setActiveCategory] = useState('all');
   const [addSourceMode, setAddSourceMode] = useState('upload');
@@ -904,20 +981,44 @@ export default function VoiceSelector({
             </div>
           </div>
 
-          {/* Trường hợp 1: Key cấp giọng mới trên bản .EXE cũ */}
-          {profileKeys.length > 0 && missingKeyVoices.length > 0 && connected && (
+          {/* Trường hợp 1: Key cấp giọng mới trên bản .EXE cũ — chỉ hiển thị lần đầu để người dùng nắm thông tin rồi tự ẩn */}
+          {profileKeys.length > 0 && !isMissingNoticeHidden && missingKeyVoices.length > 0 && connected && (
             <div
               style={{
-                padding: '0.58rem 0.78rem',
+                padding: '0.56rem 0.76rem',
                 borderRadius: '10px',
                 background: 'var(--cs-warning-surface)',
                 border: '1px solid color-mix(in srgb, var(--cs-warning) 38%, var(--cs-border))',
-                fontSize: '0.76rem',
+                fontSize: '0.75rem',
                 color: 'var(--cs-warning)',
-                lineHeight: 1.48,
+                lineHeight: 1.46,
+                display: 'flex',
+                alignItems: 'flex-start',
+                justifyContent: 'space-between',
+                gap: '0.6rem',
               }}
             >
-              Key của bạn còn cấp thêm <strong>{missingKeyVoices.length} giọng</strong> ({missingKeyVoices.join(', ')}), nhưng file <code>.EXE</code> đang mở là bản cũ chưa nhúng các giọng này. Hãy chạy bản <code>ChaoStudio.exe</code> mới nhất từ Admin để hiển thị đủ 100%!
+              <div style={{ flex: 1, minWidth: 0 }}>
+                Key hiện tại có cấp thêm <strong>{missingKeyVoices.length} giọng</strong> ({missingKeyVoices.join(', ')}) chưa có sẵn trong gói cài này. Mở bản <code>ChaoStudio.exe</code> mới nhất từ Admin nếu bạn muốn tải đủ các giọng trên.
+              </div>
+              <button
+                type="button"
+                onClick={() => persistNoticeAckToDisk(missingNoticeId, true)}
+                className="tag-pill"
+                style={{
+                  flexShrink: 0,
+                  fontSize: '0.7rem',
+                  padding: '0.16rem 0.48rem',
+                  borderColor: 'color-mix(in srgb, var(--cs-warning) 45%, var(--cs-border))',
+                  background: 'var(--cs-card-bg)',
+                  color: 'var(--cs-text)',
+                  fontWeight: 650,
+                }}
+                title="Đã nắm thông tin — Ẩn thông báo này"
+              >
+                <span>Đã hiểu</span>
+                <X size={11} />
+              </button>
             </div>
           )}
 

@@ -71,7 +71,12 @@ from .config import (
     VOICE_CATEGORIES,
     WHISPER_HALLUCINATION_PATTERNS,
 )
-from .licensing import is_seller_machine
+from .licensing import (
+    filter_profiles_by_license,
+    get_license_status,
+    is_seller_machine,
+    resolve_permitted_emotions_for_catalog_voice,
+)
 from .network import detect_gpu_info
 from .text_processor import (
     clean_reference_transcript,
@@ -450,17 +455,41 @@ class VoiceCloneEngine:
             desired_admin_keys = [k for k in default_profiles.keys() if k in catalog_profiles]
 
         desired_wavs: set[str] = set()
+        permitted_emos_by_ak: Dict[str, Optional[set[str]]] = {}
+        sig_emo_pairs: List[Tuple[str, Tuple[str, ...]]] = []
         for ak in desired_admin_keys:
-            for wf in ((catalog_profiles.get(ak) or {}).get("emotions") or {}).values():
-                if wf:
-                    desired_wavs.add(os.path.basename(wf))
+            cat_p = catalog_profiles.get(ak) or {}
+            perm_set = resolve_permitted_emotions_for_catalog_voice(ak, cat_p, lic_info)
+            permitted_emos_by_ak[ak] = perm_set
+            raw_cat_emos = cat_p.get("emotions") or {}
+            kept_keys_for_sig: List[str] = []
+            for ek_k, wf in raw_cat_emos.items():
+                ek_low = str(ek_k).strip().lower()
+                if perm_set is None or ek_low in perm_set:
+                    kept_keys_for_sig.append(ek_low)
+                    if wf:
+                        desired_wavs.add(os.path.basename(wf))
+            if not kept_keys_for_sig and raw_cat_emos:
+                fk, fwf = (
+                    ("normal", raw_cat_emos["normal"])
+                    if "normal" in raw_cat_emos
+                    else next(iter(raw_cat_emos.items()))
+                )
+                kept_keys_for_sig.append(str(fk).strip().lower())
+                if fwf:
+                    desired_wavs.add(os.path.basename(fwf))
+            sig_emo_pairs.append((ak, tuple(sorted(kept_keys_for_sig))))
 
         disk_wavs = (
             tuple(sorted(f for f in os.listdir(SAMPLES_DIR) if f.lower().endswith(".wav")))
             if os.path.isdir(SAMPLES_DIR)
             else ()
         )
-        sig = (str(lic_info.get("key_fingerprint") or ""), tuple(desired_admin_keys), disk_wavs)
+        sig = (
+            str(lic_info.get("key_fingerprint") or ""),
+            tuple(sig_emo_pairs),
+            disk_wavs,
+        )
         if sig == self._last_vault_sync_sig and os.path.isfile(PROFILES_FILE):
             if all(os.path.isfile(os.path.join(SAMPLES_DIR, wf)) for wf in desired_wavs):
                 return
@@ -584,27 +613,50 @@ class VoiceCloneEngine:
                 if norm_v(ak) in cust_norm_set:
                     continue
                 cat_entry = dict(catalog_profiles[ak])
-                cat_emos = dict(cat_entry.get("emotions") or {})
+                perm_set = permitted_emos_by_ak.get(ak)
+                raw_cat_emos = dict(cat_entry.get("emotions") or {})
+                if perm_set is None:
+                    cat_emos = dict(raw_cat_emos)
+                else:
+                    cat_emos = {
+                        ek_i: wf_i
+                        for ek_i, wf_i in raw_cat_emos.items()
+                        if str(ek_i).strip().lower() in perm_set
+                    }
+                    if not cat_emos and raw_cat_emos:
+                        if "normal" in raw_cat_emos:
+                            cat_emos["normal"] = raw_cat_emos["normal"]
+                        else:
+                            fk, fwf = next(iter(raw_cat_emos.items()))
+                            cat_emos[fk] = fwf
+
                 for ek_ce, wf_ce in (previous_custom_emotions.get(norm_v(ak)) or {}).items():
                     if ek_ce not in cat_emos:
                         cat_emos[ek_ce] = wf_ce
                 cat_entry["emotions"] = cat_emos
 
-                cat_labels = dict(cat_entry.get("emotion_labels") or {})
+                raw_cat_labels = dict(cat_entry.get("emotion_labels") or {})
+                cat_labels = {
+                    ek_l: meta_l
+                    for ek_l, meta_l in raw_cat_labels.items()
+                    if ek_l in cat_emos
+                }
                 for ek_lb, meta_lb in (previous_custom_labels.get(norm_v(ak)) or {}).items():
                     if ek_lb in cat_emos and ek_lb not in cat_labels:
                         cat_labels[ek_lb] = meta_lb
                 if cat_labels:
                     cat_entry["emotion_labels"] = cat_labels
+                else:
+                    cat_entry.pop("emotion_labels", None)
 
                 cat_tx = {
                     ek_c: strip_hallucination_clauses(tv_c)
                     for ek_c, tv_c in (cat_entry.get("transcripts") or {}).items()
-                    if strip_hallucination_clauses(tv_c)
+                    if ek_c in cat_emos and strip_hallucination_clauses(tv_c)
                 }
                 prev_tx = previous_custom_transcripts.get(norm_v(ak)) or {}
                 for ek_p, tv_p in prev_tx.items():
-                    if ek_p not in cat_tx and tv_p:
+                    if ek_p in cat_emos and ek_p not in cat_tx and tv_p:
                         cat_tx[ek_p] = tv_p
                 cat_entry["transcripts"] = cat_tx
                 cat_entry["bundled_demo"] = True
@@ -629,7 +681,7 @@ class VoiceCloneEngine:
             )
             self._last_vault_sync_sig = (
                 str(lic_info.get("key_fingerprint") or ""),
-                tuple(desired_admin_keys),
+                tuple(sig_emo_pairs),
                 final_disk_wavs,
             )
 
@@ -680,7 +732,7 @@ class VoiceCloneEngine:
                     profiles[clean_name]["category"] = cat_clean
 
             profiles[clean_name]["emotions"][emotion] = safe_filename
-            if is_new_char or not is_seller_machine():
+            if not is_seller_machine():
                 profiles[clean_name]["user_created"] = True
                 profiles[clean_name].pop("bundled_demo", None)
             if consent_confirmed:
@@ -895,6 +947,11 @@ class VoiceCloneEngine:
 
         if matched_key:
             prof_entry = profiles[matched_key]
+            lic_now = get_license_status(is_local_request=True)
+            if lic_now.get("valid") and lic_now.get("emotion_granular"):
+                filtered_one = filter_profiles_by_license({matched_key: prof_entry}, lic_now)
+                if matched_key in filtered_one:
+                    prof_entry = filtered_one[matched_key]
             emotions = prof_entry.get("emotions", {})
             resolved_emotion = resolve_profile_emotion_key(emotion, prof_entry, default_emotion="normal")
             if resolved_emotion in emotions:
@@ -937,6 +994,11 @@ class VoiceCloneEngine:
         if not matched_key:
             return False
         prof_entry = profiles[matched_key]
+        lic_now = get_license_status(is_local_request=True)
+        if lic_now.get("valid") and lic_now.get("emotion_granular"):
+            filtered_one = filter_profiles_by_license({matched_key: prof_entry}, lic_now)
+            if matched_key in filtered_one:
+                prof_entry = filtered_one[matched_key]
         emotions = prof_entry.get("emotions", {})
         resolved_emo = resolve_profile_emotion_key(emotion, prof_entry, default_emotion="")
         if not resolved_emo or resolved_emo == "normal":
@@ -2430,6 +2492,7 @@ class VoiceCloneEngine:
                 "base_emotion": base_emo,
                 "recipe": meta.get("recipe") or {},
                 "updated_at": int(time.time()),
+                **({"customer_added": True} if not is_seller_machine() else {}),
             }
 
             self.save_profiles(profiles)
@@ -2563,12 +2626,13 @@ class VoiceCloneEngine:
                 # Xóa lời mẫu cũ của slot này (nếu ghi đè) để hệ thống nhận diện lại khớp 100% file mới
                 prof_entry["transcripts"].pop(emo_slot_key, None)
 
-            if emo_slot_key != "normal" or final_label.lower() != "bình thường":
+            if emo_slot_key != "normal" or final_label.lower() != "bình thường" or not is_seller_machine():
                 prof_entry["emotion_labels"][emo_slot_key] = {
                     "label": final_label,
                     "base_emotion": base_emo,
                     "source": "direct_file",
                     "updated_at": int(time.time()),
+                    **({"customer_added": True} if not is_seller_machine() else {}),
                 }
 
             self.save_profiles(profiles)

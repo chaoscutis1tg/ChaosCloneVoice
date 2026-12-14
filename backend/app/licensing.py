@@ -41,12 +41,15 @@ from .config import (
     LICENSE_FILE,
     LICENSE_LEDGER_FILE,
     PREMIUM_FEATURE_KEYS,
+    SAMPLES_DIR,
     SELLER_PRIVATE_KEY_FILE,
     VENDOR_CONTACT_FILE,
     get_active_legal_consent_file,
     get_active_license_file,
     get_deployment_mode,
 )
+
+UI_ACK_NOTICES_FILE = os.path.join(SAMPLES_DIR, ".ui_ack_notices.json")
 
 # Khóa công khai RSA-2048 dùng để xác thực chữ ký License Key Offline trên máy khách
 PUBLIC_EXPONENT_E = 65537
@@ -336,6 +339,101 @@ def save_vendor_contact(
         return payload
 
 
+def _norm_voice_lookup_key(val: str) -> str:
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(val or "")).strip()).lower()
+
+
+def _normalize_allowed_voice_emotions_map(
+    raw_map: Optional[Dict],
+    allowed_voices: Optional[List[str]] = None,
+    voices_mode: str = "selected",
+) -> Dict[str, List[str]]:
+    """
+    Chuẩn hóa bản đồ phân quyền cảm xúc theo từng nhân vật:
+    `{ "Ngọc Hoa": ["normal", "gentle"], ... }`.
+    """
+    if not isinstance(raw_map, dict) or not raw_map:
+        return {}
+
+    canonical_by_norm: Dict[str, str] = {}
+    if voices_mode == "selected" and isinstance(allowed_voices, list):
+        for v in allowed_voices:
+            vn = _norm_voice_lookup_key(v)
+            if vn:
+                canonical_by_norm[vn] = unicodedata.normalize("NFC", str(v)).strip()[:80]
+
+    out: Dict[str, List[str]] = {}
+    for raw_char, raw_emos in raw_map.items():
+        c_clean = unicodedata.normalize("NFC", str(raw_char or "")).strip()[:80]
+        c_norm = _norm_voice_lookup_key(c_clean)
+        if not c_norm:
+            continue
+        if voices_mode == "selected":
+            if c_norm not in canonical_by_norm:
+                continue
+            c_clean = canonical_by_norm[c_norm]
+
+        if not isinstance(raw_emos, (list, tuple, set)):
+            continue
+        emo_list: List[str] = []
+        seen_e: set[str] = set()
+        for e_item in raw_emos:
+            ek = re.sub(r"[^a-zA-Z0-9_-]+", "", str(e_item or "").strip().lower())[:48]
+            if ek and ek not in seen_e:
+                seen_e.add(ek)
+                emo_list.append(ek)
+        if emo_list:
+            out[c_clean] = emo_list
+    return out
+
+
+def _count_extra_unlocked_emotions(ve_map: Optional[Dict[str, List[str]]]) -> int:
+    if not isinstance(ve_map, dict):
+        return 0
+    total = 0
+    for elist in ve_map.values():
+        if isinstance(elist, list):
+            total += sum(1 for ek in elist if str(ek).strip().lower() != "normal")
+    return total
+
+
+def load_acknowledged_ui_notices() -> List[str]:
+    """Đọc danh sách mã thông báo giao diện người dùng đã xem/đóng (lưu bền vững trên ổ cứng qua mọi lần tắt mở App)."""
+    with _LICENSE_LOCK:
+        if os.path.isfile(UI_ACK_NOTICES_FILE):
+            try:
+                with open(UI_ACK_NOTICES_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict) and isinstance(data.get("acked"), list):
+                    return [str(x).strip()[:160] for x in data["acked"] if str(x).strip()][:150]
+            except Exception:
+                pass
+        return []
+
+
+def acknowledge_ui_notice(notice_id: str) -> List[str]:
+    """Đánh dấu người dùng đã nhận thông tin thông báo (VD: thông báo cập nhật Key thêm giọng) để không lặp lại khi mở lại App."""
+    clean_id = re.sub(r"\s+", " ", str(notice_id or "").strip())[:160]
+    with _LICENSE_LOCK:
+        current = load_acknowledged_ui_notices()
+        if clean_id and clean_id not in current:
+            current = [clean_id] + current[:149]
+            try:
+                os.makedirs(os.path.dirname(UI_ACK_NOTICES_FILE), exist_ok=True)
+                tmp = f"{UI_ACK_NOTICES_FILE}.tmp"
+                with open(tmp, "w", encoding="utf-8") as wf:
+                    json.dump(
+                        {"acked": current, "updated_at": int(time.time())},
+                        wf,
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                os.replace(tmp, UI_ACK_NOTICES_FILE)
+            except Exception:
+                pass
+        return current
+
+
 def issue_license_key(
     target_hwid: str,
     customer_name: str = "Khách hàng ChaoStudio",
@@ -344,6 +442,7 @@ def issue_license_key(
     duration_days: Optional[int] = None,
     duration_seconds: Optional[int] = None,
     allowed_voices: Optional[List[str]] = None,
+    allowed_voice_emotions: Optional[Dict[str, List[str]]] = None,
     max_chars_per_job: Optional[int] = None,
     max_renders: Optional[int] = None,
     force_anti_scam: bool = False,
@@ -436,6 +535,23 @@ def issue_license_key(
         req_fset = {str(x).strip() for x in allowed_features if str(x).strip()}
         clean_features = [fk for fk in all_feat_keys if fk in req_fset]
 
+    emotion_granular = allowed_voice_emotions is not None
+    clean_ve_map = (
+        _normalize_allowed_voice_emotions_map(
+            allowed_voice_emotions,
+            allowed_voices=clean_voices,
+            voices_mode=voices_mode,
+        )
+        if emotion_granular
+        else {}
+    )
+    compact_ve_payload = {
+        vc_name: emo_arr
+        for vc_name, emo_arr in clean_ve_map.items()
+        if emo_arr != ["normal"]
+    }
+    extra_emo_cnt = _count_extra_unlocked_emotions(clean_ve_map)
+
     payload_obj = {
         "h": norm_hwid,
         "c": clean_customer,
@@ -445,6 +561,10 @@ def issue_license_key(
         "e": exp_ts,
         "v": clean_voices,
     }
+    if emotion_granular:
+        payload_obj["ev"] = 1
+        if compact_ve_payload:
+            payload_obj["ve"] = compact_ve_payload
     if resolved_max_chars > 0:
         payload_obj["mc"] = resolved_max_chars
     if resolved_max_renders > 0:
@@ -478,6 +598,9 @@ def issue_license_key(
         "features": {fk: (fk in clean_features) for fk in all_feat_keys},
         "allowed_voices_mode": voices_mode,
         "allowed_voices": [] if voices_mode == "all" else clean_voices,
+        "emotion_granular": emotion_granular,
+        "allowed_voice_emotions": clean_ve_map,
+        "extra_emotion_count": extra_emo_cnt,
         "max_chars_per_job": resolved_max_chars,
         "max_renders": resolved_max_renders,
         "force_anti_scam": bool(force_anti_scam),
@@ -713,6 +836,18 @@ def verify_license_key(
         allowed_voices_mode = "all"
         allowed_voices_list = []
 
+    emotion_granular_val = bool(payload.get("ev"))
+    clean_ve_decoded = (
+        _normalize_allowed_voice_emotions_map(
+            payload.get("ve") if isinstance(payload.get("ve"), dict) else {},
+            allowed_voices=allowed_voices_list,
+            voices_mode=allowed_voices_mode,
+        )
+        if emotion_granular_val
+        else {}
+    )
+    extra_emo_decoded = _count_extra_unlocked_emotions(clean_ve_decoded)
+
     max_chars_val = max(0, int(payload.get("mc") or 0))
     max_renders_val = max(0, int(payload.get("mr") or 0))
     force_anti_scam_val = bool(payload.get("fas"))
@@ -750,6 +885,9 @@ def verify_license_key(
         "features": features_map,
         "allowed_voices_mode": allowed_voices_mode,
         "allowed_voices": allowed_voices_list,
+        "emotion_granular": emotion_granular_val,
+        "allowed_voice_emotions": clean_ve_decoded,
+        "extra_emotion_count": extra_emo_decoded,
         "max_chars_per_job": max_chars_val,
         "max_renders": max_renders_val,
         "renders_used": renders_used,
@@ -801,6 +939,7 @@ def get_license_status(is_local_request: bool = True) -> Dict:
                     f"Phần mềm chưa kích hoạt bản quyền. Vui lòng nhập License Key {req_prefix} hợp lệ để mở khóa sử dụng."
                 ),
                 "is_seller_machine": seller_mode,
+                "acknowledged_notices": load_acknowledged_ui_notices(),
             }
 
         try:
@@ -814,6 +953,7 @@ def get_license_status(is_local_request: bool = True) -> Dict:
 
         info = verify_license_key(raw_key, current_hwid=hwid, last_seen_ts=last_seen, target_edition=edition)
         info["is_seller_machine"] = seller_mode
+        info["acknowledged_notices"] = load_acknowledged_ui_notices()
 
         # Cập nhật mốc thời gian hoạt động hợp lệ gần nhất & sổ cái chống lùi giờ
         now_cur = time.time()
@@ -928,6 +1068,7 @@ def activate_license_key(
                     pass
 
         info["is_seller_machine"] = bool(is_seller_machine() and is_local_request)
+        info["acknowledged_notices"] = load_acknowledged_ui_notices()
         return info
 
 
@@ -1069,40 +1210,127 @@ def is_lan_sharing_allowed(lic_info: Optional[Dict] = None) -> bool:
     return True
 
 
+def resolve_permitted_emotions_for_catalog_voice(
+    cname: str,
+    pdata: Dict,
+    lic_info: Optional[Dict] = None,
+) -> Optional[set[str]]:
+    """
+    Trả về tập khóa cảm xúc (`set[str]`) được License Key mở khóa cho nhân vật bản quyền `cname`:
+    - Nếu Key cũ chưa bật `emotion_granular` (`None`): giữ tương thích ngược (mở toàn bộ sắc thái có sẵn).
+    - Nếu Key mới có `emotion_granular=True`:
+      + Mặc định khi chỉ tích tên nhân vật -> CHỈ mở giọng gốc `'normal'` (hoặc sắc thái đầu tiên nếu nhân vật không có `'normal'`).
+      + Chỉ mở thêm các cảm xúc phụ (`'gentle'`, `'emotional'`, `'gentle_2'`...) khi Admin đã tích chọn rõ trong `allowed_voice_emotions`.
+    """
+    if not isinstance(lic_info, dict) or not lic_info.get("emotion_granular"):
+        return None
+
+    emos_dict = (pdata.get("emotions") or {}) if isinstance(pdata, dict) else {}
+    target_norm = _norm_voice_lookup_key(cname)
+    ve_map = lic_info.get("allowed_voice_emotions")
+    if isinstance(ve_map, dict):
+        for k_raw, e_list in ve_map.items():
+            if _norm_voice_lookup_key(k_raw) == target_norm and isinstance(e_list, list) and e_list:
+                return {str(x).strip().lower() for x in e_list if str(x).strip()}
+
+    if "normal" in emos_dict or not emos_dict:
+        return {"normal"}
+    first_key = str(next(iter(emos_dict.keys()))).strip().lower()
+    return {first_key} if first_key else {"normal"}
+
+
+def _filter_catalog_profile_emotions(
+    cname: str,
+    pdata: Dict,
+    lic_info: Dict,
+    seller_env: bool,
+    bundled_wav_names_low: Optional[set[str]] = None,
+) -> Dict:
+    """Lọc các sắc thái cảm xúc của một nhân vật bản quyền theo đúng quyền Key, vẫn bảo toàn cảm xúc riêng do khách tự tạo."""
+    permitted_emos = resolve_permitted_emotions_for_catalog_voice(cname, pdata, lic_info)
+    if permitted_emos is None:
+        return pdata
+
+    raw_emos = pdata.get("emotions") or {}
+    if not isinstance(raw_emos, dict) or not raw_emos:
+        return pdata
+
+    raw_labels = pdata.get("emotion_labels") if isinstance(pdata.get("emotion_labels"), dict) else {}
+    raw_tx = pdata.get("transcripts") if isinstance(pdata.get("transcripts"), dict) else {}
+
+    kept_emos: Dict[str, str] = {}
+    for ek, wf in raw_emos.items():
+        ek_str = str(ek)
+        ek_low = ek_str.strip().lower()
+        meta_lb = raw_labels.get(ek_str) if isinstance(raw_labels.get(ek_str), dict) else {}
+        is_cust_added = (not seller_env) and (
+            bool(meta_lb.get("customer_added"))
+            or (
+                bundled_wav_names_low is not None
+                and bool(bundled_wav_names_low)
+                and os.path.basename(str(wf or "")).lower() not in bundled_wav_names_low
+            )
+        )
+        if ek_low in permitted_emos or is_cust_added:
+            kept_emos[ek_str] = wf
+
+    if not kept_emos:
+        # Đảm bảo nhân vật đã được tích trong Key luôn có ít nhất 1 mẫu gốc để không bị rỗng file
+        if "normal" in raw_emos:
+            kept_emos["normal"] = raw_emos["normal"]
+        else:
+            first_k, first_v = next(iter(raw_emos.items()))
+            kept_emos[str(first_k)] = first_v
+
+    if len(kept_emos) == len(raw_emos):
+        return pdata
+
+    out_entry = dict(pdata)
+    out_entry["emotions"] = kept_emos
+    if raw_tx:
+        out_entry["transcripts"] = {k: v for k, v in raw_tx.items() if str(k) in kept_emos}
+    if raw_labels:
+        out_entry["emotion_labels"] = {k: v for k, v in raw_labels.items() if str(k) in kept_emos}
+    return out_entry
+
+
 def filter_profiles_by_license(all_profiles: Dict, lic_info: Optional[Dict] = None) -> Dict:
     """
-    Lọc danh sách Giọng mẫu được phép sử dụng theo đúng quyền đã ký trong License Key đang kích hoạt,
+    Lọc danh sách Giọng mẫu & Sắc thái cảm xúc được phép sử dụng theo đúng quyền đã ký trong License Key,
     ĐỒNG THỜI BẢO TOÀN 100% MỌI GIỌNG RIÊNG DO KHÁCH HÀNG ĐÃ TẠO TRÊN MÁY HỌ KHI HẾT HẠN ĐỔI KEY MỚI:
     - Mọi giọng do khách hàng tự thu âm / tải lên / chép vào máy (`user_created: True` hoặc không thuộc kho đóng gói Admin)
       LUÔN LUÔN được giữ nguyên 100% trên máy khách qua mọi lần hết hạn & nhập Key mới.
-    - Với Key chế độ `'selected'`: mở đúng danh sách các giọng Admin đã tích cấp quyền cho Key đó + toàn bộ giọng riêng của khách.
-    - Với Key chế độ `'all'` (`"v": ["*"]`): mở các giọng mặc định của bộ cài (Mục 3) + toàn bộ giọng riêng của khách.
+    - Với Key chế độ `'selected'`: mở đúng danh sách các giọng & đúng các sắc thái cảm xúc mà Admin đã tích cấp quyền.
+    - Với Key chế độ `'all'` (`"v": ["*"]`): mở các giọng mặc định của bộ cài + toàn bộ giọng riêng của khách.
     """
     if not isinstance(all_profiles, dict) or not all_profiles:
         return {}
 
     info = lic_info if lic_info is not None else get_license_status(is_local_request=True)
     mode = info.get("allowed_voices_mode", "all")
-
-    def _norm_voice_name(val: str) -> str:
-        return re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(val or "")).strip()).lower()
+    emo_granular = bool(info.get("emotion_granular"))
 
     catalog_mem = getattr(sys, "_chaos_voice_catalog", None)
     has_vault_catalog = isinstance(catalog_mem, dict) and bool(catalog_mem.get("catalog_profiles"))
     catalog_norm_names = {
-        _norm_voice_name(k)
+        _norm_voice_lookup_key(k)
         for k in ((catalog_mem.get("catalog_profiles") or {}).keys() if has_vault_catalog else [])
     }
     default_norm_names = {
-        _norm_voice_name(k)
+        _norm_voice_lookup_key(k)
         for k in ((catalog_mem.get("default_profiles") or {}).keys() if has_vault_catalog else [])
     }
+    bundled_wav_names_low = (
+        {os.path.basename(str(w)).lower() for w in (catalog_mem.get("bundled_wavs") or {}).keys()}
+        if isinstance(catalog_mem, dict) and catalog_mem.get("bundled_wavs")
+        else None
+    )
 
-    if mode != "selected" and not has_vault_catalog:
+    if mode != "selected" and not has_vault_catalog and not emo_granular:
         return all_profiles
 
     allowed_norm = {
-        _norm_voice_name(v)
+        _norm_voice_lookup_key(v)
         for v in (info.get("allowed_voices") or [])
         if str(v).strip()
     }
@@ -1112,12 +1340,11 @@ def filter_profiles_by_license(all_profiles: Dict, lic_info: Optional[Dict] = No
     for cname, pdata in all_profiles.items():
         if not isinstance(pdata, dict):
             continue
-        cname_norm = _norm_voice_name(cname)
+        cname_norm = _norm_voice_lookup_key(cname)
 
         if seller_env:
-            is_user_own = bool(pdata.get("user_created")) or (
-                bool(pdata.get("consent_verified_at")) and not bool(pdata.get("bundled_demo"))
-            )
+            # Trên máy Chủ sở hữu: chỉ những giọng tự tạo không nằm trong danh sách chọn của Key mới coi là giọng cá nhân ngoài Key
+            is_user_own = bool(pdata.get("user_created")) and (mode != "selected" or cname_norm not in allowed_norm)
         else:
             is_catalog_voice = bool(pdata.get("bundled_demo")) or (
                 has_vault_catalog and (cname_norm in catalog_norm_names) and not bool(pdata.get("user_created"))
@@ -1127,9 +1354,13 @@ def filter_profiles_by_license(all_profiles: Dict, lic_info: Optional[Dict] = No
         if is_user_own:
             filtered[cname] = pdata
         elif mode == "selected" and cname_norm in allowed_norm:
-            filtered[cname] = pdata
+            filtered[cname] = _filter_catalog_profile_emotions(
+                cname, pdata, info, seller_env=seller_env, bundled_wav_names_low=bundled_wav_names_low
+            )
         elif mode != "selected" and (not has_vault_catalog or cname_norm in default_norm_names):
-            filtered[cname] = pdata
+            filtered[cname] = _filter_catalog_profile_emotions(
+                cname, pdata, info, seller_env=seller_env, bundled_wav_names_low=bundled_wav_names_low
+            )
 
     return filtered
 

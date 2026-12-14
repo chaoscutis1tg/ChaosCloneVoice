@@ -246,6 +246,9 @@ def record_issued_customer_license(
             "duration_days": int(issued.get("duration_days") or 0),
             "allowed_voices": list(issued.get("allowed_voices") or []),
             "voice_count": len(issued.get("allowed_voices") or []),
+            "emotion_granular": bool(issued.get("emotion_granular")),
+            "allowed_voice_emotions": dict(issued.get("allowed_voice_emotions") or {}),
+            "extra_emotion_count": int(issued.get("extra_emotion_count") or 0),
             "max_chars_per_job": int(issued.get("max_chars_per_job") or 0),
             "max_renders": int(issued.get("max_renders") or 0),
             "force_anti_scam": bool(issued.get("force_anti_scam")),
@@ -433,6 +436,11 @@ def transfer_customer_hwid(record_id: str, new_hwid: str, reason: str = "") -> T
         scope = str(rec.get("scope") or "single_pc")
         rec_tier = str(rec.get("tier") or "vip")
         rec_feats = rec.get("allowed_features") if rec_tier == "basic" or rec.get("allowed_features") else None
+        rec_ve = (
+            dict(rec.get("allowed_voice_emotions") or {})
+            if rec.get("emotion_granular") or isinstance(rec.get("allowed_voice_emotions"), dict)
+            else None
+        )
         issued = issue_license_key(
             target_hwid=norm_new,
             customer_name=str(rec.get("customer_name") or "Khách hàng ChaoStudio"),
@@ -441,6 +449,7 @@ def transfer_customer_hwid(record_id: str, new_hwid: str, reason: str = "") -> T
             duration_days=int(rec.get("duration_days") or 0) if exp_ts > 0 else None,
             duration_seconds=rem_seconds,
             allowed_voices=list(rec.get("allowed_voices") or []),
+            allowed_voice_emotions=rec_ve,
             max_chars_per_job=int(rec.get("max_chars_per_job") or 0),
             max_renders=int(rec.get("max_renders") or 0),
             force_anti_scam=bool(rec.get("force_anti_scam")),
@@ -588,9 +597,17 @@ def get_all_voice_combos(all_profiles: Dict) -> List[Dict]:
             "builtin": True,
         },
         {
-            "id": "builtin_vip_all",
-            "name": "Toàn bộ kho giọng",
+            "id": "builtin_all_base",
+            "name": "Toàn bộ nhân vật (Chỉ gốc)",
             "voices": all_names,
+            "include_all_emotions": False,
+            "builtin": True,
+        },
+        {
+            "id": "builtin_vip_all",
+            "name": "Full Giọng + Cảm xúc",
+            "voices": all_names,
+            "include_all_emotions": True,
             "builtin": True,
         },
     ]
@@ -604,12 +621,19 @@ def get_all_voice_combos(all_profiles: Dict) -> List[Dict]:
         cid = str(item.get("id") or "").strip()
         cname = str(item.get("name") or "").strip()
         cvoices = [v for v in (item.get("voices") or []) if v in valid_set]
+        raw_ve = item.get("voice_emotions") if isinstance(item.get("voice_emotions"), dict) else {}
+        clean_ve = {
+            k: [str(ek).strip().lower() for ek in elist if str(ek).strip()]
+            for k, elist in raw_ve.items()
+            if k in valid_set and isinstance(elist, list)
+        }
         if cid and cname and cvoices:
             custom_combos.append(
                 {
                     "id": cid,
                     "name": cname,
                     "voices": cvoices,
+                    "voice_emotions": clean_ve,
                     "builtin": False,
                 }
             )
@@ -617,7 +641,12 @@ def get_all_voice_combos(all_profiles: Dict) -> List[Dict]:
     return builtin_combos + custom_combos
 
 
-def save_custom_voice_combo(name: str, voices: List[str], all_profiles: Dict) -> List[Dict]:
+def save_custom_voice_combo(
+    name: str,
+    voices: List[str],
+    all_profiles: Dict,
+    voice_emotions: Optional[Dict[str, List[str]]] = None,
+) -> List[Dict]:
     clean_name = re.sub(r"\s+", " ", (name or "").strip())[:50]
     if not clean_name:
         raise HTTPException(status_code=400, detail="Vui lòng nhập tên Gói Combo Giọng cần lưu.")
@@ -625,6 +654,14 @@ def save_custom_voice_combo(name: str, voices: List[str], all_profiles: Dict) ->
     clean_voices = [v for v in (voices or []) if v in valid_set]
     if not clean_voices:
         raise HTTPException(status_code=400, detail="Hãy tích chọn ít nhất 1 giọng trước khi lưu Combo.")
+
+    clean_ve: Dict[str, List[str]] = {}
+    if isinstance(voice_emotions, dict):
+        for k, elist in voice_emotions.items():
+            if k in clean_voices and isinstance(elist, list):
+                ek_clean = [str(ek).strip().lower() for ek in elist if str(ek).strip()]
+                if ek_clean:
+                    clean_ve[k] = ek_clean
 
     with _CRM_LOCK:
         saved = _load_json_list_unlocked(SELLER_COMBOS_FILE)
@@ -634,7 +671,14 @@ def save_custom_voice_combo(name: str, voices: List[str], all_profiles: Dict) ->
         )
         combo_id = existing_id or f"custom_{uuid.uuid4().hex[:8]}"
         remaining = [x for x in saved if str(x.get("id")) != combo_id]
-        remaining.append({"id": combo_id, "name": clean_name, "voices": clean_voices})
+        remaining.append(
+            {
+                "id": combo_id,
+                "name": clean_name,
+                "voices": clean_voices,
+                "voice_emotions": clean_ve,
+            }
+        )
         _save_json_list_unlocked(SELLER_COMBOS_FILE, remaining)
 
     return get_all_voice_combos(all_profiles)
