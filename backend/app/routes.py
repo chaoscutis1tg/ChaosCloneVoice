@@ -31,6 +31,7 @@ from fastapi import APIRouter, Body, File, Form, HTTPException, Query, Request, 
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
+from .ai_director import chao_director
 from .audio_analyzer import (
     analyze_audio_signal,
     encode_metrics_header,
@@ -71,6 +72,7 @@ from .content_filter import (
     save_content_filter_settings,
     scan_script_content,
 )
+from .emotion_transfer import bake_character_emotion_bank
 from .engine import voice_engine
 from .job_manager import job_manager
 from .licensing import (
@@ -478,6 +480,14 @@ async def get_system_status(request: Request):
         "has_desktop_app": os.path.isfile(DESKTOP_EXE_FILE),
         "supported_languages": SUPPORTED_LANGUAGES,
         "premium_feature_keys": PREMIUM_FEATURE_KEYS,
+        "ai_director": (
+            chao_director.get_public_status(
+                is_local_admin=is_local,
+                client_temp_key=request.headers.get("X-Chao-Client-Gemini-Key", ""),
+            )
+            if is_unlocked
+            else None
+        ),
     }
 
 
@@ -1989,6 +1999,7 @@ def convert_voice_and_style(
 
 @router.post("/jobs")
 def create_background_job(
+    request: Request,
     text: str = Form(...),
     is_batch: bool = Form(False),
     script_mode: Optional[str] = Form(None),
@@ -2013,9 +2024,10 @@ def create_background_job(
     preset_id: Optional[str] = Form("similarity"),
     custom_ref_text: Optional[str] = Form(None),
     language: Optional[str] = Form("vi"),
+    cinematic_acting: Optional[bool] = Form(False),
 ):
     require_commercial_access()
-    lic_active = get_license_status()
+    lic_active = get_license_status(is_local_request=_is_loopback_request(request))
     clean_lang = (language or "vi").strip().lower()
     if clean_lang not in SUPPORTED_LANGUAGES:
         clean_lang = "vi"
@@ -2023,6 +2035,8 @@ def create_background_job(
         require_feature_access("multilingual", lic_active)
     if (script_mode or "").strip().lower() == "dialogue":
         require_feature_access("multi_speaker", lic_active)
+    if bool(cinematic_acting):
+        require_feature_access("ai_director", lic_active)
     filtered_text = enforce_and_filter_script_before_synthesis(text, lic_status=lic_active)
     check_and_consume_license_quota(filtered_text, consume_renders=1)
 
@@ -2073,6 +2087,8 @@ def create_background_job(
         uploaded_bytes=uploaded_bytes,
         uploaded_ext=uploaded_ext,
         language=clean_lang,
+        cinematic_acting=bool(cinematic_acting),
+        client_gemini_key=request.headers.get("X-Chao-Client-Gemini-Key", ""),
     )
     return {"job": job}
 
@@ -2867,3 +2883,195 @@ def attach_direct_emotion_file_to_profile_endpoint(
                 os.remove(tmp_path)
             except OSError:
                 pass
+
+
+# ==============================================================================
+# NHÓM API ĐẠO DIỄN CÁO CHAO AI & ĐÚC BỘ MẪU CẢM XÚC ĐIỆN ẢNH
+# ==============================================================================
+
+
+class AiDirectorConfigUpdatePayload(BaseModel):
+    preferred_provider: Optional[str] = None
+    gemini_api_key: Optional[str] = None
+    gemini_text_model: Optional[str] = None
+    gemini_tts_model: Optional[str] = None
+    local_tier: Optional[str] = None
+    allow_lan_client_key: Optional[bool] = None
+    cinematic_acting_enabled: Optional[bool] = None
+
+
+class AiDirectorTestKeyPayload(BaseModel):
+    api_key: str = ""
+
+
+class AiDirectorLocalDownloadPayload(BaseModel):
+    tier: str = "lite_1b"
+
+
+class AiDirectorAssistPayload(BaseModel):
+    task_type: str = "act_direct"
+    script_text: str = ""
+    script_mode: str = "single"
+    target_emotion: str = "normal"
+    selected_profile: str = ""
+    custom_instruction: str = ""
+    language: str = "vi"
+
+
+class AiDirectorQuickAddPronunciationPayload(BaseModel):
+    entries: List[PronunciationEntryModel]
+
+
+class AiDirectorBakeEmotionBankPayload(BaseModel):
+    profile_name: str
+    emotions: Optional[List[str]] = None
+    custom_prompts: Optional[Dict[str, str]] = None
+    persona_note: str = ""
+    overwrite_existing: bool = False
+
+
+@router.get("/ai-director/status")
+def get_ai_director_status_endpoint(request: Request):
+    require_commercial_access()
+    is_local = _is_loopback_request(request)
+    client_k = request.headers.get("X-Chao-Client-Gemini-Key", "")
+    return chao_director.get_public_status(is_local_admin=is_local, client_temp_key=client_k)
+
+
+@router.put("/ai-director/config")
+def update_ai_director_config_endpoint(payload: AiDirectorConfigUpdatePayload, request: Request):
+    require_commercial_access()
+    is_local = _is_loopback_request(request)
+    lic_now = get_license_status(is_local_request=is_local)
+    require_feature_access("ai_director", lic_now)
+
+    raw_updates = (
+        payload.model_dump(exclude_none=True)
+        if hasattr(payload, "model_dump")
+        else payload.dict(exclude_none=True)
+    )
+    updated = chao_director.update_config(raw_updates, is_local_admin=is_local)
+    client_k = request.headers.get("X-Chao-Client-Gemini-Key", "")
+    if client_k:
+        updated = chao_director.get_public_status(is_local_admin=is_local, client_temp_key=client_k)
+    return {"success": True, **updated}
+
+
+@router.post("/ai-director/test-key")
+def test_ai_director_google_key_endpoint(payload: AiDirectorTestKeyPayload, request: Request):
+    require_commercial_access()
+    lic_now = get_license_status(is_local_request=_is_loopback_request(request))
+    require_feature_access("ai_director", lic_now)
+    client_k = request.headers.get("X-Chao-Client-Gemini-Key", "")
+    return chao_director.test_google_api_connection(candidate_key=payload.api_key, client_temp_key=client_k)
+
+
+@router.post("/ai-director/local-model/download")
+def start_local_brain_download_endpoint(payload: AiDirectorLocalDownloadPayload, request: Request):
+    require_commercial_access()
+    is_local = _is_loopback_request(request)
+    if not is_local:
+        raise HTTPException(
+            status_code=403,
+            detail="Chỉ Quản trị viên trên Máy chủ gốc mới được tải dữ liệu Bộ não Cục bộ vào ổ cứng máy chủ.",
+        )
+    lic_now = get_license_status(is_local_request=True)
+    require_feature_access("ai_director", lic_now)
+    dl_state = chao_director.start_local_model_download(payload.tier)
+    return {"success": True, "download": dl_state}
+
+
+@router.post("/ai-director/local-model/cancel")
+def cancel_local_brain_download_endpoint(request: Request):
+    require_commercial_access()
+    if not _is_loopback_request(request):
+        raise HTTPException(status_code=403, detail="Chỉ Máy chủ gốc mới được dừng tiến trình tải mô hình.")
+    return {"success": True, "download": chao_director.cancel_local_model_download()}
+
+
+@router.delete("/ai-director/local-model/{tier}")
+def delete_local_brain_endpoint(tier: str, request: Request):
+    require_commercial_access()
+    if not _is_loopback_request(request):
+        raise HTTPException(status_code=403, detail="Chỉ Máy chủ gốc mới được gỡ dữ liệu Bộ não Cục bộ.")
+    res = chao_director.delete_local_model(tier)
+    return {"success": True, **res, "status": chao_director.get_public_status(is_local_admin=True)}
+
+
+@router.post("/ai-director/assist")
+def run_ai_director_assistant_endpoint(payload: AiDirectorAssistPayload, request: Request):
+    require_commercial_access()
+    is_local = _is_loopback_request(request)
+    lic_now = get_license_status(is_local_request=is_local)
+    require_feature_access("ai_director", lic_now)
+    voice_engine.sync_licensed_voices_from_vault(lic_now)
+    permitted_profiles = filter_profiles_by_license(voice_engine.load_profiles(), lic_now)
+    client_k = request.headers.get("X-Chao-Client-Gemini-Key", "")
+
+    return chao_director.run_director_task(
+        task_type=payload.task_type,
+        script_text=payload.script_text,
+        script_mode=payload.script_mode,
+        target_emotion=payload.target_emotion,
+        selected_profile=payload.selected_profile,
+        available_profiles=permitted_profiles,
+        custom_instruction=payload.custom_instruction,
+        language=payload.language,
+        client_temp_key=client_k,
+        lic_status=lic_now,
+    )
+
+
+@router.post("/ai-director/pronunciation-quick-add")
+def quick_add_ai_pronunciations_endpoint(payload: AiDirectorQuickAddPronunciationPayload):
+    require_commercial_access()
+    current = load_pronunciation_dict()
+    existing_map = {str(e.get("term") or "").strip().lower(): dict(e) for e in current if e.get("term")}
+    added_cnt = 0
+    for item in payload.entries:
+        t_clean = str(item.term or "").strip()
+        p_clean = str(item.pronunciation or "").strip()
+        if not t_clean or not p_clean:
+            continue
+        if t_clean.lower() not in existing_map:
+            added_cnt += 1
+        existing_map[t_clean.lower()] = {
+            "term": t_clean,
+            "pronunciation": p_clean,
+            "enabled": True,
+            "note": str(item.note or "Đề xuất từ Đạo diễn Cáo Chao").strip(),
+        }
+    saved = save_pronunciation_dict(list(existing_map.values()))
+    return {"success": True, "added_count": added_cnt, "entries": saved}
+
+
+@router.post("/ai-director/bake-emotion-bank")
+def bake_character_emotion_bank_endpoint(payload: AiDirectorBakeEmotionBankPayload, request: Request):
+    require_commercial_access()
+    is_local = _is_loopback_request(request)
+    lic_now = get_license_status(is_local_request=is_local)
+    require_feature_access("ai_director", lic_now)
+    voice_engine.sync_licensed_voices_from_vault(lic_now)
+    all_profs = voice_engine.load_profiles()
+    matched = voice_engine._match_profile_key(all_profs, payload.profile_name)
+    if not matched or not is_voice_permitted_by_license(matched, all_profs, lic_now):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Mã Bản Quyền hiện tại không bao gồm quyền thao tác trên nhân vật '{payload.profile_name}'.",
+        )
+    client_k = request.headers.get("X-Chao-Client-Gemini-Key", "")
+    baked = bake_character_emotion_bank(
+        voice_engine=voice_engine,
+        profile_name=matched,
+        emotions_to_bake=payload.emotions,
+        custom_prompts=payload.custom_prompts,
+        custom_persona_note=payload.persona_note,
+        overwrite_existing=bool(payload.overwrite_existing),
+        client_temp_key=client_k,
+    )
+    updated_permitted = filter_profiles_by_license(voice_engine.load_profiles(), lic_now)
+    return {
+        "success": True,
+        **baked,
+        "profiles": updated_permitted,
+    }

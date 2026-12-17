@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import { ChaoIcon } from '../components/brand';
 import { chaoAsset } from '../components/brand/assetPaths';
+import ChaoAiSettingsCard from '../components/ChaoAiSettingsCard';
 import {
   apiFetch,
   buildApiUrl,
@@ -613,6 +614,16 @@ await fs.writeFile("bot_voice.mp3", buf);`,
             </span>
           </div>
         </div>
+      )}
+
+      {/* TRUNG TÂM ĐẠO DIỄN CÁO CHAO AI (GOOGLE API & BỘ NÃO CỤC BỘ OFFLINE) */}
+      {isOnline && (
+        <ChaoAiSettingsCard
+          isDesktopSinglePc={isDesktopSinglePc}
+          isLockedByLicense={Boolean(
+            status?.license?.features && status.license.features.ai_director === false
+          )}
+        />
       )}
 
       {/* BỐ CỤC 2 CỘT GỌN THOÁNG CHUẨN KIT V2 */}

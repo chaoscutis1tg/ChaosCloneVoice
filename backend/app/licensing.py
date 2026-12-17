@@ -574,6 +574,7 @@ def issue_license_key(
     if tier_key != "vip" or len(clean_features) < len(all_feat_keys):
         payload_obj["t"] = tier_key
         payload_obj["ft"] = clean_features
+        payload_obj["fv"] = 2
 
     raw_json_bytes = json.dumps(payload_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     payload_bytes = zlib.compress(raw_json_bytes, level=9) if len(raw_json_bytes) > 320 else raw_json_bytes
@@ -856,10 +857,13 @@ def verify_license_key(
     raw_tier = str(payload.get("t") or "vip").strip().lower()
     tier_val = "basic" if raw_tier == "basic" else "vip"
     raw_ft = payload.get("ft")
+    feat_ver = int(payload.get("fv") or 1)
     if raw_ft is None:
         feat_set = set() if tier_val == "basic" else set(all_feat_keys)
     elif isinstance(raw_ft, list):
         feat_set = {str(x).strip() for x in raw_ft if str(x).strip() in PREMIUM_FEATURE_KEYS}
+        if feat_ver < 2 and tier_val == "vip":
+            feat_set.add("ai_director")
     else:
         feat_set = set(all_feat_keys)
     features_map = {fk: (fk in feat_set) for fk in all_feat_keys}

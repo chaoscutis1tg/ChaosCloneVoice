@@ -181,6 +181,7 @@ class BackgroundJobManager:
         self.jobs: Dict[str, Dict] = {}
         self.job_order: List[str] = []
         self._cancel_requested: set[str] = set()
+        self._transient_client_keys: Dict[str, str] = {}
         self._hygiene_counter: int = 0
 
         self._load_persisted_jobs()
@@ -331,6 +332,8 @@ class BackgroundJobManager:
         webhook_url: Optional[str] = None,
         webhook_secret: Optional[str] = None,
         webhook_base_url: Optional[str] = None,
+        cinematic_acting: bool = False,
+        client_gemini_key: str = "",
     ) -> Dict:
         if not raw_text or not raw_text.strip():
             raise HTTPException(status_code=400, detail="Vui lòng nhập nội dung kịch bản lồng tiếng.")
@@ -600,6 +603,7 @@ class BackgroundJobManager:
                 "seed": int(seed) if seed is not None else 42,
                 "preset_id": preset_id or "similarity",
                 "custom_ref_text": resolved_ref_text or "",
+                "cinematic_acting": bool(cinematic_acting),
             },
             "total_items": len(items),
             "completed_items": 0,
@@ -611,6 +615,8 @@ class BackgroundJobManager:
         with self._lock:
             self.jobs[job_id] = job_record
             self.job_order.append(job_id)
+            if (client_gemini_key or "").strip():
+                self._transient_client_keys[job_id] = (client_gemini_key or "").strip()
             self._prune_old_jobs_unlocked()
             self._save_persisted_jobs_unlocked()
 
@@ -754,6 +760,13 @@ class BackgroundJobManager:
                             np.clip(base_speed * (est_dur / max(0.25, slot_s * 0.92)), base_speed, 1.55)
                         )
 
+                item_voice_cat = ""
+                if item_speaker:
+                    all_p_snap = voice_engine.load_profiles()
+                    mk_sp = voice_engine._match_profile_key(all_p_snap, item_speaker)
+                    if mk_sp and isinstance(all_p_snap.get(mk_sp), dict):
+                        item_voice_cat = str(all_p_snap[mk_sp].get("category") or "")
+
                 wav_1d, sr = voice_engine.synthesize(
                     raw_text=item["line"],
                     ref_path=item_ref_path,
@@ -778,6 +791,9 @@ class BackgroundJobManager:
                     language=params.get("language", "vi"),
                     preset_id=str(params.get("preset_id") or "similarity"),
                     cancel_check=_is_cancelled,
+                    cinematic_acting=bool(params.get("cinematic_acting", False)),
+                    voice_category=item_voice_cat,
+                    client_gemini_key=self._transient_client_keys.get(job_id, ""),
                 )
 
                 # Áp dụng Âm lượng riêng từng câu (`item_gain_db`: -6.0 .. +6.0 dB) với bộ giới hạn mềm chống vỡ đỉnh
@@ -864,6 +880,7 @@ class BackgroundJobManager:
 
         with self._lock:
             self._cancel_requested.discard(job_id)
+            self._transient_client_keys.pop(job_id, None)
             job["cancel_requested"] = False
             if was_cancelled:
                 job["status"] = "cancelled"

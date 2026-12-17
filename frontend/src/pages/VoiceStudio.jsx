@@ -67,6 +67,7 @@ import AcousticMetricsGrid from '../components/AcousticMetricsGrid';
 import BatchResultCard from '../components/BatchResultCard';
 import OceanAudioPlayer from '../components/OceanAudioPlayer';
 import JobHistoryDrawer from '../components/JobHistoryDrawer';
+import ChaoDirectorBar from '../components/ChaoDirectorBar';
 
 const LAST_JOB_STORAGE_KEY = 'chaos_active_job_id';
 const MAX_ANALYZED_BLOB_CACHE = 160;
@@ -221,6 +222,7 @@ export default function VoiceStudio() {
   const referenceInspectUrlRef = useRef('');
   const userInitiatedJobIdRef = useRef(null);
   const restoredFormOnceRef = useRef(false);
+  const cinematicInitSyncedRef = useRef(false);
 
   useEffect(() => {
     const cacheMap = analyzedCacheRef.current;
@@ -253,7 +255,9 @@ export default function VoiceStudio() {
     lan_urls: [],
     hardware_notice: '',
     cached_prompts: 0,
+    ai_director: null,
   });
+  const [cinematicActing, setCinematicActing] = useState(false);
   const [isRetryingEngine, setIsRetryingEngine] = useState(false);
   const [isClearingCache, setIsClearingCache] = useState(false);
   const [cacheClearedDone, setCacheClearedDone] = useState(false);
@@ -557,7 +561,14 @@ export default function VoiceStudio() {
         lan_urls: Array.isArray(data.lan_urls) ? data.lan_urls : [],
         hardware_notice: data.hardware_notice || '',
         cached_prompts: data.cached_prompts || 0,
+        ai_director: data.ai_director || null,
       });
+      if (data.ai_director && !cinematicInitSyncedRef.current) {
+        cinematicInitSyncedRef.current = true;
+        if (data.ai_director.cinematic_acting_enabled && data.ai_director.cinematic_voice_ready) {
+          setCinematicActing(true);
+        }
+      }
       return Boolean(data.ready);
     } catch {
       setServerStatus((prev) => ({ ...prev, connected: false, ready: false }));
@@ -1339,6 +1350,7 @@ export default function VoiceStudio() {
   };
 
   const licFeatures = serverStatus.license?.features || null;
+  const isAiDirectorLocked = Boolean(licFeatures && licFeatures.ai_director === false);
   const isMultilingualLocked = Boolean(licFeatures && licFeatures.multilingual === false);
   const isMultiSpeakerLocked = Boolean(licFeatures && licFeatures.multi_speaker === false);
   const isProExportLocked = Boolean(licFeatures && licFeatures.pro_export_queue === false);
@@ -1505,6 +1517,10 @@ export default function VoiceStudio() {
     formData.append('preset_id', presetId);
     formData.append('render_device', renderDevice);
     formData.append('language', language);
+    formData.append(
+      'cinematic_acting',
+      cinematicActing && serverStatus.ai_director?.cinematic_voice_ready && !isAiDirectorLocked ? 'true' : 'false'
+    );
 
     if (isCreatingProfile && file) {
       formData.append('file', file);
@@ -2396,6 +2412,29 @@ export default function VoiceStudio() {
                 </span>
               </div>
             )}
+
+            {/* Thanh Đạo Diễn Cáo Chao AI (Google API & Cục bộ Offline) */}
+            <ChaoDirectorBar
+              text={text}
+              setText={setText}
+              scriptMode={scriptMode}
+              setScriptMode={setScriptMode}
+              selectedProfile={selectedProfile}
+              selectedEmotion={selectedEmotion}
+              language={language}
+              profiles={profiles}
+              aiDirectorStatus={serverStatus.ai_director}
+              cinematicActing={cinematicActing}
+              setCinematicActing={setCinematicActing}
+              isLockedByLicense={isAiDirectorLocked}
+              disabled={isJobRunning}
+              onNotice={(msg) => setStudioNotice(msg)}
+              onSuccessNotice={(msg) => setStudioSuccessNotice(msg)}
+              onProfilesReload={() => {
+                fetchProfiles(selectedProfile);
+                fetchStatus();
+              }}
+            />
 
             <textarea
               ref={scriptTextareaRef}

@@ -28,8 +28,8 @@ PROJECT_ROOT = os.path.abspath(os.environ.get("CHAOS_APP_ROOT") or _DEFAULT_ROOT
 
 # Thương hiệu sản phẩm thương mại thống nhất
 BRAND_NAME = "ChaoStudio"
-APP_VERSION = "3.6 Commercial"
-APP_BUILD_TAG = "v3.6.0"
+APP_VERSION = "3.7 Commercial"
+APP_BUILD_TAG = "v3.7.0"
 GITHUB_RELEASE_REPO = os.environ.get("CHAOS_UPDATE_REPO", "chaoscutis1tg/ChaosCloneVoice").strip()
 
 # Đường dẫn kho mẫu giọng (.wav), file cấu hình nhân vật, bản quyền, pháp lý & cập nhật tự động
@@ -37,10 +37,13 @@ SAMPLES_DIR = os.path.join(PROJECT_ROOT, "samples")
 PROMPT_CACHE_DIR = os.path.join(SAMPLES_DIR, ".prompt_cache")
 BOT_TTS_CACHE_DIR = os.path.join(SAMPLES_DIR, ".bot_tts_cache")
 BOT_API_CONFIG_FILE = os.path.join(SAMPLES_DIR, ".bot_api_config.json")
+AI_DIRECTOR_CONFIG_FILE = os.path.join(SAMPLES_DIR, ".ai_director_config.json")
+AI_MODELS_DIR = os.path.join(SAMPLES_DIR, ".ai_models")
 JOBS_DIR = os.path.join(SAMPLES_DIR, ".jobs")
 LOGS_DIR = os.path.join(SAMPLES_DIR, ".logs")
 EXPORTS_DIR = os.path.join(SAMPLES_DIR, ".exports")
 EMOTION_FORGE_DIR = os.path.join(EXPORTS_DIR, "emotion_forge")
+EMOTION_BANK_BAKE_DIR = os.path.join(EXPORTS_DIR, "emotion_bank_bake")
 UPDATES_DIR = os.path.join(SAMPLES_DIR, ".updates")
 PRODUCTION_DIR = os.path.join(PROJECT_ROOT, "production")
 PRODUCTION_DESKTOP_DIR = os.path.join(PRODUCTION_DIR, "Ban_Ung_Dung_1_May")
@@ -491,15 +494,31 @@ SUPPORTED_LANGUAGES = {
 
 # Các nhóm tính năng nâng cao dùng cho phân tầng gói Key Cơ Bản / VIP (mặc định mở 100%)
 PREMIUM_FEATURE_KEYS = {
+    "ai_director": "Đạo diễn Cáo Chao AI & Diễn xuất Điện ảnh",
     "multilingual": "Đa ngôn ngữ (Anh / Trung / Nhật)",
     "multi_speaker": "Hội thoại Đa Vai & Chia vai tự động",
     "voice_changer_blend": "Đổi giọng, Pha giọng & Tách lời Audio",
     "pro_export_queue": "Hàng đợi Đa Tập & Xuất Timeline Premiere / CapCut",
 }
 
+# Chỉ dẫn đạo diễn giọng nói chi tiết theo từng sắc thái cảm xúc (phục vụ Diễn xuất Điện ảnh & Đúc Bộ Mẫu Cảm Xúc)
+EMOTION_ACTING_DIRECTIVES = {
+    "normal": "Đọc tự nhiên, rõ chữ, nhịp thở điềm đạm, truyền cảm vừa phải như người thật trò chuyện.",
+    "gentle": "Đọc thật nhẹ nhàng, êm ái, hơi thở mềm mại ấm áp, hạ nhẹ âm lượng cuối câu đầy vỗ về.",
+    "emotional": "Đọc sâu lắng, xúc động nghẹn ngào từ đáy lòng, nhịp chậm lại ở những từ trọng tâm, hơi rung nhẹ nơi cổ họng.",
+    "sad": "Đọc buồn trầm lắng, nhịp buông chậm, giọng hơi chùng xuống mang nỗi niềm tâm sự xót xa.",
+    "happy": "Đọc tươi tắn, rạng rỡ như đang mỉm cười khi nói, âm điệu sáng, linh hoạt và giàu thiện cảm.",
+    "excited": "Đọc hào hứng, bùng nổ năng lượng, tiết tấu sôi nổi cuốn hút, nhấn mạnh đầy phấn khích.",
+    "angry": "Đọc đanh thép, gằn giọng dứt khoát, nhấn mạnh trọng âm đầy uy lực và bức xúc rõ rệt.",
+    "crying": "Đọc trong trạng thái bật khóc nghẹn ngào, giọng run rẩy đứt quãng, nén tiếng nấc chân thật.",
+    "surprised": "Đọc thảng thốt, bật cao giọng bất ngờ ở đầu câu, nhịp nhấn đầy kinh ngạc.",
+    "whisper": "Đọc thì thầm nhỏ nhẹ sát micro, nhiều hơi gió bí ẩn, khẽ khàng như sợ người khác nghe thấy.",
+}
+
 # Khởi tạo sẵn các thư mục dữ liệu cần thiết
 os.makedirs(SAMPLES_DIR, exist_ok=True)
 os.makedirs(PROMPT_CACHE_DIR, exist_ok=True)
+os.makedirs(AI_MODELS_DIR, exist_ok=True)
 os.makedirs(JOBS_DIR, exist_ok=True)
 os.makedirs(LOGS_DIR, exist_ok=True)
 os.makedirs(EXPORTS_DIR, exist_ok=True)

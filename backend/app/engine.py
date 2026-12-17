@@ -1753,6 +1753,9 @@ class VoiceCloneEngine:
         preset_id: str = "similarity",
         cancel_check: Optional[Callable[[], bool]] = None,
         emotion_sculpt: Optional[Dict] = None,
+        cinematic_acting: bool = False,
+        voice_category: str = "",
+        client_gemini_key: str = "",
     ) -> Tuple[np.ndarray, int]:
         """
         Thực thi chu trình tổng hợp tiếng nói AI theo từng vế cảm xúc & ngắt nghỉ chính xác:
@@ -1779,6 +1782,14 @@ class VoiceCloneEngine:
         base_emo_key = resolve_base_emotion_key(emo_key)
         emo_cfg = EMOTION_PROFILES.get(base_emo_key, EMOTION_PROFILES["normal"])
         norm_preset = (preset_id or "similarity").strip().lower()
+        has_acting_cues = bool(
+            re.search(
+                r"\[(?:thở dài|tho dai|sụt sịt|nghẹn giọng|cười|bật cười|hừ giọng|hừ|gằn giọng|ngạc nhiên|thảng thốt|ồ|hỏi nhẹ|sigh|laughter|surprise|dissatisfaction|question)",
+                raw_text or "",
+                flags=re.IGNORECASE,
+            )
+        )
+        is_expressive_request = (base_emo_key != "normal") or has_acting_cues or bool(cinematic_acting)
         is_pure_clone = (norm_preset in ("similarity", "pure", "studio")) and (emotion_sculpt is None)
 
         clamped_pause_scale = float(np.clip(float(pause_scale if pause_scale is not None else 1.0), 0.45, 2.2))
@@ -1789,7 +1800,11 @@ class VoiceCloneEngine:
             normalize_numbers=(normalize_numbers and resolved_lang == "vi"),
             language=resolved_lang,
             pause_scale=clamped_pause_scale,
-            preserve_full_sentences=is_pure_clone,
+            preserve_full_sentences=(
+                is_pure_clone
+                and not has_acting_cues
+                and base_emo_key not in ("crying", "emotional", "sad", "whisper")
+            ),
         )
         if not events or not any(ev["type"] in ("speech", "sniffle", "shaky_breath") for ev in events):
             raise HTTPException(status_code=400, detail="Kịch bản lồng tiếng không hợp lệ.")
@@ -1799,14 +1814,17 @@ class VoiceCloneEngine:
         effective_speed = float(
             np.clip(clamped_speed * (emo_cfg["speed_mul"] if apply_macro_style else 1.0), 0.5, 2.0)
         )
-        # Khi Clone từ mẫu giọng thật (`voice_clone_prompt`), luôn tắt `instruct` (Voice-Design) để không tranh chấp danh tính giọng mẫu
+        # Khi Clone từ mẫu giọng thật (`voice_clone_prompt`), tắt `instruct` (Voice-Design) để không tranh chấp danh tính giọng mẫu
         emo_instruct = None
 
         clamped_temp = float(np.clip(temperature, 0.05, 1.0))
         breath_liveliness = float(np.clip(class_temperature, 0.0, 0.25))
-        # Khôi phục vùng động lực giải mã tự nhiên của OmniVoice (`position_temperature ~ 4.4 .. 5.0`) để bám sát
-        # thanh điệu Tiếng Việt & nhịp nhả chữ của người nói gốc, giữ `class_temperature=0.0` cho 8 lớp RVQ sạch tuyệt đối
-        if is_pure_clone:
+        # Mở khóa tự do biểu cảm ngữ điệu khi người dùng chọn sắc thái cảm xúc hoặc thẻ diễn xuất:
+        # hạ nhẹ `guidance_scale` khỏi ngưỡng cứng 2.38 để AI thoát khỏi nhịp đọc đều của mẫu `normal.wav`
+        if is_expressive_request and (not has_dedicated_emotion):
+            base_pos_temp = round(float(np.clip(4.62 + clamped_temp * 0.72, 4.35, 5.15)), 3)
+            clamped_cfg = round(float(np.clip(min(float(guidance_scale), 2.04), 1.68, 2.16)), 2)
+        elif is_pure_clone:
             base_pos_temp = round(float(np.clip(4.35 + clamped_temp * 0.90, 4.10, 5.00)), 3)
             clamped_cfg = round(float(np.clip(max(float(guidance_scale), 2.38), 1.80, 3.50)), 2)
         else:
@@ -1824,6 +1842,39 @@ class VoiceCloneEngine:
 
         if cancel_check is not None and cancel_check():
             raise JobCancelledException("Tiến trình đã dừng theo yêu cầu.")
+
+        from .ai_director import chao_director
+        from .emotion_transfer import timbre_converter
+
+        # Tự động nhường VRAM của Bộ não Cục bộ Offline (nếu đang nạp trên GPU) trước khi tạo giọng
+        chao_director.release_vram_for_voice_synthesis()
+
+        # Tiền tạo luồng Diễn xuất Điện ảnh (Google Native Audio) ngoài khóa GPU để không giữ khóa khi chờ mạng
+        cinematic_acting_wavs: Dict[int, np.ndarray] = {}
+        if cinematic_acting and emotion_sculpt is None:
+            eff_api_key = chao_director.resolve_effective_api_key(client_gemini_key)
+            if eff_api_key:
+                for idx, ev in enumerate(events):
+                    if ev["type"] != "speech":
+                        continue
+                    if cancel_check is not None and cancel_check():
+                        raise JobCancelledException("Tiến trình đã dừng theo yêu cầu.")
+                    try:
+                        act_wav, _ = chao_director.synthesize_gemini_acting_audio(
+                            spoken_text=ev["text"],
+                            emotion=base_emo_key,
+                            voice_category=voice_category or "female",
+                            language=resolved_lang,
+                            client_temp_key=client_gemini_key,
+                        )
+                        if len(act_wav) >= int(0.16 * sr):
+                            cinematic_acting_wavs[idx] = act_wav
+                    except HTTPException as api_exc:
+                        if api_exc.status_code == 401:
+                            raise
+                        print(f"[{BRAND_NAME}] Du phong sang Loi Offline cho vế #{idx + 1}: {api_exc.detail}")
+                    except Exception as net_exc:
+                        print(f"[{BRAND_NAME}] Du phong sang Loi Offline cho vế #{idx + 1}: {net_exc}")
 
         with self._queue_meta_lock:
             if self._waiting_inferences >= MAX_CONCURRENT_INFERENCE_WAITERS:
@@ -1869,6 +1920,36 @@ class VoiceCloneEngine:
                 clean_unit_count = self._count_multilingual_spoken_units(re.sub(r"\[[^\[\]]*\]", " ", clause_txt))
                 speech_word_counts[idx] = clean_unit_count
                 is_short_clause = clean_unit_count <= 5 or len(clause_txt.strip()) <= (10 if resolved_lang in ("zh", "ja") else 24)
+
+                # Nếu đã có bản Diễn xuất Điện ảnh gốc, phủ màu giọng nhân vật trực tiếp qua RVQ Prosody-Timbre Transfer
+                if idx in cinematic_acting_wavs:
+                    c_seed = (base_seed if base_seed is not None else dsp_seed) + speech_count * 31
+                    transferred_wav = timbre_converter.transfer_acting_to_character(
+                        omnivoice_model=self.model,
+                        acting_wav_24k=cinematic_acting_wavs[idx],
+                        spoken_text=clause_txt,
+                        voice_prompt=voice_prompt,
+                        cleaned_ref_wav=cleaned_ref_wav,
+                        language=resolved_lang,
+                        emotion=emo_key,
+                        num_steps=min(42, max(26, actual_steps)),
+                        guidance_scale=2.26,
+                        seed=c_seed,
+                    )
+                    if effective_speed != 1.0 and abs(effective_speed - 1.0) >= 0.04 and len(transferred_wav) > int(0.25 * sr):
+                        from .audio_dsp import time_stretch_speech_wsola
+
+                        transferred_wav = time_stretch_speech_wsola(transferred_wav, sr=sr, rate=clamped_speed)
+                    rendered_speech_map[idx] = apply_emotion_contour_dsp(
+                        transferred_wav,
+                        sr=sr,
+                        emotion=emo_key,
+                        apply_tremor=bool(ev.get("tremor", False)),
+                        apply_macro_style=False,
+                        seed=dsp_seed + speech_count * 7,
+                    )
+                    speech_count += 1
+                    continue
 
                 best_trimmed: Optional[np.ndarray] = None
                 best_qc_score = -1.0

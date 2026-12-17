@@ -13,6 +13,30 @@
 const LEGACY_API_KEY = 'chaos_custom_api_base';
 const STUDIO_PREFS_KEY = 'chaos_studio_preferences_v2';
 const FAVORITE_VOICES_KEY = 'chaostudio_favorite_voices_v1';
+const CLIENT_TEMP_GEMINI_KEY = 'chaostudio_client_temp_gemini_key_v1';
+
+export function loadClientTempGeminiKey() {
+  try {
+    return (sessionStorage.getItem(CLIENT_TEMP_GEMINI_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function saveClientTempGeminiKey(apiKey) {
+  const clean = String(apiKey || '').trim();
+  try {
+    if (clean) {
+      sessionStorage.setItem(CLIENT_TEMP_GEMINI_KEY, clean);
+    } else {
+      sessionStorage.removeItem(CLIENT_TEMP_GEMINI_KEY);
+    }
+    window.dispatchEvent(new CustomEvent('chaostudio-ai-key-changed'));
+  } catch {
+    // ignore
+  }
+  return clean;
+}
 
 export const DEFAULT_STUDIO_PREFS = {
   defaultPreset: 'similarity',   // 'similarity' (Giống mẫu gốc nhất) | 'natural' (Diễn cảm linh hoạt) | 'studio'
@@ -224,6 +248,7 @@ export const LANGUAGE_OPTIONS = [
 ];
 
 export const PREMIUM_FEATURES_LIST = [
+  { id: 'ai_director', label: 'Đạo diễn Cáo Chao AI & Diễn xuất Điện ảnh' },
   { id: 'multilingual', label: 'Clone Đa Ngôn Ngữ (Anh / Trung / Nhật)' },
   { id: 'multi_speaker', label: 'Hội thoại Đa Vai & Chia vai tự động' },
   { id: 'voice_changer_blend', label: 'Đổi Giọng, Bóc băng & Pha Giọng Độc Quyền' },
@@ -374,19 +399,28 @@ export async function copyTextSafe(text) {
 
 export async function apiFetch(path, options = {}) {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const tempGeminiKey = loadClientTempGeminiKey();
+  let mergedOptions = options;
+  if (tempGeminiKey) {
+    const nextHeaders = new Headers(options?.headers || {});
+    if (!nextHeaders.has('X-Chao-Client-Gemini-Key')) {
+      nextHeaders.set('X-Chao-Client-Gemini-Key', tempGeminiKey);
+    }
+    mergedOptions = { ...options, headers: nextHeaders };
+  }
 
   try {
-    const res = await fetch(normalizedPath, options);
+    const res = await fetch(normalizedPath, mergedOptions);
     const contentType = res.headers.get('content-type') || '';
     if (res.status === 404 && contentType.includes('text/html')) {
       throw new Error('Fallback to port 8000');
     }
     return res;
   } catch (primaryErr) {
-    if (options?.signal?.aborted) throw primaryErr;
+    if (mergedOptions?.signal?.aborted) throw primaryErr;
     const directOrigin = `${window.location.protocol}//${window.location.hostname}:8000`;
     try {
-      return await fetch(`${directOrigin}${normalizedPath}`, options);
+      return await fetch(`${directOrigin}${normalizedPath}`, mergedOptions);
     } catch {
       throw primaryErr;
     }
