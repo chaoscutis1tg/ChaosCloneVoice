@@ -2960,10 +2960,34 @@ def update_ai_director_config_endpoint(payload: AiDirectorConfigUpdatePayload, r
 @router.post("/ai-director/test-key")
 def test_ai_director_google_key_endpoint(payload: AiDirectorTestKeyPayload, request: Request):
     require_commercial_access()
-    lic_now = get_license_status(is_local_request=_is_loopback_request(request))
+    is_local = _is_loopback_request(request)
+    lic_now = get_license_status(is_local_request=is_local)
     require_feature_access("ai_director", lic_now)
     client_k = request.headers.get("X-Chao-Client-Gemini-Key", "")
-    return chao_director.test_google_api_connection(candidate_key=payload.api_key, client_temp_key=client_k)
+    return chao_director.test_google_api_connection(
+        candidate_key=payload.api_key,
+        client_temp_key=client_k,
+        is_local_admin=is_local,
+    )
+
+
+@router.post("/ai-director/discover-models")
+def discover_ai_director_google_models_endpoint(payload: AiDirectorTestKeyPayload, request: Request):
+    require_commercial_access()
+    is_local = _is_loopback_request(request)
+    lic_now = get_license_status(is_local_request=is_local)
+    require_feature_access("ai_director", lic_now)
+    client_k = request.headers.get("X-Chao-Client-Gemini-Key", "")
+    disc = chao_director.discover_google_models(
+        candidate_key=payload.api_key,
+        client_temp_key=client_k,
+        persist_to_server=bool(is_local and not (payload.api_key or "").strip()),
+    )
+    return {
+        "success": True,
+        **disc,
+        "status": chao_director.get_public_status(is_local_admin=is_local, client_temp_key=client_k),
+    }
 
 
 @router.post("/ai-director/local-model/download")

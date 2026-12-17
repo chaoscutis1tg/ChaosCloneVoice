@@ -23,6 +23,7 @@ import {
   Globe,
   HelpCircle,
   XCircle,
+  RefreshCw,
 } from 'lucide-react';
 import { ChaoMascot } from './brand';
 import {
@@ -63,6 +64,7 @@ export default function ChaoAiSettingsCard({ isDesktopSinglePc = false, isLocked
   const [errorMsg, setErrorMsg] = useState('');
   const [showKeyGuide, setShowKeyGuide] = useState(false);
   const [deletingTier, setDeletingTier] = useState('');
+  const [discoveringModels, setDiscoveringModels] = useState(false);
 
   const fetchAiStatus = useCallback(async () => {
     try {
@@ -186,11 +188,39 @@ export default function ChaoAiSettingsCard({ isDesktopSinglePc = false, isLocked
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || 'Kiểm tra kết nối thất bại.');
       setFeedbackMsg(data.message || 'Kết nối Google API thành công!');
-      await fetchAiStatus();
+      if (data.status) setAiStatus(data.status);
+      else await fetchAiStatus();
     } catch (err) {
       setErrorMsg(err.message || 'Không thể kết nối với Khóa API này.');
     } finally {
       setTestingKey(false);
+    }
+  };
+
+  const handleDiscoverModels = async () => {
+    if (discoveringModels) return;
+    setDiscoveringModels(true);
+    setErrorMsg('');
+    setFeedbackMsg('');
+    try {
+      const candidate = aiStatus?.can_edit_server_config ? apiKeyInput.trim() : clientTempInput.trim();
+      const res = await apiFetch('/api/ai-director/discover-models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ api_key: candidate }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Không thể quét danh sách mô hình từ Khóa API.');
+      if (data.status) setAiStatus(data.status);
+      else await fetchAiStatus();
+      const cnt = (data.text_models?.length || 0) + (data.tts_models?.length || 0);
+      setFeedbackMsg(
+        `Đã quét trực tiếp từ tài khoản Google: tìm thấy ${cnt} mô hình khả dụng (Khuyên dùng: ${data.best_text_model})!`
+      );
+    } catch (err) {
+      setErrorMsg(err.message || 'Không thể quét danh sách mô hình.');
+    } finally {
+      setDiscoveringModels(false);
     }
   };
 
@@ -513,6 +543,98 @@ export default function ChaoAiSettingsCard({ isDesktopSinglePc = false, isLocked
                   {testingKey ? <Loader2 size={13} className="loader" /> : <Sparkles size={13} />}
                   <span>Kiểm tra</span>
                 </button>
+              </div>
+
+              {/* Bộ chọn Mô hình Đám mây (Tự động cập nhật danh sách thực tế từ tài khoản Google API Key) */}
+              <div
+                style={{
+                  padding: '0.58rem 0.65rem',
+                  borderRadius: '10px',
+                  background: 'var(--cs-card-bg)',
+                  border: '1px solid var(--cs-border)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.48rem',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.35rem' }}>
+                  <span style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--cs-text)' }}>
+                    Lựa chọn Mô hình Google AI ({aiStatus?.has_discovered_models ? 'Đã đồng bộ theo Key' : 'Mặc định thông minh'})
+                  </span>
+                  <button
+                    type="button"
+                    disabled={
+                      isLockedByLicense ||
+                      discoveringModels ||
+                      (!apiKeyInput.trim() && !aiStatus?.has_server_api_key)
+                    }
+                    onClick={handleDiscoverModels}
+                    className="tag-pill"
+                    style={{ fontSize: '0.69rem', padding: '0.12rem 0.48rem', background: 'var(--cs-well-bg)' }}
+                    title="Quét danh sách toàn bộ Model thực tế đang mở trên tài khoản Google của bạn"
+                  >
+                    <RefreshCw size={11} className={discoveringModels ? 'loader' : ''} />
+                    <span>{discoveringModels ? 'Đang quét...' : 'Quét Model từ Key'}</span>
+                  </button>
+                </div>
+
+                <div>
+                  <label className="control-label" style={{ fontSize: '0.71rem', marginBottom: '0.18rem', display: 'block' }}>
+                    1. Mô hình Đạo diễn Kịch bản & Đề xuất
+                    {aiStatus?.resolved_text_model ? (
+                      <span style={{ color: 'var(--cs-success)', fontWeight: 700, marginLeft: 6 }}>
+                        • Đang kích hoạt: {aiStatus.resolved_text_model}
+                      </span>
+                    ) : null}
+                  </label>
+                  <select
+                    className="control-select"
+                    disabled={isLockedByLicense || savingCfg}
+                    value={aiStatus?.gemini_text_model || 'auto'}
+                    onChange={(e) =>
+                      handleUpdateServerConfig(
+                        { gemini_text_model: e.target.value },
+                        `Đã đổi mô hình Đạo diễn sang: ${e.target.value === 'auto' ? 'Tự động tối ưu' : e.target.value}`
+                      )
+                    }
+                    style={{ minHeight: '34px', fontSize: '0.76rem', background: 'var(--cs-well-bg)' }}
+                  >
+                    {(aiStatus?.text_model_options || []).map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="control-label" style={{ fontSize: '0.71rem', marginBottom: '0.18rem', display: 'block' }}>
+                    2. Mô hình Giọng Diễn Xuất Điện Ảnh (Audio TTS)
+                    {aiStatus?.resolved_tts_model ? (
+                      <span style={{ color: 'var(--cs-primary-ink)', fontWeight: 700, marginLeft: 6 }}>
+                        • Đang kích hoạt: {aiStatus.resolved_tts_model}
+                      </span>
+                    ) : null}
+                  </label>
+                  <select
+                    className="control-select"
+                    disabled={isLockedByLicense || savingCfg}
+                    value={aiStatus?.gemini_tts_model || 'auto'}
+                    onChange={(e) =>
+                      handleUpdateServerConfig(
+                        { gemini_tts_model: e.target.value },
+                        `Đã đổi mô hình Giọng Điện Ảnh sang: ${e.target.value === 'auto' ? 'Tự động mới nhất' : e.target.value}`
+                      )
+                    }
+                    style={{ minHeight: '34px', fontSize: '0.76rem', background: 'var(--cs-well-bg)' }}
+                  >
+                    {(aiStatus?.tts_model_options || []).map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <label

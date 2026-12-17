@@ -54,39 +54,56 @@ from .content_filter import scan_script_content
 from .smart_dialogue import auto_cast_raw_story_to_dialogue
 from .text_processor import load_pronunciation_dict, resolve_base_emotion_key
 
-# Cấu hình 2 gói Bộ não Đạo diễn Cục bộ (ẩn mã repo kỹ thuật với giao diện người dùng cuối)
+# Cấu hình 3 gói Bộ não Đạo diễn Cục bộ (dung lượng khớp thực tế tệp trọng số 16-bit trên đĩa)
 LOCAL_BRAIN_TIERS: Dict[str, Dict] = {
+    "ultra_lite_05b": {
+        "id": "ultra_lite_05b",
+        "label": "Bộ não Cục bộ • Gói Siêu Gọn (~990 MB)",
+        "short_label": "Gói Siêu Gọn (~990 MB)",
+        "description": "Dung lượng dưới 1 GB, tải cực nhanh, chạy nhẹ nhàng ngay cả trên máy văn phòng không có Card rời.",
+        "approx_mb": 990,
+        "min_cuda_free_gb": 1.6,
+        "_repo_id": "Qwen/Qwen2.5-0.5B-Instruct",
+        "_folder": "director_ultra_05b",
+    },
     "lite_1b": {
         "id": "lite_1b",
-        "label": "Bộ não Cục bộ • Gói Nhẹ (~1.1 GB)",
-        "short_label": "Gói Nhẹ (~1.1 GB)",
-        "description": "Khởi chạy nhanh, tiêu tốn ít bộ nhớ, vận hành mượt trên cả CPU và Card đồ họa 4GB.",
-        "approx_mb": 1080,
-        "min_cuda_free_gb": 2.6,
+        "label": "Bộ não Cục bộ • Gói Tiêu Chuẩn (~2.9 GB)",
+        "short_label": "Gói Tiêu Chuẩn (~2.9 GB)",
+        "description": "Cân bằng tối ưu giữa tốc độ và khả năng cảm thụ lời thoại Tiếng Việt, chạy mượt trên cả CPU & Card đồ họa 4GB+.",
+        "approx_mb": 2955,
+        "min_cuda_free_gb": 3.4,
         "_repo_id": "Qwen/Qwen2.5-1.5B-Instruct",
         "_folder": "director_lite_1b",
     },
     "studio_3b": {
         "id": "studio_3b",
-        "label": "Bộ não Cục bộ • Gói Chuẩn Phòng Thu (~2.2 GB)",
-        "short_label": "Gói Chuẩn (~2.2 GB)",
-        "description": "Hiểu sâu sắc thái văn học, ẩn ý hội thoại và biên tập lời thoại Tiếng Việt mượt mà nhất (khuyên dùng RAM >= 12GB hoặc GPU >= 6GB).",
-        "approx_mb": 2180,
-        "min_cuda_free_gb": 4.6,
+        "label": "Bộ não Cục bộ • Gói Chuyên Sâu (~6.1 GB)",
+        "short_label": "Gói Chuyên Sâu (~6.1 GB)",
+        "description": "Hiểu sâu sắc thái văn học, ẩn ý hội thoại phức tạp và biên tập kịch bản dài mượt nhất (khuyên dùng RAM >= 16GB hoặc GPU >= 8GB).",
+        "approx_mb": 6150,
+        "min_cuda_free_gb": 6.8,
         "_repo_id": "Qwen/Qwen2.5-3B-Instruct",
         "_folder": "director_studio_3b",
     },
 }
 
-GEMINI_TEXT_MODELS = [
-    {"id": "gemini-2.5-flash", "label": " Thế hệ Nhanh & Thông minh (Khuyên dùng)"},
-    {"id": "gemini-2.5-pro", "label": "Thế hệ Chuyên sâu Văn học & Kịch bản dài"},
-    {"id": "gemini-2.0-flash", "label": "Thế hệ Tốc độ cao Ổn định"},
+DEFAULT_GEMINI_TEXT_MODELS = [
+    {"id": "auto", "label": "✨ Tự động chọn Model tối ưu trên tài khoản (Khuyên dùng)"},
+    {"id": "gemini-flash-latest", "label": "Gemini Flash Latest (Luôn trỏ bản Flash mới nhất)"},
+    {"id": "gemini-3.8-flash", "label": "Gemini 3.8 Flash (Nhanh & Thông minh)"},
+    {"id": "gemini-3.8-flash-lite", "label": "Gemini 3.8 Flash Lite (Siêu tốc • Tiết kiệm quota)"},
+    {"id": "gemini-3.6-flash", "label": "Gemini 3.6 Flash"},
+    {"id": "gemini-2.5-flash", "label": "Gemini 2.5 Flash"},
+    {"id": "gemini-2.0-flash", "label": "Gemini 2.0 Flash"},
 ]
 
-GEMINI_TTS_MODELS = [
-    {"id": "gemini-2.5-flash-preview-tts", "label": "Giọng Diễn xuất Điện ảnh Nhanh (Chuẩn Flow)"},
-    {"id": "gemini-2.5-pro-preview-tts", "label": "Giọng Diễn xuất Điện ảnh Chuyên sâu"},
+DEFAULT_GEMINI_TTS_MODELS = [
+    {"id": "auto", "label": "🎬 Tự động chọn Model Giọng Điện Ảnh mới nhất (Khuyên dùng)"},
+    {"id": "gemini-3.8-flash-tts", "label": "Gemini 3.8 Flash TTS (Giọng Điện Ảnh Chuẩn Flow)"},
+    {"id": "gemini-3.8-flash-lite-tts", "label": "Gemini 3.8 Flash Lite TTS (Giọng Điện Ảnh Tốc Độ Cao)"},
+    {"id": "gemini-3.1-flash-tts-preview", "label": "Gemini 3.1 Flash TTS Preview"},
+    {"id": "gemini-2.5-flash-preview-tts", "label": "Gemini 2.5 Flash Preview TTS"},
 ]
 
 # Giọng diễn viên nền theo nhóm giới tính/vai trò để bước Phủ màu giọng nhân vật khớp dải F0 tự nhiên nhất
@@ -172,8 +189,12 @@ class ChaoAiDirectorManager:
         return {
             "preferred_provider": "auto",  # 'auto' | 'google_api' | 'local_llm'
             "gemini_api_key": "",
-            "gemini_text_model": "gemini-2.5-flash",
-            "gemini_tts_model": "gemini-2.5-flash-preview-tts",
+            "gemini_text_model": "auto",
+            "gemini_tts_model": "auto",
+            "discovered_text_models": [],
+            "discovered_tts_models": [],
+            "resolved_text_model": "",
+            "resolved_tts_model": "",
             "local_tier": "lite_1b",
             "allow_lan_client_key": True,
             "cinematic_acting_enabled": False,
@@ -282,6 +303,28 @@ class ChaoAiDirectorManager:
 
         from .emotion_transfer import timbre_converter
 
+        disc_text = cfg.get("discovered_text_models")
+        text_opts = (
+            [{"id": "auto", "label": "✨ Tự động chọn Model tối ưu trên tài khoản (Khuyên dùng)"}] + disc_text
+            if (isinstance(disc_text, list) and len(disc_text) > 0)
+            else list(DEFAULT_GEMINI_TEXT_MODELS)
+        )
+        disc_tts = cfg.get("discovered_tts_models")
+        tts_opts = (
+            [{"id": "auto", "label": "🎬 Tự động chọn Model Giọng Điện Ảnh mới nhất (Khuyên dùng)"}] + disc_tts
+            if (isinstance(disc_tts, list) and len(disc_tts) > 0)
+            else list(DEFAULT_GEMINI_TTS_MODELS)
+        )
+
+        # Đảm bảo giá trị đang chọn luôn xuất hiện trong danh sách hiển thị dropdown
+        cur_tm = str(cfg.get("gemini_text_model") or "auto").strip()
+        if cur_tm and not any(o.get("id") == cur_tm for o in text_opts):
+            text_opts.append({"id": cur_tm, "label": f"{cur_tm} (Đã chọn)"})
+
+        cur_ttsm = str(cfg.get("gemini_tts_model") or "auto").strip()
+        if cur_ttsm and not any(o.get("id") == cur_ttsm for o in tts_opts):
+            tts_opts.append({"id": cur_ttsm, "label": f"{cur_ttsm} (Đã chọn)"})
+
         return {
             "preferred_provider": pref,
             "active_brain": active_brain,
@@ -293,10 +336,13 @@ class ChaoAiDirectorManager:
             "masked_server_api_key": _mask_secret_key(server_key) if server_key else "",
             "allow_lan_client_key": bool(cfg.get("allow_lan_client_key", True)),
             "can_edit_server_config": bool(is_local_admin),
-            "gemini_text_model": cfg["gemini_text_model"],
-            "gemini_tts_model": cfg["gemini_tts_model"],
-            "text_model_options": GEMINI_TEXT_MODELS,
-            "tts_model_options": GEMINI_TTS_MODELS,
+            "gemini_text_model": cur_tm,
+            "gemini_tts_model": cur_ttsm,
+            "resolved_text_model": str(cfg.get("resolved_text_model") or ""),
+            "resolved_tts_model": str(cfg.get("resolved_tts_model") or ""),
+            "has_discovered_models": bool(isinstance(disc_text, list) and len(disc_text) > 0),
+            "text_model_options": text_opts,
+            "tts_model_options": tts_opts,
             "local_tier": sel_tier,
             "local_tiers": tiers_status,
             "local_loaded_device": self._local_device if self._local_model is not None else "",
@@ -346,8 +392,21 @@ class ChaoAiDirectorManager:
                 )
             new_k = str(payload.get("gemini_api_key") or "").strip()
             cfg["gemini_api_key"] = new_k
+            if not new_k:
+                cfg["discovered_text_models"] = []
+                cfg["discovered_tts_models"] = []
+                cfg["resolved_text_model"] = ""
+                cfg["resolved_tts_model"] = ""
 
         self._save_raw_config(cfg)
+
+        # Tự động quét danh sách model thực tế trên tài khoản Google ngay khi lưu Key mới
+        if "gemini_api_key" in payload and cfg.get("gemini_api_key"):
+            try:
+                self.discover_google_models(candidate_key=cfg["gemini_api_key"], persist_to_server=True)
+            except Exception:
+                pass
+
         return self.get_public_status(is_local_admin=is_local_admin)
 
     def resolve_effective_api_key(self, client_temp_key: str = "") -> str:
@@ -647,6 +706,220 @@ class ChaoAiDirectorManager:
     # 3. Giao tiếp Google Gemini API (Xử lý Văn bản & Giọng Diễn Xuất Điện Ảnh)
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _score_gemini_model_id(mid: str, is_tts: bool = False) -> Tuple[int, float, int]:
+        """Xếp hạng thông minh ưu tiên phiên bản mới nhất, ổn định và tốc độ cao (Flash -> Pro -> Lite)."""
+        low = (mid or "").strip().lower()
+        ver_match = re.search(r"gemini-(\d+)(?:\.(\d+))?", low)
+        if ver_match:
+            major = int(ver_match.group(1))
+            minor = int(ver_match.group(2) or 0)
+            ver_num = float(major) + float(minor) * 0.1
+        elif "latest" in low:
+            ver_num = 3.75
+        else:
+            ver_num = 1.0
+
+        is_stable = 0 if ("exp" in low or "001" in low) else (1 if "preview" in low else 2)
+        if is_tts:
+            tier_rank = 3 if ("flash-tts" in low and "lite" not in low) else (2 if "flash" in low else 1)
+        else:
+            if low == "gemini-flash-latest":
+                tier_rank = 4
+            elif "flash" in low and "lite" not in low:
+                tier_rank = 4
+            elif "pro" in low:
+                tier_rank = 3
+            elif "flash-lite" in low:
+                tier_rank = 2
+            else:
+                tier_rank = 1
+        return (tier_rank, ver_num, is_stable)
+
+    def discover_google_models(
+        self,
+        candidate_key: str = "",
+        client_temp_key: str = "",
+        persist_to_server: bool = False,
+    ) -> Dict:
+        """
+        Truy vấn trực tiếp `GET /v1beta/models` trên đúng tài khoản Google API Key của người dùng
+        để lấy danh sách 100% các model Text & TTS thực sự khả dụng (không bao giờ bị lỗi model cũ hết hạn).
+        """
+        clean_key = (candidate_key or "").strip() or self.resolve_effective_api_key(client_temp_key)
+        if not clean_key:
+            raise HTTPException(
+                status_code=400,
+                detail="Chưa có Khóa kết nối Google API để quét danh sách mô hình.",
+            )
+
+        raw_models: List[Dict] = []
+        page_token = ""
+        for _ in range(3):
+            q = f"pageSize=100&key={urllib.parse.quote(clean_key)}"
+            if page_token:
+                q += f"&pageToken={urllib.parse.quote(page_token)}"
+            url = f"https://generativelanguage.googleapis.com/v1beta/models?{q}"
+            req = urllib.request.Request(url, method="GET")
+            try:
+                with urllib.request.urlopen(req, timeout=15.0) as resp:
+                    data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            except urllib.error.HTTPError as http_err:
+                code = int(http_err.code or 500)
+                if code in (400, 401, 403):
+                    raise HTTPException(
+                        status_code=401,
+                        detail="Khóa Google API không hợp lệ hoặc đã bị thu hồi. Vui lòng kiểm tra lại Khóa từ Google AI Studio.",
+                    ) from http_err
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Không thể lấy danh sách mô hình từ Google API (Mã {code}).",
+                ) from http_err
+            except urllib.error.URLError as net_err:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Không có kết nối mạng tới Google API. Bạn vẫn có thể sử dụng Bộ não Cục bộ Offline bình thường.",
+                ) from net_err
+
+            batch = data.get("models")
+            if isinstance(batch, list):
+                raw_models.extend(batch)
+            page_token = str(data.get("nextPageToken") or "").strip()
+            if not page_token:
+                break
+
+        skip_keywords = (
+            "embedding",
+            "imagen",
+            "veo",
+            "aqa",
+            "learnlm",
+            "robotics",
+            "computer-use",
+            "bison",
+            "gecko",
+            "-image",
+            "image-generation",
+            "native-audio-dialog",
+            "live-",
+        )
+
+        text_entries: List[Tuple[Tuple[int, float, int], Dict]] = []
+        tts_entries: List[Tuple[Tuple[int, float, int], Dict]] = []
+        seen_ids: set[str] = set()
+
+        for item in raw_models:
+            if not isinstance(item, dict):
+                continue
+            methods = item.get("supportedGenerationMethods") or []
+            if "generateContent" not in methods:
+                continue
+            raw_name = str(item.get("name") or "").strip()
+            mid = raw_name.split("/", 1)[-1] if "/" in raw_name else raw_name
+            low = mid.lower()
+            if not mid or mid in seen_ids or not low.startswith("gemini-"):
+                continue
+            if any(sk in low for sk in skip_keywords):
+                continue
+            seen_ids.add(mid)
+            disp = str(item.get("displayName") or mid).strip()
+            label = f"{disp} ({mid})" if disp.lower() != low else mid
+
+            if "tts" in low:
+                tts_entries.append((self._score_gemini_model_id(mid, is_tts=True), {"id": mid, "label": label}))
+            else:
+                text_entries.append((self._score_gemini_model_id(mid, is_tts=False), {"id": mid, "label": label}))
+
+        text_entries.sort(key=lambda x: x[0], reverse=True)
+        tts_entries.sort(key=lambda x: x[0], reverse=True)
+
+        text_list = [x[1] for x in text_entries]
+        tts_list = [x[1] for x in tts_entries]
+
+        cfg = self._load_raw_config()
+        is_using_server_key = bool(cfg.get("gemini_api_key")) and (
+            not candidate_key or candidate_key.strip() == cfg.get("gemini_api_key", "").strip()
+        )
+        if persist_to_server or is_using_server_key:
+            if text_list:
+                cfg["discovered_text_models"] = text_list
+                valid_t_ids = {m["id"] for m in text_list}
+                if cfg.get("gemini_text_model") not in valid_t_ids and cfg.get("gemini_text_model") != "auto":
+                    cfg["gemini_text_model"] = "auto"
+                cfg["resolved_text_model"] = (
+                    text_list[0]["id"] if cfg.get("gemini_text_model") == "auto" else cfg["gemini_text_model"]
+                )
+            if tts_list:
+                cfg["discovered_tts_models"] = tts_list
+                valid_tts_ids = {m["id"] for m in tts_list}
+                if cfg.get("gemini_tts_model") not in valid_tts_ids and cfg.get("gemini_tts_model") != "auto":
+                    cfg["gemini_tts_model"] = "auto"
+                cfg["resolved_tts_model"] = (
+                    tts_list[0]["id"] if cfg.get("gemini_tts_model") == "auto" else cfg["gemini_tts_model"]
+                )
+            self._save_raw_config(cfg)
+
+        return {
+            "text_models": text_list,
+            "tts_models": tts_list,
+            "best_text_model": text_list[0]["id"] if text_list else "gemini-flash-latest",
+            "best_tts_model": tts_list[0]["id"] if tts_list else "gemini-3.8-flash-tts",
+        }
+
+    def _build_ordered_text_candidates(self, api_key: str) -> List[str]:
+        cfg = self._load_raw_config()
+        chosen = str(cfg.get("gemini_text_model") or "auto").strip()
+        disc = cfg.get("discovered_text_models")
+        if not isinstance(disc, list) or len(disc) == 0:
+            try:
+                res = self.discover_google_models(candidate_key=api_key)
+                disc = res.get("text_models") or []
+            except Exception:
+                disc = []
+
+        valid_disc_ids = {str(item.get("id") or "").strip() for item in disc if isinstance(item, dict)}
+        ordered: List[str] = []
+        if chosen and chosen != "auto" and (not valid_disc_ids or chosen in valid_disc_ids):
+            ordered.append(chosen)
+        for item in disc:
+            mid = str(item.get("id") or "").strip()
+            if mid and mid not in ordered:
+                ordered.append(mid)
+        for fb in ("gemini-flash-latest", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-2.5-flash", "gemini-2.0-flash"):
+            if fb not in ordered:
+                ordered.append(fb)
+        return ordered
+
+    def _build_ordered_tts_candidates(self, api_key: str) -> List[str]:
+        cfg = self._load_raw_config()
+        chosen = str(cfg.get("gemini_tts_model") or "auto").strip()
+        disc = cfg.get("discovered_tts_models")
+        if not isinstance(disc, list) or len(disc) == 0:
+            try:
+                res = self.discover_google_models(candidate_key=api_key)
+                disc = res.get("tts_models") or []
+            except Exception:
+                disc = []
+
+        valid_disc_ids = {str(item.get("id") or "").strip() for item in disc if isinstance(item, dict)}
+        ordered: List[str] = []
+        if chosen and chosen != "auto" and (not valid_disc_ids or chosen in valid_disc_ids):
+            ordered.append(chosen)
+        for item in disc:
+            mid = str(item.get("id") or "").strip()
+            if mid and mid not in ordered:
+                ordered.append(mid)
+        for fb in (
+            "gemini-3.8-flash-tts",
+            "gemini-3.8-flash-lite-tts",
+            "gemini-3.1-flash-tts-preview",
+            "gemini-2.5-flash-preview-tts",
+            "gemini-2.5-flash-tts",
+        ):
+            if fb not in ordered:
+                ordered.append(fb)
+        return ordered
+
     def _call_google_gemini_rest(self, model_id: str, api_key: str, body_obj: Dict, timeout_sec: float = 48.0) -> Dict:
         clean_key = (api_key or "").strip()
         if not clean_key:
@@ -654,7 +927,7 @@ class ChaoAiDirectorManager:
                 status_code=400,
                 detail="Chưa có Khóa kết nối Google API. Vui lòng nhập Khóa trong mục Cài đặt -> Đạo diễn Cáo Chao AI.",
             )
-        safe_model = urllib.parse.quote((model_id or "gemini-2.5-flash").strip(), safe="-_.")
+        safe_model = urllib.parse.quote((model_id or "gemini-flash-latest").strip(), safe="-_.")
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{safe_model}:generateContent?key={urllib.parse.quote(clean_key)}"
         req_bytes = json.dumps(body_obj, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(
@@ -674,12 +947,13 @@ class ChaoAiDirectorManager:
             except Exception:
                 pass
             code = int(http_err.code or 500)
-            if code in (400, 401, 403) and ("api_key" in err_body.lower() or "key" in err_body.lower() or code in (401, 403)):
+            low_err = err_body.lower()
+            if code in (401, 403) or (code == 400 and ("api_key_invalid" in low_err or "api key not valid" in low_err)):
                 raise HTTPException(
                     status_code=401,
                     detail="Khóa Google API không hợp lệ hoặc chưa bật quyền truy cập. Vui lòng kiểm tra lại Khóa trong Cài đặt.",
                 ) from http_err
-            if code == 404:
+            if code in (404, 400) and ("not found" in low_err or "not supported" in low_err or "deprecated" in low_err or code == 404):
                 raise HTTPException(
                     status_code=404,
                     detail=f"Phiên bản mô hình đám mây '{model_id}' không khả dụng trên tài khoản này.",
@@ -704,25 +978,64 @@ class ChaoAiDirectorManager:
                 detail=f"Không thể nhận phản hồi từ Đạo diễn Đám mây: {exc}",
             ) from exc
 
-    def test_google_api_connection(self, candidate_key: str = "", client_temp_key: str = "") -> Dict:
+    def test_google_api_connection(self, candidate_key: str = "", client_temp_key: str = "", is_local_admin: bool = False) -> Dict:
         key_to_test = (candidate_key or "").strip() or self.resolve_effective_api_key(client_temp_key)
-        cfg = self._load_raw_config()
-        model_id = cfg.get("gemini_text_model") or "gemini-2.5-flash"
+        disc_info = self.discover_google_models(
+            candidate_key=key_to_test,
+            persist_to_server=bool(is_local_admin and not (candidate_key or "").strip()),
+        )
+        candidates_to_try = self._build_ordered_text_candidates(key_to_test)
+        # Cấp đủ 256 token đầu ra để các thế hệ mô hình có suy luận (Thinking) không bị hụt token trả lời
         body = {
-            "contents": [{"role": "user", "parts": [{"text": "Trả lời đúng 2 từ Tiếng Việt: Sẵn sàng"}]}],
-            "generationConfig": {"maxOutputTokens": 16, "temperature": 0.1},
+            "contents": [{"role": "user", "parts": [{"text": "Trả lời ngắn gọn 2 chữ Tiếng Việt: Sẵn sàng"}]}],
+            "generationConfig": {"maxOutputTokens": 256, "temperature": 0.1},
         }
+
         t0 = time.time()
-        resp = self._call_google_gemini_rest(model_id=model_id, api_key=key_to_test, body_obj=body, timeout_sec=15.0)
+        working_model = ""
+        resp = None
+        last_exc: Optional[HTTPException] = None
+        for m_try in candidates_to_try[:5]:
+            try:
+                t0 = time.time()
+                resp = self._call_google_gemini_rest(model_id=m_try, api_key=key_to_test, body_obj=body, timeout_sec=18.0)
+                if resp.get("candidates"):
+                    working_model = m_try
+                    break
+            except HTTPException as exc:
+                last_exc = exc
+                if exc.status_code == 401:
+                    raise
+                continue
+
+        if not working_model or not resp:
+            if last_exc:
+                raise last_exc
+            raise HTTPException(status_code=502, detail="Kết nối thành công nhưng chưa tìm thấy mô hình khả dụng trên tài khoản này.")
+
         latency_ms = int(round((time.time() - t0) * 1000))
-        candidates = resp.get("candidates") or []
-        if not candidates:
-            raise HTTPException(status_code=502, detail="Kết nối thành công nhưng dịch vụ chưa trả về nội dung.")
+        cfg = self._load_raw_config()
+        if is_local_admin and cfg.get("gemini_api_key"):
+            cfg["resolved_text_model"] = working_model
+            if cfg.get("gemini_text_model") not in ("auto", working_model):
+                # Tự động chuyển mượt khỏi model cũ hết hạn (VD: gemini-2.5-flash) sang model hoạt động thực tế
+                cfg["gemini_text_model"] = working_model
+            if disc_info.get("best_tts_model"):
+                cfg["resolved_tts_model"] = disc_info["best_tts_model"]
+            self._save_raw_config(cfg)
+
+        tts_ready_label = disc_info.get("best_tts_model") or "Sẵn sàng"
         return {
             "ok": True,
             "latency_ms": latency_ms,
-            "model": model_id,
-            "message": f"Kết nối Đạo diễn Đám mây Google thành công ({latency_ms} ms) — sẵn sàng xử lý kịch bản & giọng diễn xuất điện ảnh!",
+            "model": working_model,
+            "tts_model": tts_ready_label,
+            "discovered_count": len(disc_info.get("text_models") or []),
+            "status": self.get_public_status(is_local_admin=is_local_admin, client_temp_key=client_temp_key),
+            "message": (
+                f"Kết nối Google API thành công ({latency_ms} ms) • Đã tự động kích hoạt mô hình '{working_model}' "
+                f"& Giọng Điện Ảnh '{tts_ready_label}' ({len(disc_info.get('text_models') or [])} model khả dụng)!"
+            ),
         }
 
     def _generate_with_google_text(
@@ -732,11 +1045,9 @@ class ChaoAiDirectorManager:
         api_key: str,
         expect_json: bool = False,
     ) -> str:
-        cfg = self._load_raw_config()
-        model_id = cfg.get("gemini_text_model") or "gemini-2.5-flash"
         gen_cfg: Dict = {
             "temperature": 0.42,
-            "maxOutputTokens": 4096,
+            "maxOutputTokens": 8192,
         }
         if expect_json:
             gen_cfg["responseMimeType"] = "application/json"
@@ -746,19 +1057,39 @@ class ChaoAiDirectorManager:
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
             "generationConfig": gen_cfg,
         }
-        candidate_models = [model_id] + [m for m in ("gemini-2.5-flash", "gemini-2.0-flash") if m != model_id]
+        candidate_models = self._build_ordered_text_candidates(api_key)
         resp = None
-        for idx_m, m_try in enumerate(candidate_models):
+        used_model = ""
+        for idx_m, m_try in enumerate(candidate_models[:5]):
             try:
-                resp = self._call_google_gemini_rest(model_id=m_try, api_key=api_key, body_obj=body, timeout_sec=45.0)
+                resp = self._call_google_gemini_rest(model_id=m_try, api_key=api_key, body_obj=body, timeout_sec=48.0)
+                used_model = m_try
                 break
             except HTTPException as exc:
-                if exc.status_code == 404 and idx_m < len(candidate_models) - 1:
+                if exc.status_code == 404 and idx_m < min(4, len(candidate_models) - 1):
+                    # Nếu model lưu cũ bị ngừng hỗ trợ, quét lại danh sách thực tế ngay lập tức
+                    if idx_m == 0:
+                        try:
+                            fresh = self.discover_google_models(candidate_key=api_key)
+                            for fm in (fresh.get("text_models") or []):
+                                if fm["id"] not in candidate_models:
+                                    candidate_models.insert(1, fm["id"])
+                        except Exception:
+                            pass
                     continue
                 raise
+
+        if used_model:
+            cfg = self._load_raw_config()
+            if cfg.get("resolved_text_model") != used_model:
+                cfg["resolved_text_model"] = used_model
+                self._save_raw_config(cfg)
+
         resp = resp or {}
         parts = (((resp.get("candidates") or [{}])[0].get("content") or {}).get("parts")) or []
-        texts = [str(p.get("text") or "") for p in parts if isinstance(p, dict) and p.get("text")]
+        texts = [str(p.get("text") or "") for p in parts if isinstance(p, dict) and p.get("text") and not p.get("thought")]
+        if not texts:
+            texts = [str(p.get("text") or "") for p in parts if isinstance(p, dict) and p.get("text")]
         out = "\n".join(texts).strip()
         if not out:
             raise HTTPException(status_code=502, detail="Đạo diễn AI chưa thể sinh nội dung cho đoạn văn bản này. Vui lòng thử lại.")
@@ -816,8 +1147,6 @@ class ChaoAiDirectorManager:
         style_prefix = emo_directive.rstrip(".!?: ")
         director_prompt = f"({lang_name}, {style_prefix}): {clean_speech}"
 
-        cfg = self._load_raw_config()
-        tts_model = cfg.get("gemini_tts_model") or "gemini-2.5-flash-preview-tts"
         body = {
             "contents": [{"parts": [{"text": director_prompt}]}],
             "generationConfig": {
@@ -832,20 +1161,33 @@ class ChaoAiDirectorManager:
             },
         }
 
-        tts_candidates = [tts_model] + [
-            m
-            for m in ("gemini-2.5-flash-preview-tts", "gemini-2.5-flash-tts", "gemini-2.5-pro-preview-tts")
-            if m != tts_model
-        ]
+        tts_candidates = self._build_ordered_tts_candidates(api_key)
         resp = None
-        for idx_m, m_try in enumerate(tts_candidates):
+        used_tts_model = ""
+        for idx_m, m_try in enumerate(tts_candidates[:5]):
             try:
                 resp = self._call_google_gemini_rest(model_id=m_try, api_key=api_key, body_obj=body, timeout_sec=55.0)
+                used_tts_model = m_try
                 break
             except HTTPException as exc:
-                if exc.status_code == 404 and idx_m < len(tts_candidates) - 1:
+                if exc.status_code == 404 and idx_m < min(4, len(tts_candidates) - 1):
+                    if idx_m == 0:
+                        try:
+                            fresh = self.discover_google_models(candidate_key=api_key)
+                            for fm in (fresh.get("tts_models") or []):
+                                if fm["id"] not in tts_candidates:
+                                    tts_candidates.insert(1, fm["id"])
+                        except Exception:
+                            pass
                     continue
                 raise
+
+        if used_tts_model:
+            cfg = self._load_raw_config()
+            if cfg.get("resolved_tts_model") != used_tts_model:
+                cfg["resolved_tts_model"] = used_tts_model
+                self._save_raw_config(cfg)
+
         resp = resp or {}
         parts = (((resp.get("candidates") or [{}])[0].get("content") or {}).get("parts")) or []
         audio_b64 = ""
