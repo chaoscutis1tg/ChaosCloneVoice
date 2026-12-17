@@ -1606,18 +1606,19 @@ def preview_blended_character_voice(payload: VoiceBlendPreviewPayload):
                 emotion="normal",
                 has_dedicated_emotion=True,
                 speed=1.0,
-                temperature=0.42,
+                temperature=0.30,
                 denoise=True,
                 render_device="auto",
-                guidance_scale=2.18,
+                guidance_scale=2.45,
                 num_steps=None,
-                class_temperature=0.04,
-                timbre_match=True,
+                class_temperature=0.0,
+                timbre_match=False,
                 normalize_numbers=True,
                 normalize_lufs=True,
                 voice_fx="clean",
                 seed=42,
                 custom_ref_text=carrier_tx or None,
+                preset_id="similarity",
             )
         finally:
             if os.path.exists(tmp_ref_path):
@@ -1738,10 +1739,16 @@ def get_reference_audio_preview(
             detail="Mã Bản Quyền hiện tại không bao gồm quyền nghe hoặc sử dụng giọng mẫu này.",
         )
     wav_path, actual_emotion = voice_engine.resolve_profile_wav_path(sample_name, emotion)
-    mono = load_mono_waveform(wav_path, target_sr=DEFAULT_SAMPLE_RATE)
+    mono = load_mono_waveform(wav_path, target_sr=DEFAULT_SAMPLE_RATE, max_duration_sec=75.0)
+    real_dur = len(mono) / float(max(1, DEFAULT_SAMPLE_RATE))
 
     if cleaned:
-        preview_wav = clean_and_trim_reference(mono, sr=DEFAULT_SAMPLE_RATE, apply_denoise=True)
+        preview_wav = clean_and_trim_reference(
+            mono,
+            sr=DEFAULT_SAMPLE_RATE,
+            apply_denoise=True,
+            skip_window_crop=(real_dur <= 15.0),
+        )
     else:
         preview_wav = mono[: int(15.0 * DEFAULT_SAMPLE_RATE)]
 
@@ -1957,14 +1964,14 @@ def convert_voice_and_style(
         render_device=render_device or "auto",
         guidance_scale=float(style_cfg["guidance_scale"]),
         num_steps=None,
-        class_temperature=0.03,
-        timbre_match=True,
+        class_temperature=0.0,
+        timbre_match=False,
         normalize_numbers=True,
         normalize_lufs=True,
         voice_fx=final_fx,
         dialogue_gap_sec=float(style_cfg["gap_sec"]),
         seed=seed if seed is not None else 42,
-        preset_id="studio",
+        preset_id="similarity" if final_emo == "normal" else "studio",
         custom_ref_text=None,
         uploaded_bytes=uploaded_target_bytes,
         uploaded_ext=uploaded_target_ext,
@@ -1989,13 +1996,13 @@ def create_background_job(
     sample_name: Optional[str] = Form(None),
     emotion: Optional[str] = Form("normal"),
     speed: Optional[float] = Form(1.0),
-    temperature: Optional[float] = Form(0.42),
+    temperature: Optional[float] = Form(0.30),
     denoise: Optional[bool] = Form(True),
     render_device: Optional[str] = Form("auto"),
-    guidance_scale: Optional[float] = Form(2.15),
+    guidance_scale: Optional[float] = Form(2.45),
     num_steps: Optional[int] = Form(0),
-    class_temperature: Optional[float] = Form(0.04),
-    timbre_match: Optional[bool] = Form(True),
+    class_temperature: Optional[float] = Form(0.0),
+    timbre_match: Optional[bool] = Form(False),
     normalize_numbers: Optional[bool] = Form(True),
     normalize_lufs: Optional[bool] = Form(True),
     target_lufs: Optional[float] = Form(TARGET_LUFS),
@@ -2003,7 +2010,7 @@ def create_background_job(
     voice_fx: Optional[str] = Form("clean"),
     dialogue_gap_sec: Optional[float] = Form(0.38),
     seed: Optional[int] = Form(42),
-    preset_id: Optional[str] = Form("natural"),
+    preset_id: Optional[str] = Form("similarity"),
     custom_ref_text: Optional[str] = Form(None),
     language: Optional[str] = Form("vi"),
 ):
@@ -2033,9 +2040,9 @@ def create_background_job(
         uploaded_ext = os.path.splitext(file.filename or ".wav")[1] or ".wav"
 
     safe_speed = max(0.5, min(2.0, float(speed if speed is not None else 1.0)))
-    safe_temp = max(0.0, min(1.5, float(temperature if temperature is not None else 0.42)))
-    safe_guidance = max(1.0, min(5.0, float(guidance_scale if guidance_scale is not None else 2.15)))
-    safe_cls_temp = max(0.0, min(1.0, float(class_temperature if class_temperature is not None else 0.04)))
+    safe_temp = max(0.0, min(1.5, float(temperature if temperature is not None else 0.30)))
+    safe_guidance = max(1.0, min(5.0, float(guidance_scale if guidance_scale is not None else 2.45)))
+    safe_cls_temp = max(0.0, min(1.0, float(class_temperature if class_temperature is not None else 0.0)))
     safe_gap = max(0.0, min(5.0, float(dialogue_gap_sec if dialogue_gap_sec is not None else 0.38)))
     safe_target_lufs = max(-24.0, min(-11.0, float(target_lufs if target_lufs is not None else TARGET_LUFS)))
     safe_pause_scale = max(0.45, min(2.2, float(pause_scale if pause_scale is not None else 1.0)))
@@ -2053,7 +2060,7 @@ def create_background_job(
         guidance_scale=safe_guidance,
         num_steps=max(4, min(64, int(num_steps))) if (num_steps and num_steps > 0) else None,
         class_temperature=safe_cls_temp,
-        timbre_match=True if timbre_match is None else bool(timbre_match),
+        timbre_match=False if timbre_match is None else bool(timbre_match),
         normalize_numbers=True if normalize_numbers is None else bool(normalize_numbers),
         normalize_lufs=True if normalize_lufs is None else bool(normalize_lufs),
         target_lufs=safe_target_lufs,
@@ -2061,7 +2068,7 @@ def create_background_job(
         voice_fx=voice_fx or "clean",
         dialogue_gap_sec=safe_gap,
         seed=seed if seed is not None else 42,
-        preset_id=preset_id or "natural",
+        preset_id=preset_id or "similarity",
         custom_ref_text=custom_ref_text,
         uploaded_bytes=uploaded_bytes,
         uploaded_ext=uploaded_ext,
@@ -2469,7 +2476,7 @@ def create_multi_episode_render_queue_endpoint(payload: EpisodeBatchCreatePayloa
             "language": clean_lang,
             "voice_fx": payload.voice_fx or "clean",
             "dialogue_gap_sec": max(0.0, min(5.0, float(payload.dialogue_gap_sec or 0.38))),
-            "preset_id": payload.preset_id or "natural",
+            "preset_id": payload.preset_id or "similarity",
         },
     )
 
@@ -2505,13 +2512,13 @@ def clone_voice_endpoint(
     sample_name: Optional[str] = Form(None),
     emotion: Optional[str] = Form("normal"),
     speed: Optional[float] = Form(1.0),
-    temperature: Optional[float] = Form(0.42),
+    temperature: Optional[float] = Form(0.30),
     denoise: Optional[bool] = Form(True),
     render_device: Optional[str] = Form("auto"),
-    guidance_scale: Optional[float] = Form(2.15),
+    guidance_scale: Optional[float] = Form(2.45),
     num_steps: Optional[int] = Form(0),
-    class_temperature: Optional[float] = Form(0.04),
-    timbre_match: Optional[bool] = Form(True),
+    class_temperature: Optional[float] = Form(0.0),
+    timbre_match: Optional[bool] = Form(False),
     normalize_numbers: Optional[bool] = Form(True),
     normalize_lufs: Optional[bool] = Form(True),
     target_lufs: Optional[float] = Form(TARGET_LUFS),
@@ -2568,13 +2575,13 @@ def clone_voice_endpoint(
             emotion=emotion or "normal",
             has_dedicated_emotion=has_dedicated,
             speed=speed if speed is not None else 1.0,
-            temperature=temperature if temperature is not None else 0.42,
+            temperature=temperature if temperature is not None else 0.30,
             denoise=True if denoise is None else bool(denoise),
             render_device=render_device or "auto",
-            guidance_scale=guidance_scale if guidance_scale is not None else 2.15,
+            guidance_scale=guidance_scale if guidance_scale is not None else 2.45,
             num_steps=num_steps if (num_steps and num_steps > 0) else None,
-            class_temperature=class_temperature if class_temperature is not None else 0.04,
-            timbre_match=True if timbre_match is None else bool(timbre_match),
+            class_temperature=class_temperature if class_temperature is not None else 0.0,
+            timbre_match=False if timbre_match is None else bool(timbre_match),
             normalize_numbers=True if normalize_numbers is None else bool(normalize_numbers),
             normalize_lufs=True if normalize_lufs is None else bool(normalize_lufs),
             voice_fx=voice_fx or "clean",

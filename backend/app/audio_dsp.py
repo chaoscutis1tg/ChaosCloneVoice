@@ -44,13 +44,23 @@ from .config import (
 )
 
 
-def load_mono_waveform(audio_path: str, target_sr: int = DEFAULT_SAMPLE_RATE) -> np.ndarray:
+def load_mono_waveform(
+    audio_path: str,
+    target_sr: int = DEFAULT_SAMPLE_RATE,
+    max_duration_sec: Optional[float] = None,
+) -> np.ndarray:
     """Đọc mọi định dạng âm thanh/video (.wav, .mp3, .m4a, .ogg, .mp4, .mov...) về chuẩn Mono Float32."""
     mono: Optional[np.ndarray] = None
     sr: int = target_sr
+    cap_sec = float(max_duration_sec) if (max_duration_sec is not None and float(max_duration_sec) > 0) else None
 
     try:
-        data, sr = sf.read(audio_path, dtype="float32", always_2d=True)
+        read_frames = -1
+        if cap_sec is not None:
+            info = sf.info(audio_path)
+            if info.samplerate > 0:
+                read_frames = max(1, int(math.ceil(cap_sec * float(info.samplerate))))
+        data, sr = sf.read(audio_path, frames=read_frames, dtype="float32", always_2d=True)
         mono = np.mean(data, axis=1).astype(np.float32)
     except Exception:
         # Ưu tiên giải mã nhanh bằng ffmpeg (hỗ trợ cả .m4a, .aac, .mp4, .mov xuất trực tiếp từ CapCut)
@@ -60,14 +70,18 @@ def load_mono_waveform(audio_path: str, target_sr: int = DEFAULT_SAMPLE_RATE) ->
         ffmpeg_bin = shutil.which("ffmpeg")
         if ffmpeg_bin:
             try:
-                proc = subprocess.run(
+                ff_cmd = [
+                    ffmpeg_bin,
+                    "-nostdin",
+                    "-v",
+                    "error",
+                    "-i",
+                    audio_path,
+                ]
+                if cap_sec is not None:
+                    ff_cmd.extend(["-t", f"{cap_sec:.3f}"])
+                ff_cmd.extend(
                     [
-                        ffmpeg_bin,
-                        "-nostdin",
-                        "-v",
-                        "error",
-                        "-i",
-                        audio_path,
                         "-vn",
                         "-ac",
                         "1",
@@ -76,7 +90,10 @@ def load_mono_waveform(audio_path: str, target_sr: int = DEFAULT_SAMPLE_RATE) ->
                         "-f",
                         "f32le",
                         "pipe:1",
-                    ],
+                    ]
+                )
+                proc = subprocess.run(
+                    ff_cmd,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     timeout=90,
@@ -90,7 +107,7 @@ def load_mono_waveform(audio_path: str, target_sr: int = DEFAULT_SAMPLE_RATE) ->
         try:
             import librosa
 
-            raw_mono, sr = librosa.load(audio_path, sr=None, mono=True)
+            raw_mono, sr = librosa.load(audio_path, sr=None, mono=True, duration=cap_sec)
             mono = raw_mono.astype(np.float32)
         except Exception:
             return np.zeros(0, dtype=np.float32)
@@ -366,40 +383,26 @@ def clean_and_trim_reference(
     apply_denoise: bool = True,
     max_dur: float = REF_MAX_DURATION_SEC,
     min_dur: float = REF_MIN_DURATION_SEC,
+    skip_window_crop: bool = False,
 ) -> np.ndarray:
     """
-    Chuẩn hóa mẫu giọng tham chiếu bảo toàn tối đa màu giọng gốc (55Hz chest resonance):
-    - Chỉ lọc Wiener rất nhẹ khi nền thực sự ồn (> -42 dBFS) để tránh méo pha vocoder.
-    - Chọn đoạn giọng rõ nhất 4–10.5s và rút gọn khoảng nghỉ dài (> 420ms) bằng nối mượt cross-fade.
+    Chuẩn hóa mẫu giọng tham chiếu bảo toàn nguyên bản 100% màu giọng & hài âm gốc (45Hz chest resonance):
+    - Chỉ lọc Wiener rất nhẹ khi nền thực sự ồn (> -39 dBFS), tuyệt đối không bào mòn hài âm mẫu phòng thu sạch.
+    - Khi `skip_window_crop=True` (file mẫu <= 18s đã có lời mẫu khớp 1:1), giữ trọn toàn bộ câu nói để không lệch chữ.
+    - Với file mẫu thô dài chưa có lời mẫu khớp, trích cửa sổ vàng 4–10.5s và rút gọn khoảng nghỉ quá dài (> 440ms).
     """
     if len(audio_1d) < int(0.25 * sr):
         return audio_1d.astype(np.float32)
 
-    # 1. Lọc thông cao bậc 2 nhẹ ở 55 Hz: khử lệch DC & ù điện 50Hz nhưng giữ trọn âm trầm giọng nam
+    # Giới hạn vùng quét đầu vào tối đa 75s cho các file dài hàng chục phút để triệt tiêu đỉnh RAM STFT
+    if (not skip_window_crop) and len(audio_1d) > int(75.0 * sr):
+        audio_1d = audio_1d[: int(75.0 * sr)]
+
+    # 1. Lọc thông cao bậc 2 nhẹ ở 45 Hz: khử lệch DC & hạ âm nhưng bảo toàn trọn vẹn âm ngực trầm ấm
     sos = signal.butter(2, REF_HIGHPASS_HZ / (0.5 * sr), btype="highpass", output="sos")
     wav = signal.sosfiltfilt(sos, audio_1d - np.mean(audio_1d)).astype(np.float32)
 
-    # 2. Chỉ khử nhiễu phổ nhẹ khi phát hiện nhiễu nền tĩnh thực sự lớn (> -42 dB)
-    if apply_denoise and len(wav) >= 2048:
-        n_fft, hop = 1024, 256
-        _, _, zxx = signal.stft(wav, fs=sr, nperseg=n_fft, noverlap=n_fft - hop)
-        mag = np.abs(zxx)
-        frame_energy = np.sqrt(np.mean(mag**2, axis=0))
-        nonzero = frame_energy > 1e-6
-        if np.sum(nonzero) > 12:
-            thresh_e = np.percentile(frame_energy[nonzero], 12)
-            noise_frames = mag[:, nonzero & (frame_energy <= thresh_e)]
-            noise_db = 20.0 * np.log10(float(np.mean(thresh_e)) + 1e-9)
-            if noise_frames.shape[1] >= 3 and noise_db > -54.0:
-                # Lọc phổ êm khi phát hiện nhiễu nền / nén MP3 (> -54 dB), giữ sàn 0.18 không gây tiếng nước
-                noise_profile = np.median(noise_frames, axis=1, keepdims=True) * 1.15
-                snr_post = (mag**2) / (noise_profile**2 + 1e-12)
-                gain = np.clip((snr_post - 0.90) / np.maximum(snr_post, 1e-6), 0.18, 1.0)
-                gain = uniform_filter(gain, size=(3, 5))
-                _, wav_clean = signal.istft(zxx * gain, fs=sr, nperseg=n_fft, noverlap=n_fft - hop)
-                wav = wav_clean[: len(wav)].astype(np.float32)
-
-    # 3. Nhận diện vùng tiếng nói theo khung 20ms
+    # 2. Nhận diện vùng tiếng nói theo khung 20ms (O(N) cực nhẹ trước khi STFT)
     win = max(1, int(0.02 * sr))
     n_win = len(wav) // win
     if n_win < 5:
@@ -412,11 +415,11 @@ def clean_and_trim_reference(
 
     p90 = float(np.percentile(active_rms, 90))
     p10 = float(np.percentile(active_rms, 10))
-    sil_thresh = max(p10 * 1.65, p90 * 0.07, 10 ** (-50.0 / 20.0))
+    sil_thresh = max(p10 * 1.55, p90 * 0.06, 10 ** (-51.0 / 20.0))
     is_speech = rms_env > sil_thresh
 
-    # 4. Với file mẫu dài > 12s, chọn cửa sổ 4–10.5s giàu ngữ điệu nhất cắt tại khoảng lặng
-    if (len(wav) / sr) > 12.0:
+    # 3. Với file mẫu dài > 12s (và chưa khóa lời mẫu khớp toàn bài), chọn cửa sổ 4–10.5s giàu ngữ điệu nhất TRƯỚC KHI chạy STFT
+    if (not skip_window_crop) and (len(wav) / sr) > 12.0:
         min_win_frames = int(min_dur / 0.02)
         max_win_frames = int(max_dur / 0.02)
         sil_points = [0]
@@ -453,12 +456,32 @@ def clean_and_trim_reference(
         wav = wav[best_range[0] * win : best_range[1] * win]
         is_speech = is_speech[best_range[0] : best_range[1]]
 
-    # 5. Rút gọn khoảng nghỉ giữa câu > 240ms bằng Cosine Cross-fade và khóa sạch biên đầu/cuối mẫu
+    # 4. Chỉ khử nhiễu phổ nhẹ trên đúng đoạn mẫu đã chọn khi phát hiện nhiễu nền tĩnh thực sự lớn (> -39 dB)
+    if apply_denoise and len(wav) >= 2048:
+        n_fft, hop = 1024, 256
+        _, _, zxx = signal.stft(wav, fs=sr, nperseg=n_fft, noverlap=n_fft - hop)
+        mag = np.abs(zxx)
+        frame_energy = np.sqrt(np.mean(mag**2, axis=0))
+        nonzero = frame_energy > 1e-6
+        if np.sum(nonzero) > 12:
+            thresh_e = np.percentile(frame_energy[nonzero], 12)
+            noise_frames = mag[:, nonzero & (frame_energy <= thresh_e)]
+            noise_db = 20.0 * np.log10(float(np.mean(thresh_e)) + 1e-9)
+            if noise_frames.shape[1] >= 3 and noise_db > -39.0:
+                # Chỉ can thiệp khi bản thu mic thực sự ồn (> -39 dB), giữ sàn 0.25 bảo toàn tuyệt đối formant gốc
+                noise_profile = np.median(noise_frames, axis=1, keepdims=True) * 1.08
+                snr_post = (mag**2) / (noise_profile**2 + 1e-12)
+                gain = np.clip((snr_post - 0.85) / np.maximum(snr_post, 1e-6), 0.25, 1.0)
+                gain = uniform_filter(gain, size=(3, 5))
+                _, wav_clean = signal.istft(zxx * gain, fs=sr, nperseg=n_fft, noverlap=n_fft - hop)
+                wav = wav_clean[: len(wav)].astype(np.float32)
+
+    # 5. Rút gọn khoảng nghỉ quá dài (> 440ms) bằng Cosine Cross-fade nhưng giữ nguyên nhịp thở tự nhiên của mẫu gốc
     #    (Thêm 220ms khoảng lặng số 0 tinh khiết ở cuối mẫu để CHẶN TUYỆT ĐỐI rò âm mẫu sang đầu câu mới!)
     speech_indices = np.where(is_speech)[0]
     if len(speech_indices) > 0:
         n_f = len(is_speech)
-        head_pad, tail_pad, max_mid_sil = 3, 4, 12  # 60ms đầu, 80ms cuối, tối đa 240ms nghỉ giữa mẫu
+        head_pad, tail_pad, max_mid_sil = 4, 5, 22  # 80ms đầu, 100ms cuối, tối đa 440ms nghỉ tự nhiên giữa mẫu
         first_sp = max(0, int(speech_indices[0]) - head_pad)
         last_sp = min(n_f, int(speech_indices[-1]) + 1 + tail_pad)
 
@@ -644,21 +667,23 @@ def smooth_peak_limiter(
 def clean_vocoder_fizz_and_floor(
     wav_1d: np.ndarray,
     sr: int = DEFAULT_SAMPLE_RATE,
+    preserve_bright_timbre: bool = False,
 ) -> np.ndarray:
     """
     Khử triệt để tiếng xì/rè nền trên tai nghe (Headphone Anti-Static & Ultrasonic De-Fizz):
-    1. Lọc thông thấp pha không đổi bậc 4 tại 9,600 Hz: loại bỏ hoàn toàn nhiễu lượng tử cao tần
-       (10–12 kHz) của bộ giải mã neural mà giữ nguyên 100% độ sáng rõ tự nhiên của giọng người.
-    2. Lọc phổ êm có điều kiện khi phát hiện nền xì tĩnh (> -60 dB) kế thừa từ mẫu thu gốc.
-    3. Bộ mở rộng dải động hướng xuống mượt (Smooth Downward Expander 18ms): hạ êm các khoảng nghỉ
-       giữa từ xuống dưới -68 dBFS để nền tai nghe tĩnh lặng tuyệt đối mà không cụt đuôi phụ âm.
+    1. Lọc thông thấp pha không đổi bậc 4 (10,800 Hz ở chế độ Giống mẫu gốc nhất; 9,800 Hz ở chế độ thường):
+       loại bỏ nhiễu lượng tử siêu cao tần của bộ giải mã neural mà giữ trọn 100% âm gió/phụ âm tự nhiên.
+    2. Lọc phổ êm có điều kiện khi phát hiện nền xì tĩnh thực sự (> -50 dB ở chế độ nguyên bản).
+    3. Bộ mở rộng dải động hướng xuống mượt (Smooth Downward Expander): hạ êm các khoảng nghỉ
+       giữa từ để nền tai nghe tĩnh lặng mà không bao giờ cụt đuôi phụ âm.
     """
     wav = np.asarray(wav_1d, dtype=np.float32).squeeze()
     if wav.ndim != 1 or len(wav) < int(0.10 * sr):
         return wav
 
     nyq = 0.5 * float(sr)
-    lp_hz = min(9600.0, nyq * 0.86)
+    cutoff_cap = 10850.0 if preserve_bright_timbre else 9800.0
+    lp_hz = min(cutoff_cap, nyq * (0.91 if preserve_bright_timbre else 0.86))
     if lp_hz > 4000.0 and lp_hz < nyq * 0.96:
         sos_lp = signal.butter(4, lp_hz / nyq, btype="lowpass", output="sos")
         wav = signal.sosfiltfilt(sos_lp, wav).astype(np.float32)
@@ -674,8 +699,8 @@ def clean_vocoder_fizz_and_floor(
             p15_e = float(np.percentile(frame_e[active_mask], 15))
             p85_e = float(np.percentile(frame_e[active_mask], 85))
             noise_floor_db = 20.0 * np.log10(p15_e + 1e-9)
-            # Chỉ kích hoạt lọc phổ mịn khi nền tĩnh cao hơn -60 dB và có chênh lệch rõ với tiếng nói
-            if noise_floor_db > -60.0 and p85_e > p15_e * 2.4:
+            floor_trigger_db = -49.5 if preserve_bright_timbre else -60.0
+            if noise_floor_db > floor_trigger_db and p85_e > p15_e * 2.4:
                 quiet_cols = mag[:, active_mask & (frame_e <= p15_e * 1.15)]
                 if quiet_cols.shape[1] >= 3:
                     noise_prof = np.median(quiet_cols, axis=1, keepdims=True) * 1.18
@@ -1164,17 +1189,18 @@ def postprocess_generated_audio(
     voice_fx: str = "clean",
     output_sr: int = OUTPUT_SAMPLE_RATE,
     humanize: bool = True,
+    pure_clone: bool = False,
     seed: int = 42,
 ) -> np.ndarray:
     """
-    Hậu xử lý & Tự nhiên hóa chuẩn Phòng thu Phát sóng 48,000 Hz:
-    - Lọc hạ âm 55Hz, khử nhiễu lượng tử cao tần, khớp màu âm mẫu gốc.
-    - Cắt sạch tuyệt đối rìa nhiễu/tạp âm đầu-cuối câu.
-    - Tự nhiên hóa âm học 48kHz (Micro-Jitter/Shimmer, Tái tạo dải Air 9.4–15.6kHz, Tán sắc pha Mic).
-    - Chuẩn hóa độ lớn -16.0 LUFS Dual-Mono, giới hạn đỉnh 0% méo hài và phủ nền Room-Tone -64 dBFS.
+    Hậu xử lý âm thanh đầu ra 48,000 Hz hỗ trợ 2 chế độ:
+    - `pure_clone=True` (Giống mẫu gốc nhất — Mặc định): Nâng tần số lấy mẫu Polyphase tuyến tính pha 100%
+      nguyên bản (0% bẻ cao độ Jitter/Shimmer, 0% méo hài kích âm cao, 0% nhuộm màu EQ/All-Pass), giữ trọn vẹn
+      danh tính và màu giọng thật của người nói gốc.
+    - `pure_clone=False` (Diễn cảm linh hoạt): Bổ sung vi dao động sinh lý, tái tạo dải Air & tán sắc pha Mic.
     """
     wav = np.asarray(audio_1d, dtype=np.float32).squeeze()
-    final_sr = int(output_sr) if humanize else int(sr)
+    final_sr = int(output_sr) if (humanize or pure_clone) else int(sr)
     if wav.ndim != 1 or len(wav) == 0:
         return np.zeros(int(0.2 * final_sr), dtype=np.float32)
 
@@ -1185,10 +1211,10 @@ def postprocess_generated_audio(
         sos = signal.butter(2, OUT_HIGHPASS_HZ / (0.5 * sr), btype="highpass", output="sos")
         wav = signal.sosfiltfilt(sos, wav - np.mean(wav)).astype(np.float32)
 
-    # Khử sạch nhiễu cao tần >9.6kHz của bộ giải mã neural & hạ êm sàn xì tĩnh ở khoảng nghỉ
-    wav = clean_vocoder_fizz_and_floor(wav, sr=sr)
+    # Khử nhiễu lượng tử siêu cao tần của vocoder nhưng bảo toàn 100% độ sáng giọng gốc khi `pure_clone=True`
+    wav = clean_vocoder_fizz_and_floor(wav, sr=sr, preserve_bright_timbre=pure_clone)
 
-    if timbre_match and reference_wav is not None:
+    if timbre_match and (not pure_clone) and reference_wav is not None:
         wav = match_reference_timbre(wav, reference_wav=reference_wav, sr=sr, max_boost_cut_db=2.5)
 
     win = max(1, int(0.012 * sr))
@@ -1196,7 +1222,7 @@ def postprocess_generated_audio(
     if n_win > 6 and not (preserve_lead_pause and preserve_trail_pause):
         frms = np.sqrt(np.mean(wav[: n_win * win].reshape(n_win, win) ** 2, axis=1))
         p90 = float(np.percentile(frms, 90))
-        gate_thresh = max(p90 * 0.045, 10 ** (-51.0 / 20.0))
+        gate_thresh = max(p90 * 0.040, 10 ** (-52.0 / 20.0))
         voiced = np.where(frms > gate_thresh)[0]
         if len(voiced) > 0:
             s_idx = 0 if preserve_lead_pause else max(0, int(voiced[0]) - 2) * win
@@ -1206,7 +1232,12 @@ def postprocess_generated_audio(
     if voice_fx and voice_fx != "clean":
         wav = apply_voice_space_fx(wav, sr=sr, voice_fx=voice_fx)
 
-    if humanize:
+    if pure_clone:
+        if final_sr != sr:
+            g = math.gcd(int(final_sr), int(sr))
+            wav = signal.resample_poly(wav, up=int(final_sr) // g, down=int(sr) // g).astype(np.float32)
+        cur_sr = final_sr
+    elif humanize:
         wav, cur_sr = humanize_studio_broadcast_48k(wav, sr_in=sr, sr_out=final_sr, seed=seed)
     else:
         cur_sr = sr
@@ -1219,8 +1250,8 @@ def postprocess_generated_audio(
             wav = wav * min(2.0, 0.095 / rms)
         wav = smooth_peak_limiter(wav, sr=cur_sr, ceiling=OUTPUT_PEAK_LIMIT)
 
-    fade_in_n = min(int(0.016 * cur_sr), len(wav) // 6)
-    fade_out_n = min(int(0.032 * cur_sr), len(wav) // 6)
+    fade_in_n = min(int(0.014 * cur_sr), len(wav) // 6)
+    fade_out_n = min(int(0.028 * cur_sr), len(wav) // 6)
     if fade_in_n > 0 and not preserve_lead_pause:
         wav[:fade_in_n] *= 0.5 * (1.0 - np.cos(np.linspace(0, np.pi, fade_in_n, dtype=np.float32)))
     if fade_out_n > 0 and not preserve_trail_pause:
@@ -1230,10 +1261,11 @@ def postprocess_generated_audio(
     pad_tail = np.zeros(int(0.065 * cur_sr), dtype=np.float32)
     out_wav = np.concatenate([pad_head, wav, pad_tail])
 
-    # Phủ nền Room-Tone buồng thu ấm -64 dBFS xuyên suốt để triệt tiêu vùng câm số học 0.0000
-    if humanize and len(out_wav) > 64:
+    # Phủ nền tĩnh êm (-68 dBFS khi pure_clone, -64 dBFS khi humanize) để tránh cổng câm số học 0.0000
+    if (humanize or pure_clone) and len(out_wav) > 64:
+        room_db = -68.5 if pure_clone else STUDIO_ROOM_TONE_DBFS
         room = synthesize_studio_room_tone(
-            len(out_wav), sr=cur_sr, level_dbfs=STUDIO_ROOM_TONE_DBFS, seed=seed + 101
+            len(out_wav), sr=cur_sr, level_dbfs=room_db, seed=seed + 101
         )
         out_wav = smooth_peak_limiter((out_wav + room).astype(np.float32), sr=cur_sr, ceiling=OUTPUT_PEAK_LIMIT)
 

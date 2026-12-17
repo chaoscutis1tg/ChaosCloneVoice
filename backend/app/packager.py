@@ -300,27 +300,31 @@ def _xor_sha256_ctr_stream(data: bytes, key32: bytes, nonce16: bytes) -> bytes:
     return bytes(out)
 
 
-def _build_compact_demo_wav_bytes(src_wav_path: str) -> bytes:
+def _build_compact_demo_wav(src_wav_path: str) -> Tuple[bytes, bool]:
     """
     Chuẩn hóa & cắt gọn file giọng mẫu đóng gói kèm bộ cài về đoạn tham chiếu tối ưu (~9.5 giây, 24kHz PCM_16):
-    - Nén gọn các file mẫu thô dung lượng lớn (VD: 60 MB -> ~360 KB) và lưu cache đĩa theo mtime/size
+    - Trả về `(wav_bytes, was_cropped)` để nếu file mẫu dài (> 15.0s) bị rút gọn cửa sổ vàng,
+      bộ đóng gói tự động gỡ transcript cũ của file dài giúp máy khách nhận diện khớp 1:1 đoạn đã cắt.
+    - Nén gọn các file mẫu thô dung lượng lớn (VD: 28 MB -> ~360 KB) và lưu cache đĩa theo mtime/size
       để nhúng toàn bộ danh mục giọng mã hóa 256-bit vào `.EXE` chỉ trong dưới 1 giây.
-    - Tự động fallback về thư viện chuẩn `wave` khi chạy trên môi trường CI không cài `soundfile`/`numpy`.
     """
     cache_file = ""
+    meta_file = ""
     try:
         st = os.stat(src_wav_path)
         cache_dir = os.path.join(EXPORTS_DIR, ".compact_wav_cache")
         os.makedirs(cache_dir, exist_ok=True)
         cache_key = hashlib.sha256(
-            f"v4:{os.path.basename(src_wav_path)}:{st.st_size}:{st.st_mtime_ns}".encode("utf-8")
+            f"v5_pure45hz:{os.path.basename(src_wav_path)}:{st.st_size}:{st.st_mtime_ns}".encode("utf-8")
         ).hexdigest()[:24]
         cache_file = os.path.join(cache_dir, f"{cache_key}.wav")
+        meta_file = os.path.join(cache_dir, f"{cache_key}.cropped")
         if os.path.isfile(cache_file) and os.path.getsize(cache_file) > 256:
             with open(cache_file, "rb") as cf:
-                return cf.read()
+                return cf.read(), os.path.isfile(meta_file)
     except Exception:
         cache_file = ""
+        meta_file = ""
 
     try:
         import soundfile as _sf
@@ -332,11 +336,13 @@ def _build_compact_demo_wav_bytes(src_wav_path: str) -> bytes:
             from .audio_dsp import clean_and_trim_reference, load_mono_waveform
             from .config import DEFAULT_SAMPLE_RATE, REF_MAX_DURATION_SEC
 
-        mono = load_mono_waveform(src_wav_path, target_sr=DEFAULT_SAMPLE_RATE)
-        # Nếu file mẫu đã được chuẩn hóa gọn (<= 11.5s), giữ nguyên vẹn 100% để khớp từng mili-giây với lời mẫu gốc
-        if 0 < len(mono) <= int(11.5 * DEFAULT_SAMPLE_RATE):
+        mono = load_mono_waveform(src_wav_path, target_sr=DEFAULT_SAMPLE_RATE, max_duration_sec=75.0)
+        # Nếu file mẫu đã chuẩn hóa gọn (<= 15.0s), giữ nguyên vẹn 100% để khớp từng mili-giây với lời mẫu gốc
+        was_cropped = False
+        if 0 < len(mono) <= int(15.0 * DEFAULT_SAMPLE_RATE):
             trimmed = mono
         else:
+            was_cropped = True
             trimmed = clean_and_trim_reference(
                 mono, sr=DEFAULT_SAMPLE_RATE, apply_denoise=True, max_dur=REF_MAX_DURATION_SEC
             )
@@ -348,19 +354,26 @@ def _build_compact_demo_wav_bytes(src_wav_path: str) -> bytes:
                 try:
                     with open(cache_file, "wb") as wf_c:
                         wf_c.write(data)
+                    if was_cropped and meta_file:
+                        with open(meta_file, "wb") as mf:
+                            mf.write(b"1")
+                    elif meta_file and os.path.isfile(meta_file):
+                        os.remove(meta_file)
                 except OSError:
                     pass
-            return data
+            return data, was_cropped
     except Exception:
         pass
 
     try:
-        if os.path.getsize(src_wav_path) <= 1_200_000:
+        if os.path.getsize(src_wav_path) <= 1_500_000:
             with open(src_wav_path, "rb") as rf:
-                return rf.read()
+                return rf.read(), False
         with wave.open(src_wav_path, "rb") as wf:
             params = wf.getparams()
-            max_frames = min(params.nframes, int(max(1, params.framerate) * 10))
+            limit_frames = int(max(1, params.framerate) * 10)
+            was_cropped_fb = params.nframes > limit_frames
+            max_frames = min(params.nframes, limit_frames)
             frames = wf.readframes(max_frames)
         out_buf = io.BytesIO()
         with wave.open(out_buf, "wb") as out_wf:
@@ -368,10 +381,16 @@ def _build_compact_demo_wav_bytes(src_wav_path: str) -> bytes:
             out_wf.setsampwidth(params.sampwidth)
             out_wf.setframerate(params.framerate)
             out_wf.writeframes(frames)
-        return out_buf.getvalue()
+        return out_buf.getvalue(), was_cropped_fb
     except Exception:
         with open(src_wav_path, "rb") as rf:
-            return rf.read()
+            return rf.read(), False
+
+
+def _build_compact_demo_wav_bytes(src_wav_path: str) -> bytes:
+    """Wrapper tương thích ngược trả về bytes WAV đã nén gọn."""
+    data, _ = _build_compact_demo_wav(src_wav_path)
+    return data
 
 
 def _build_encrypted_core_pak(
@@ -2269,6 +2288,7 @@ def build_commercial_package_zip(
         # (0% file `.wav` lộ ngoài `.ZIP` khi chưa nhập Key — nhập Key nào tự giải mã mở đúng danh sách giọng của Key đó!)
         catalog_profiles_out: Dict[str, Dict] = {}
         catalog_wav_bytes_map: Dict[str, bytes] = {}
+        catalog_wav_cropped_map: Dict[str, bool] = {}
         demo_profiles_out: Dict[str, Dict] = {}
 
         for pname, pdata in all_profiles.items():
@@ -2280,7 +2300,9 @@ def build_commercial_package_zip(
                 if wav_fn and os.path.isfile(full_wav_p):
                     clean_emotions[emo_k] = wav_fn
                     if wav_fn not in catalog_wav_bytes_map:
-                        catalog_wav_bytes_map[wav_fn] = _build_compact_demo_wav_bytes(full_wav_p)
+                        w_bytes, w_cropped = _build_compact_demo_wav(full_wav_p)
+                        catalog_wav_bytes_map[wav_fn] = w_bytes
+                        catalog_wav_cropped_map[wav_fn] = w_cropped
             if clean_emotions:
                 raw_emo_labels = pdata.get("emotion_labels") or {}
                 clean_emo_labels = {
@@ -2288,9 +2310,16 @@ def build_commercial_package_zip(
                     for ek, meta in raw_emo_labels.items()
                     if str(ek) in clean_emotions and isinstance(meta, dict)
                 } if isinstance(raw_emo_labels, dict) else {}
+                clean_transcripts = {
+                    str(tk): str(tv)
+                    for tk, tv in (pdata.get("transcripts") or {}).items()
+                    if str(tk) in clean_emotions
+                    and tv
+                    and not catalog_wav_cropped_map.get(clean_emotions[str(tk)], False)
+                }
                 prof_item = {
                     "emotions": clean_emotions,
-                    "transcripts": dict(pdata.get("transcripts") or {}),
+                    "transcripts": clean_transcripts,
                     "emotion_labels": clean_emo_labels,
                     "category": pdata.get("category", ""),
                     "royalty_free": bool(pdata.get("royalty_free")),
@@ -2361,6 +2390,7 @@ def build_ci_release_assets(version_tag: str, out_dir: str) -> Dict[str, str]:
     ci_catalog_profiles: Dict[str, Dict] = {}
     ci_demo_profiles: Dict[str, Dict] = {}
     ci_catalog_wav_bytes: Dict[str, bytes] = {}
+    ci_catalog_wav_cropped: Dict[str, bool] = {}
     prof_json_path = os.path.join(SAMPLES_DIR, "profiles.json")
     if os.path.isfile(prof_json_path):
         try:
@@ -2376,7 +2406,9 @@ def build_ci_release_assets(version_tag: str, out_dir: str) -> Dict[str, str]:
                         if wfn and os.path.isfile(full_wp):
                             clean_emos[ek] = wfn
                             if wfn not in ci_catalog_wav_bytes:
-                                ci_catalog_wav_bytes[wfn] = _build_compact_demo_wav_bytes(full_wp)
+                                cw_bytes, cw_cropped = _build_compact_demo_wav(full_wp)
+                                ci_catalog_wav_bytes[wfn] = cw_bytes
+                                ci_catalog_wav_cropped[wfn] = cw_cropped
                     if clean_emos:
                         is_rf = bool(pdata.get("royalty_free"))
                         raw_emo_labels = pdata.get("emotion_labels") or {}
@@ -2389,9 +2421,16 @@ def build_ci_release_assets(version_tag: str, out_dir: str) -> Dict[str, str]:
                             if isinstance(raw_emo_labels, dict)
                             else {}
                         )
+                        ci_clean_tx = {
+                            str(tk): str(tv)
+                            for tk, tv in (pdata.get("transcripts") or {}).items()
+                            if str(tk) in clean_emos
+                            and tv
+                            and not ci_catalog_wav_cropped.get(clean_emos[str(tk)], False)
+                        }
                         prof_obj = {
                             "emotions": clean_emos,
-                            "transcripts": dict(pdata.get("transcripts") or {}),
+                            "transcripts": ci_clean_tx,
                             "emotion_labels": clean_emo_labels,
                             "category": pdata.get("category", ""),
                             "royalty_free": is_rf,

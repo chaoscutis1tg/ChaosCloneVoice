@@ -254,11 +254,11 @@ export default function DashboardLayout({ children }) {
 
   const effectiveCustomerBadge = isSimulatingCustomer
     ? previewEdition === 'desktop'
-      ? 'Bản Ứng Dụng • 1 Máy'
-      : 'Bản Web • Mạng LAN'
+      ? 'Ứng Dụng (1 Máy)'
+      : 'Bản Web (Mạng LAN)'
     : !serverEditionInfo.lan_allowed || serverEditionInfo.deployment_mode === 'desktop'
-      ? 'Bản Ứng Dụng • 1 Máy'
-      : 'Bản Web • Mạng LAN';
+      ? 'Ứng Dụng (1 Máy)'
+      : 'Bản Web (Mạng LAN)';
 
   // Trên Bản Web LAN: mỗi trình duyệt máy trạm truy cập lần đầu (theo từng Key mới) đều phải cuộn đọc & xác nhận Pháp lý
   let hasBrowserAckForCurrentKey = Boolean(legalInfo?.accepted);

@@ -756,16 +756,25 @@ def _split_text_clauses_by_emotion(
     emo_cfg: Dict,
     tremor_flag: bool,
     pause_scale: float = 1.0,
+    preserve_full_sentences: bool = True,
 ) -> List[Dict]:
     """
-    Tách một đoạn văn bản thành các vế câu cảm xúc kèm khoảng nghỉ chính xác theo dấu câu (`…`, `.`, `!`, `?`, `,`).
+    Tách một đoạn văn bản thành các câu/vế cảm xúc kèm khoảng nghỉ chính xác theo dấu câu (`…`, `.`, `!`, `?`, `,`).
+    - Khi `preserve_full_sentences=True` (chế độ Giống mẫu gốc nhất): giữ liền mạch trọn câu qua dấu phẩy
+      (chỉ ngắt dấu phẩy nếu một vế không dấu chấm kéo quá dài >= 165 ký tự) để mô hình giữ nguyên 100% nhịp thở
+      và ngữ điệu tự nhiên của người nói gốc.
     """
     piece = text_piece.strip()
     if not piece:
         return []
 
     p_mul = max(0.45, min(2.2, float(pause_scale or 1.0)))
-    comma_split_min_len = 40 if emo_cfg.get("tremor") or emo_cfg.get("speed_mul", 1.0) < 0.95 else 68
+    if preserve_full_sentences:
+        comma_split_min_len = 165
+        cjk_comma_min_len = 52
+    else:
+        comma_split_min_len = 40 if emo_cfg.get("tremor") or emo_cfg.get("speed_mul", 1.0) < 0.95 else 68
+        cjk_comma_min_len = 22
     events: List[Dict] = []
     buf: List[str] = []
     n = len(piece)
@@ -809,7 +818,7 @@ def _split_text_clauses_by_emotion(
             events.append({"type": "speech", "text": clause, "tremor": tremor_flag})
             events.append({"type": "pause", "duration": round(emo_cfg["period_pause"] * p_mul, 3)})
             buf = []
-        elif ch in (",", "，", "、") and vis_len >= (22 if ch in ("，", "、") else comma_split_min_len):
+        elif ch in (",", "，", "、") and vis_len >= (cjk_comma_min_len if ch in ("，", "、") else comma_split_min_len):
             clause = "".join(buf).strip()
             events.append({"type": "speech", "text": clause, "tremor": tremor_flag})
             events.append({"type": "pause", "duration": round(emo_cfg["comma_pause"] * p_mul, 3)})
@@ -833,6 +842,7 @@ def parse_emotional_script_segments(
     normalize_numbers: bool = True,
     language: str = "vi",
     pause_scale: float = 1.0,
+    preserve_full_sentences: bool = True,
 ) -> List[Dict]:
     """
     Phân tách kịch bản (Tiếng Việt / Anh / Trung / Nhật) thành chuỗi sự kiện âm thanh có kiểm soát nhịp chính xác:
@@ -862,7 +872,13 @@ def parse_emotional_script_segments(
         if m.start() > last_pos:
             chunk = sanitized[last_pos : m.start()].strip()
             if chunk:
-                sub_ev = _split_text_clauses_by_emotion(chunk, emo_cfg, next_clause_tremor, pause_scale=pause_scale)
+                sub_ev = _split_text_clauses_by_emotion(
+                    chunk,
+                    emo_cfg,
+                    next_clause_tremor,
+                    pause_scale=pause_scale,
+                    preserve_full_sentences=preserve_full_sentences,
+                )
                 raw_events.extend(sub_ev)
                 next_clause_tremor = default_tremor
 
@@ -886,7 +902,13 @@ def parse_emotional_script_segments(
         rem_chunk = sanitized[last_pos:].strip()
         if rem_chunk:
             raw_events.extend(
-                _split_text_clauses_by_emotion(rem_chunk, emo_cfg, next_clause_tremor, pause_scale=pause_scale)
+                _split_text_clauses_by_emotion(
+                    rem_chunk,
+                    emo_cfg,
+                    next_clause_tremor,
+                    pause_scale=pause_scale,
+                    preserve_full_sentences=preserve_full_sentences,
+                )
             )
 
     # Gộp các câu chỉ chứa duy nhất thẻ `[sigh]` / `[laughter]` (không có chữ) vào câu liền kề

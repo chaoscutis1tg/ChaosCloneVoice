@@ -142,6 +142,17 @@ export default function EmotionVariantForger({
   const [directSuccess, setDirectSuccess] = useState('');
 
   useEffect(() => {
+    if (!isModal || !onClose) return undefined;
+    const onKey = (ev) => {
+      if (ev.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isModal, onClose]);
+
+  useEffect(() => {
     return () => {
       if (directPreviewUrlRef.current) {
         URL.revokeObjectURL(directPreviewUrlRef.current);
@@ -1739,11 +1750,8 @@ export default function EmotionVariantForger({
 
   return (
     <div
-      className="history-backdrop"
+      className="cs-modal-backdrop centered"
       style={{
-        justifyContent: 'center',
-        alignItems: 'center',
-        padding: '0.9rem',
         zIndex: 140,
       }}
       onClick={(e) => {

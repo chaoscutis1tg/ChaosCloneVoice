@@ -11,11 +11,11 @@
  */
 
 const LEGACY_API_KEY = 'chaos_custom_api_base';
-const STUDIO_PREFS_KEY = 'chaos_studio_preferences_v1';
+const STUDIO_PREFS_KEY = 'chaos_studio_preferences_v2';
 const FAVORITE_VOICES_KEY = 'chaostudio_favorite_voices_v1';
 
 export const DEFAULT_STUDIO_PREFS = {
-  defaultPreset: 'natural',      // 'natural' | 'similarity' | 'studio'
+  defaultPreset: 'similarity',   // 'similarity' (Giống mẫu gốc nhất) | 'natural' (Diễn cảm linh hoạt) | 'studio'
   defaultDevice: 'auto',         // 'auto' | 'gpu' | 'cpu'
   defaultSpeed: 1.0,             // 0.6 .. 1.6
   autoPlaySingle: true,          // Tự phát âm thanh khi tạo xong câu đơn
@@ -24,8 +24,8 @@ export const DEFAULT_STUDIO_PREFS = {
   targetLufs: -16,               // -14 (TikTok/Shorts) | -16 (YouTube/Podcast) | -18 (Sách nói)
   pauseScale: 1.0,               // 0.72 (Nhanh) | 1.0 (Chuẩn) | 1.32 (Chậm sâu lắng)
   defaultVoiceFx: 'clean',       // 'clean' | 'broadcast' | 'mythic' | 'telephone'
-  timbreMatch: true,             // Khớp độ ấm âm sắc mẫu gốc chống tiếng kim loại
-  denoise: true,                 // Lọc nhiễu nền thông minh & giữ âm trầm 55Hz
+  timbreMatch: false,            // Giữ nguyên bản phổ giọng mẫu gốc (0% EQ nhuộm màu)
+  denoise: true,                 // Lọc nhiễu nền thông minh & giữ âm trầm 45Hz
   seedLocked: true,              // Khóa hạt giống giọng ổn định mặc định
   defaultSeed: 42,
 };
@@ -47,15 +47,15 @@ export const VOICE_FX_OPTIONS = [
 ];
 
 export const PLATFORM_LUFS_OPTIONS = [
-  { value: -14, shortLabel: '-14 LUFS', label: '-14 LUFS • TikTok / Reels / Shorts (Nổi bật)' },
-  { value: -16, shortLabel: '-16 LUFS', label: '-16 LUFS • YouTube / Podcast (Chuẩn phòng thu)' },
-  { value: -18, shortLabel: '-18 LUFS', label: '-18 LUFS • Sách nói / Kể chuyện đêm (Êm dịu)' },
+  { value: -14, shortLabel: '-14 LUFS', label: '-14 LUFS • TikTok / Shorts' },
+  { value: -16, shortLabel: '-16 LUFS', label: '-16 LUFS • YouTube / Podcast' },
+  { value: -18, shortLabel: '-18 LUFS', label: '-18 LUFS • Sách nói / Đêm' },
 ];
 
 export const PAUSE_SCALE_OPTIONS = [
-  { value: 0.72, label: 'Nhịp nhanh (0.72x — Review ngắn / TikTok)' },
-  { value: 1.0, label: 'Nhịp tự nhiên (1.0x — Mặc định)' },
-  { value: 1.32, label: 'Nhịp chậm sâu lắng (1.32x — Truyện / Podcast)' },
+  { value: 0.72, label: 'Nhịp nhanh (0.72x • Review)' },
+  { value: 1.0, label: 'Nhịp tự nhiên (1.0x • Chuẩn)' },
+  { value: 1.32, label: 'Nhịp sâu lắng (1.32x • Podcast)' },
 ];
 
 export const EMOTION_OPTIONS = [

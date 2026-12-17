@@ -308,13 +308,13 @@ class BackgroundJobManager:
         temperature: float,
         denoise: bool,
         render_device: str,
-        guidance_scale: float = 2.15,
+        guidance_scale: float = 2.45,
         num_steps: Optional[int] = None,
-        class_temperature: float = 0.04,
-        timbre_match: bool = True,
+        class_temperature: float = 0.0,
+        timbre_match: bool = False,
         normalize_numbers: bool = True,
         seed: int = 42,
-        preset_id: str = "natural",
+        preset_id: str = "similarity",
         custom_ref_text: Optional[str] = None,
         uploaded_bytes: Optional[bytes] = None,
         uploaded_ext: str = ".wav",
@@ -598,7 +598,7 @@ class BackgroundJobManager:
                 "language": resolved_lang,
                 "dialogue_gap_sec": clamped_gap,
                 "seed": int(seed) if seed is not None else 42,
-                "preset_id": preset_id or "natural",
+                "preset_id": preset_id or "similarity",
                 "custom_ref_text": resolved_ref_text or "",
             },
             "total_items": len(items),
@@ -764,10 +764,10 @@ class BackgroundJobManager:
                     temperature=params["temperature"],
                     denoise=params["denoise"],
                     render_device=params["render_device"],
-                    guidance_scale=params.get("guidance_scale", 2.15),
+                    guidance_scale=params.get("guidance_scale", 2.45),
                     num_steps=params.get("num_steps") or None,
-                    class_temperature=params.get("class_temperature", 0.04),
-                    timbre_match=params.get("timbre_match", True),
+                    class_temperature=params.get("class_temperature", 0.0),
+                    timbre_match=params.get("timbre_match", False),
                     normalize_numbers=params.get("normalize_numbers", True),
                     seed=effective_seed,
                     custom_ref_text=item_ref_text,
@@ -776,6 +776,7 @@ class BackgroundJobManager:
                     pause_scale=float(params.get("pause_scale", 1.0)),
                     voice_fx=params.get("voice_fx", "clean"),
                     language=params.get("language", "vi"),
+                    preset_id=str(params.get("preset_id") or "similarity"),
                     cancel_check=_is_cancelled,
                 )
 
@@ -1033,6 +1034,8 @@ class BackgroundJobManager:
                 return
             items_snapshot = list(job["items"])
             gap_cfg = float(job.get("params", {}).get("dialogue_gap_sec", 0.38))
+            job_preset = str(job.get("params", {}).get("preset_id") or "similarity").strip().lower()
+            allow_synth_inhale = job_preset in ("natural", "expressive")
             job_mode = job.get("mode", "single")
             voice_label = job.get("voice_label", "Master")
 
@@ -1117,7 +1120,7 @@ class BackgroundJobManager:
                 # Nếu cùng 1 người thuyết minh chuyển sang câu tiếp theo sau câu dài (>= 9 từ, nghỉ >= 0.24s),
                 # hòa trộn tiếng lấy hơi phòng thu cực nhẹ ở cuối nhịp nghỉ để liền mạch như thu Mic 1 hơi
                 cur_words = len(re.findall(r"[0-9A-Za-zÀ-ỹ]+", sub_body))
-                if same_speaker and cur_words >= 9 and extra_gap_sec >= 0.24 and (pos % 2 == 0):
+                if allow_synth_inhale and same_speaker and cur_words >= 9 and extra_gap_sec >= 0.24 and (pos % 2 == 0):
                     inh_dur = min(0.14, extra_gap_sec * 0.52)
                     inh_wav = synthesize_natural_inhale(
                         duration_sec=inh_dur,
@@ -1801,16 +1804,16 @@ class BackgroundJobManager:
                 sample_name=shared_params.get("sample_name"),
                 emotion=shared_params.get("emotion", "normal"),
                 speed=float(shared_params.get("speed", 1.0)),
-                temperature=float(shared_params.get("temperature", 0.42)),
+                temperature=float(shared_params.get("temperature", 0.30)),
                 denoise=bool(shared_params.get("denoise", True)),
                 render_device=str(shared_params.get("render_device", "auto")),
-                guidance_scale=float(shared_params.get("guidance_scale", 2.15)),
+                guidance_scale=float(shared_params.get("guidance_scale", 2.45)),
                 num_steps=shared_params.get("num_steps"),
-                class_temperature=float(shared_params.get("class_temperature", 0.04)),
-                timbre_match=bool(shared_params.get("timbre_match", True)),
+                class_temperature=float(shared_params.get("class_temperature", 0.0)),
+                timbre_match=bool(shared_params.get("timbre_match", False)),
                 normalize_numbers=bool(shared_params.get("normalize_numbers", True)),
                 seed=int(shared_params.get("seed", 42)),
-                preset_id=str(shared_params.get("preset_id", "natural")),
+                preset_id=str(shared_params.get("preset_id", "similarity")),
                 script_mode=ep_mode,
                 normalize_lufs=bool(shared_params.get("normalize_lufs", True)),
                 voice_fx=str(shared_params.get("voice_fx", "clean")),

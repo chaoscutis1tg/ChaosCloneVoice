@@ -123,7 +123,7 @@ MAX_TRANSCRIBE_UPLOAD_BYTES = 120 * 1024 * 1024  # 120 MB (file âm thanh/video 
 FRONTEND_DIST_DIR = os.path.join(PROJECT_ROOT, "frontend", "dist")
 
 # Phiên bản định dạng cache (đổi chuỗi này nếu cập nhật thuật toán lọc mẫu giọng)
-PROMPT_CACHE_VERSION = "v7_anti_ad_hallucination_guard"
+PROMPT_CACHE_VERSION = "v8_true_clone_fidelity_aligned"
 
 # Cổng mặc định của ứng dụng ở chế độ Production (gộp Web + API trên cùng 1 cổng)
 DEFAULT_APP_PORT = int(os.environ.get("CHAOS_PORT", "5173"))
@@ -132,8 +132,8 @@ DEFAULT_APP_PORT = int(os.environ.get("CHAOS_PORT", "5173"))
 DEFAULT_SAMPLE_RATE = 24000
 OUTPUT_SAMPLE_RATE = 48000
 STUDIO_ROOM_TONE_DBFS = -64.0
-REF_HIGHPASS_HZ = 55.0
-OUT_HIGHPASS_HZ = 55.0
+REF_HIGHPASS_HZ = 45.0
+OUT_HIGHPASS_HZ = 45.0
 REF_MAX_DURATION_SEC = 10.5
 REF_MIN_DURATION_SEC = 3.0
 OUTPUT_PEAK_LIMIT = 0.92  # Tương đương khoảng -0.72 dBFS, ngăn chặn hoàn toàn clipping PCM_16
@@ -356,7 +356,7 @@ EMOTION_PROFILES = {
         "period_pause": 0.42,
         "ellipsis_pause": 0.68,
         "exclaim_pause": 0.38,
-        "instruct": "whisper",
+        "instruct": None,
         "tremor": False,
         "auto_sniffle": False,
         "forge_pitch_st": -0.18,
@@ -394,8 +394,8 @@ VOICE_STYLE_PRESETS = {
         "description": "Giữ nhịp đọc tự nhiên, trong trẻo và trung thực nhất với màu giọng đích",
         "emotion": "normal",
         "speed_mul": 1.00,
-        "temperature": 0.40,
-        "guidance_scale": 2.25,
+        "temperature": 0.30,
+        "guidance_scale": 2.48,
         "voice_fx": "clean",
         "gap_sec": 0.36,
     },
@@ -404,8 +404,8 @@ VOICE_STYLE_PRESETS = {
         "description": "Tiết tấu cuốn hút, dày giọng phát thanh, dứt khoát chuẩn kênh Review Phim",
         "emotion": "normal",
         "speed_mul": 1.08,
-        "temperature": 0.36,
-        "guidance_scale": 2.35,
+        "temperature": 0.32,
+        "guidance_scale": 2.48,
         "voice_fx": "broadcast",
         "gap_sec": 0.24,
     },
@@ -414,8 +414,8 @@ VOICE_STYLE_PRESETS = {
         "description": "Trầm ấm, chậm rãi, giàu chiều sâu cảm xúc và nhịp lấy hơi tự nhiên",
         "emotion": "sad",
         "speed_mul": 0.95,
-        "temperature": 0.38,
-        "guidance_scale": 2.25,
+        "temperature": 0.33,
+        "guidance_scale": 2.45,
         "voice_fx": "broadcast",
         "gap_sec": 0.50,
     },
@@ -434,8 +434,8 @@ VOICE_STYLE_PRESETS = {
         "description": "Khí thế uy nghiêm, đanh thép kết hợp không gian vang thần thoại sử thi",
         "emotion": "angry",
         "speed_mul": 0.98,
-        "temperature": 0.38,
-        "guidance_scale": 2.40,
+        "temperature": 0.34,
+        "guidance_scale": 2.45,
         "voice_fx": "mythic",
         "gap_sec": 0.40,
     },
@@ -444,8 +444,8 @@ VOICE_STYLE_PRESETS = {
         "description": "Giọng tươi vui, hào hứng, tiết tấu linh hoạt thu hút người nghe",
         "emotion": "happy",
         "speed_mul": 1.06,
-        "temperature": 0.45,
-        "guidance_scale": 2.20,
+        "temperature": 0.36,
+        "guidance_scale": 2.40,
         "voice_fx": "broadcast",
         "gap_sec": 0.24,
     },
@@ -454,8 +454,8 @@ VOICE_STYLE_PRESETS = {
         "description": "Nhịp đọc sâu lắng, rung cảm xúc tự nhiên cho cảnh phim bi / tâm trạng",
         "emotion": "crying",
         "speed_mul": 0.92,
-        "temperature": 0.43,
-        "guidance_scale": 2.20,
+        "temperature": 0.36,
+        "guidance_scale": 2.40,
         "voice_fx": "clean",
         "gap_sec": 0.54,
     },
@@ -464,8 +464,8 @@ VOICE_STYLE_PRESETS = {
         "description": "Hơi thở cận mic nhỏ nhẹ, hồi hộp cho truyện trinh thám / bí ẩn",
         "emotion": "whisper",
         "speed_mul": 0.94,
-        "temperature": 0.36,
-        "guidance_scale": 2.25,
+        "temperature": 0.32,
+        "guidance_scale": 2.42,
         "voice_fx": "clean",
         "gap_sec": 0.46,
     },
@@ -474,8 +474,8 @@ VOICE_STYLE_PRESETS = {
         "description": "Màu âm bộ đàm dải hẹp kết hợp giọng nói dứt khoát cho phim / game",
         "emotion": "angry",
         "speed_mul": 1.04,
-        "temperature": 0.34,
-        "guidance_scale": 2.35,
+        "temperature": 0.32,
+        "guidance_scale": 2.45,
         "voice_fx": "telephone",
         "gap_sec": 0.26,
     },

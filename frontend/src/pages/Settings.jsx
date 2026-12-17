@@ -1728,9 +1728,9 @@ await fs.writeFile("bot_voice.mp3", buf);`,
                   value={prefs.defaultPreset}
                   onChange={(e) => setPrefs((p) => ({ ...p, defaultPreset: e.target.value }))}
                 >
-                  <option value="natural">Tự nhiên — Mượt mà & Tự nhiên nhất (Khuyên dùng)</option>
-                  <option value="similarity">Bám sát mẫu — Giống giọng gốc nhất</option>
-                  <option value="studio">Phòng thu Pro — Độ nét & chi tiết cao</option>
+                  <option value="similarity">Giống mẫu gốc nhất (100% nguyên bản • Mặc định)</option>
+                  <option value="natural">Diễn cảm linh hoạt (Ngữ điệu & nhịp thở tự nhiên)</option>
+                  <option value="studio">Phòng thu Pro (Độ nét & chi tiết cao)</option>
                 </select>
               </div>
 

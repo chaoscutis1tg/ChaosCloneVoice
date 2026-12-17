@@ -759,8 +759,8 @@ class VoiceCloneEngine:
         wav_path_a, emo_a = self.resolve_profile_wav_path(voice_a, "normal")
         wav_path_b, emo_b = self.resolve_profile_wav_path(voice_b, "normal")
 
-        mono_a = load_mono_waveform(wav_path_a, target_sr=DEFAULT_SAMPLE_RATE)
-        mono_b = load_mono_waveform(wav_path_b, target_sr=DEFAULT_SAMPLE_RATE)
+        mono_a = load_mono_waveform(wav_path_a, target_sr=DEFAULT_SAMPLE_RATE, max_duration_sec=75.0)
+        mono_b = load_mono_waveform(wav_path_b, target_sr=DEFAULT_SAMPLE_RATE, max_duration_sec=75.0)
         blended_24k, carrier_side = blend_two_voice_timbres(
             mono_a,
             mono_b,
@@ -1039,13 +1039,22 @@ class VoiceCloneEngine:
             )
 
         sr = int(self.model.sampling_rate)
-        raw_mono = load_mono_waveform(wav_path, target_sr=sr)
-        cleaned_wav = clean_and_trim_reference(raw_mono, sr=sr, apply_denoise=True)
+        raw_mono = load_mono_waveform(wav_path, target_sr=sr, max_duration_sec=75.0)
+        real_dur = len(raw_mono) / float(max(1, sr))
+        keep_full_ref = 0.3 <= real_dur <= 18.0
+        cleaned_wav = clean_and_trim_reference(
+            raw_mono,
+            sr=sr,
+            apply_denoise=True,
+            skip_window_crop=keep_full_ref,
+        )
 
         with self.inference_lock:
             auto_text = self._transcribe_vi(cleaned_wav, sr=sr) or ""
 
-        if auto_text:
+        # Chỉ lưu tự động lời mẫu vào profiles.json khi file mẫu <= 18s (không bị cắt cửa sổ),
+        # đảm bảo lời mẫu lưu lại khớp 1:1 toàn bộ thời lượng file gốc.
+        if auto_text and keep_full_ref:
             profiles = self.load_profiles()
             matched_key = self._match_profile_key(profiles, sample_name)
             if matched_key:
@@ -1228,12 +1237,13 @@ class VoiceCloneEngine:
 
         clean_no_tags = re.sub(r"\[[^\[\]]*\]", " ", clause_text or "")
         n_words = _count_multilingual_spoken_units(clean_no_tags)
+        n_commas = sum((clause_text or "").count(c) for c in (",", "，", "、", ";", "；", ":"))
 
-        # 1. Kiểm tra tỷ lệ thời lượng / số âm tiết Tiếng Việt (chặn câu bị kéo dư sinh ảo giác quảng cáo cuối câu)
+        # 1. Kiểm tra tỷ lệ thời lượng / số âm tiết Tiếng Việt (cho phép nhịp đọc chậm rãi tự nhiên + dấu phẩy giữa câu)
         if n_words >= 1:
             spd = max(0.5, float(effective_speed))
             min_expected = max(0.20, (n_words * 0.095) / spd)
-            max_expected = max(1.45, (n_words * 0.52 + 0.68) / spd)
+            max_expected = max(1.65, (n_words * 0.66 + n_commas * 0.25 + 1.10) / spd)
             if dur_s < min_expected:
                 score -= min(45.0, (min_expected - dur_s) / max(min_expected, 0.1) * 65.0 + 16.0)
                 reasons.append("swallowed_syllables")
@@ -1267,8 +1277,9 @@ class VoiceCloneEngine:
                     reasons.append("delayed_mumble_onset")
 
             active_ratio = float(np.mean(frms >= p90 * 0.10))
-            if n_words >= 2 and active_ratio < 0.36:
-                score -= min(32.0, (0.40 - active_ratio) * 95.0)
+            min_active_ratio = 0.27 if n_commas >= 1 else 0.35
+            if n_words >= 2 and active_ratio < min_active_ratio:
+                score -= min(32.0, ((min_active_ratio + 0.04) - active_ratio) * 95.0)
                 reasons.append("fragmented_dropouts")
 
             # Phát hiện đứt chữ đột ngột ở cuối câu (biên độ khung cuối còn đang cao nhưng câu bị cắt ngắn)
@@ -1551,6 +1562,26 @@ class VoiceCloneEngine:
         self.prompt_memory_cache[cache_key] = prompt
         self.ref_wav_memory_cache[cache_key] = cleaned_wav
 
+    def _is_ref_transcript_aligned_with_duration(
+        self,
+        norm_transcript: str,
+        duration_sec: float,
+    ) -> bool:
+        """
+        Kiểm tra lời mẫu (`custom_ref_text` / `transcripts`) có khớp 1:1 với thời lượng thực của file âm thanh mẫu không:
+        - File mẫu nằm trong ngưỡng chuẩn `0.45s .. 18.0s` (không bị quá dài như file thu thô vài phút).
+        - Mật độ từ nằm trong vùng giọng người thật `0.75 .. 6.5 âm tiết/giây`.
+        Nếu khớp -> giữ trọn toàn bộ file mẫu (`skip_window_crop=True`), không cắt bớt chữ để căn chỉnh token 100% chính xác!
+        Nếu lệch hoặc trống -> trích cửa sổ vàng 4–10.5s và tự động nhận diện lại đúng đoạn đã trích!
+        """
+        if not norm_transcript or duration_sec < 0.45 or duration_sec > 18.0:
+            return False
+        n_units = self._count_multilingual_spoken_units(norm_transcript)
+        if n_units < 1:
+            return False
+        wps = float(n_units) / max(0.45, float(duration_sec))
+        return 0.75 <= wps <= 6.50
+
     def _get_or_build_prompt(
         self,
         ref_path: str,
@@ -1558,7 +1589,7 @@ class VoiceCloneEngine:
         custom_ref_text: Optional[str] = None,
         cacheable: bool = True,
     ) -> Tuple[object, np.ndarray]:
-        """Trả về `(VoiceClonePrompt, cleaned_reference_wav)`."""
+        """Trả về `(VoiceClonePrompt, cleaned_reference_wav)` với căn chỉnh lời mẫu khớp 1:1 âm thanh."""
         from omnivoice.models.omnivoice import VoiceClonePrompt
 
         sr = int(self.model.sampling_rate)
@@ -1566,11 +1597,21 @@ class VoiceCloneEngine:
         disk_path = None
         norm_custom = strip_hallucination_clauses(custom_ref_text)
 
+        approx_dur = 0.0
+        if os.path.exists(ref_path):
+            try:
+                approx_dur = float(sf.info(ref_path).duration)
+            except Exception:
+                approx_dur = 0.0
+
+        use_aligned_full_ref = self._is_ref_transcript_aligned_with_duration(norm_custom, approx_dur)
+
         if cacheable and os.path.exists(ref_path):
             st = os.stat(ref_path)
+            eff_txt_id = norm_custom if use_aligned_full_ref else "__AUTO_ALIGNED__"
             raw_id = (
                 f"{PROMPT_CACHE_VERSION}|{os.path.abspath(ref_path)}|"
-                f"{st.st_mtime_ns}|{st.st_size}|dn={int(apply_denoise)}|txt={norm_custom}"
+                f"{st.st_mtime_ns}|{st.st_size}|dn={int(apply_denoise)}|al={int(use_aligned_full_ref)}|txt={eff_txt_id}"
             )
             cache_key = hashlib.sha1(raw_id.encode("utf-8")).hexdigest()
 
@@ -1587,19 +1628,37 @@ class VoiceCloneEngine:
                     loaded = VoiceClonePrompt.load(disk_path, map_location="cpu")
                     loaded_tx = getattr(loaded, "ref_text", "") or ""
                     if strip_hallucination_clauses(loaded_tx) == loaded_tx.strip():
-                        raw_mono = load_mono_waveform(ref_path, target_sr=sr)
-                        cleaned_wav = clean_and_trim_reference(raw_mono, sr=sr, apply_denoise=apply_denoise)
+                        raw_mono = load_mono_waveform(ref_path, target_sr=sr, max_duration_sec=75.0)
+                        cleaned_wav = clean_and_trim_reference(
+                            raw_mono,
+                            sr=sr,
+                            apply_denoise=apply_denoise,
+                            skip_window_crop=use_aligned_full_ref,
+                        )
                         self._store_prompt_in_lru_cache(cache_key, loaded, cleaned_wav)
                         return loaded, cleaned_wav
                 except Exception:
                     pass
 
-        raw_mono = load_mono_waveform(ref_path, target_sr=sr)
-        cleaned_wav = clean_and_trim_reference(raw_mono, sr=sr, apply_denoise=apply_denoise)
+        raw_mono = load_mono_waveform(ref_path, target_sr=sr, max_duration_sec=75.0)
+        real_dur = len(raw_mono) / float(max(1, sr))
+        use_aligned_full_ref = self._is_ref_transcript_aligned_with_duration(norm_custom, real_dur)
+        cleaned_wav = clean_and_trim_reference(
+            raw_mono,
+            sr=sr,
+            apply_denoise=apply_denoise,
+            skip_window_crop=use_aligned_full_ref,
+        )
 
-        if norm_custom:
-            ref_text = norm_custom if norm_custom.endswith((".", "!", "?", "…")) else f"{norm_custom}."
+        if use_aligned_full_ref and norm_custom:
+            ref_text = (
+                norm_custom
+                if norm_custom.endswith((".", "!", "?", "…", "。", "！", "？"))
+                else f"{norm_custom}."
+            )
         else:
+            # Khi lời mẫu bị trống hoặc lệch với độ dài thực (VD: file mẫu dài bị cắt cửa sổ vàng 4–10.5s),
+            # tự nhận diện lại đúng trên đoạn `cleaned_wav` để `ref_text` khớp 100% từng từ với `ref_audio_tokens`!
             ref_text = self._transcribe_vi(cleaned_wav, sr=sr)
 
         # TUYỆT ĐỐI KHÔNG truyền `ref_text=None` xuống `create_voice_clone_prompt` vì bên trong thư viện lõi
@@ -1630,21 +1689,24 @@ class VoiceCloneEngine:
         attempt: int = 0,
     ) -> Tuple[Optional[float], float]:
         """
-        Tính trần thời lượng an toàn cho từng vế câu Tiếng Việt:
-        - Ngăn chặn trường hợp mẫu giọng đọc quá chậm hoặc câu ngắn bị bộ ước lượng bậc 3 cấp dư 2–6 giây
-          ở cuối câu (khoảng trống khiến mô hình khuếch tán tự bịa thêm câu kết YouTube 'Hãy subscribe...').
-        - Trả về `(duration_override_sec, max_expected_speech_sec)`.
+        Tính trần thời lượng an toàn cho từng câu thoại:
+        - Bảo toàn 100% nhịp đọc chậm/nhanh tự nhiên của người nói gốc (`_estimate_target_tokens`).
+        - Chỉ kích hoạt trần an toàn khi bộ ước lượng cấp dư bất thường (> 0.65s/từ + đệm dấu phẩy) để chặn ảo giác cuối câu.
         """
         acting_tags = re.findall(r"\[[^\[\]]+\]", clause_txt or "")
         plain_txt = re.sub(r"\[[^\[\]]*\]", " ", clause_txt or "")
         n_words = self._count_multilingual_spoken_units(plain_txt)
+        n_commas = sum((clause_txt or "").count(c) for c in (",", "，", "、", ";", "；", ":"))
         n_tags = len(acting_tags)
         spd = max(0.5, float(effective_speed))
 
         if n_words <= 4 and n_tags == 0:
-            max_expected_sec = max(0.92, (max(1, n_words) * 0.40 + 0.50) / spd)
+            max_expected_sec = max(1.25, (max(1, n_words) * 0.55 + 0.72) / spd)
         else:
-            max_expected_sec = max(1.15, (n_words * 0.43 + n_tags * 0.92 + 0.56) / spd)
+            max_expected_sec = max(
+                1.65,
+                (n_words * 0.65 + n_commas * 0.24 + n_tags * 1.05 + 1.05) / spd,
+            )
 
         try:
             frame_rate = float(self.model.audio_tokenizer.config.frame_rate)
@@ -1673,13 +1735,13 @@ class VoiceCloneEngine:
         emotion: str = "normal",
         has_dedicated_emotion: bool = False,
         speed: float = 1.0,
-        temperature: float = 0.42,
+        temperature: float = 0.30,
         denoise: bool = True,
         render_device: str = "auto",
-        guidance_scale: float = 2.15,
+        guidance_scale: float = 2.45,
         num_steps: Optional[int] = None,
         class_temperature: float = 0.0,
-        timbre_match: bool = True,
+        timbre_match: bool = False,
         normalize_numbers: bool = True,
         seed: Optional[int] = 42,
         custom_ref_text: Optional[str] = None,
@@ -1688,6 +1750,7 @@ class VoiceCloneEngine:
         pause_scale: float = 1.0,
         voice_fx: str = "clean",
         language: str = "vi",
+        preset_id: str = "similarity",
         cancel_check: Optional[Callable[[], bool]] = None,
         emotion_sculpt: Optional[Dict] = None,
     ) -> Tuple[np.ndarray, int]:
@@ -1715,6 +1778,9 @@ class VoiceCloneEngine:
         emo_key = (emotion or "normal").strip().lower()
         base_emo_key = resolve_base_emotion_key(emo_key)
         emo_cfg = EMOTION_PROFILES.get(base_emo_key, EMOTION_PROFILES["normal"])
+        norm_preset = (preset_id or "similarity").strip().lower()
+        is_pure_clone = (norm_preset in ("similarity", "pure", "studio")) and (emotion_sculpt is None)
+
         clamped_pause_scale = float(np.clip(float(pause_scale if pause_scale is not None else 1.0), 0.45, 2.2))
         clamped_target_lufs = float(np.clip(float(target_lufs if target_lufs is not None else TARGET_LUFS), -24.0, -11.0))
         events = parse_emotional_script_segments(
@@ -1723,6 +1789,7 @@ class VoiceCloneEngine:
             normalize_numbers=(normalize_numbers and resolved_lang == "vi"),
             language=resolved_lang,
             pause_scale=clamped_pause_scale,
+            preserve_full_sentences=is_pure_clone,
         )
         if not events or not any(ev["type"] in ("speech", "sniffle", "shaky_breath") for ev in events):
             raise HTTPException(status_code=400, detail="Kịch bản lồng tiếng không hợp lệ.")
@@ -1732,14 +1799,19 @@ class VoiceCloneEngine:
         effective_speed = float(
             np.clip(clamped_speed * (emo_cfg["speed_mul"] if apply_macro_style else 1.0), 0.5, 2.0)
         )
-        emo_instruct = emo_cfg.get("instruct") if apply_macro_style else None
+        # Khi Clone từ mẫu giọng thật (`voice_clone_prompt`), luôn tắt `instruct` (Voice-Design) để không tranh chấp danh tính giọng mẫu
+        emo_instruct = None
 
         clamped_temp = float(np.clip(temperature, 0.05, 1.0))
         breath_liveliness = float(np.clip(class_temperature, 0.0, 0.25))
-        # Cân chỉnh `position_temperature` ổn định cao (1.7 .. 3.35) giúp câu ngắn vào chữ ngay lập tức 0% tạp âm đầu câu,
-        # đồng thời giữ `class_temperature=0.0` cho bộ mã hóa RVQ 8 lớp để triệt tiêu hoàn toàn nhiễu hạt rè tai nghe
-        base_pos_temp = round(float(np.clip(1.65 + clamped_temp * 1.65 + breath_liveliness * 0.9, 1.45, 3.45)), 3)
-        clamped_cfg = round(float(np.clip(guidance_scale, 1.1, 3.4)), 2)
+        # Khôi phục vùng động lực giải mã tự nhiên của OmniVoice (`position_temperature ~ 4.4 .. 5.0`) để bám sát
+        # thanh điệu Tiếng Việt & nhịp nhả chữ của người nói gốc, giữ `class_temperature=0.0` cho 8 lớp RVQ sạch tuyệt đối
+        if is_pure_clone:
+            base_pos_temp = round(float(np.clip(4.35 + clamped_temp * 0.90, 4.10, 5.00)), 3)
+            clamped_cfg = round(float(np.clip(max(float(guidance_scale), 2.38), 1.80, 3.50)), 2)
+        else:
+            base_pos_temp = round(float(np.clip(3.75 + clamped_temp * 1.45 + breath_liveliness * 0.80, 3.10, 5.20)), 3)
+            clamped_cfg = round(float(np.clip(guidance_scale, 1.30, 3.40)), 2)
 
         base_seed = int(seed) if (seed is not None and int(seed) > 0) else None
         dsp_seed = base_seed if base_seed is not None else int(np.random.randint(1, 100000))
@@ -1776,7 +1848,7 @@ class VoiceCloneEngine:
             if num_steps is not None and int(num_steps) > 0:
                 actual_steps = int(np.clip(int(num_steps), 16, 64))
             else:
-                actual_steps = 38 if active_dev.startswith("cuda") else 28
+                actual_steps = (40 if is_pure_clone else 38) if active_dev.startswith("cuda") else (32 if is_pure_clone else 28)
 
             voice_prompt, cleaned_ref_wav = self._get_or_build_prompt(
                 ref_path=ref_path,
@@ -1814,20 +1886,20 @@ class VoiceCloneEngine:
                         torch.cuda.manual_seed_all(clause_seed)
 
                     if attempt == 0:
-                        cur_pos_temp = min(base_pos_temp, 2.25) if is_short_clause else base_pos_temp
-                        cur_cfg = max(clamped_cfg, 2.15) if is_short_clause else clamped_cfg
+                        cur_pos_temp = min(base_pos_temp, 3.65) if is_short_clause else base_pos_temp
+                        cur_cfg = max(clamped_cfg, 2.35) if is_short_clause else clamped_cfg
                         cur_steps = actual_steps
                         cur_t_shift = 0.10
                     elif attempt == 1:
-                        cur_pos_temp = round(max(1.45, min(2.05, base_pos_temp * 0.72)), 3)
-                        cur_cfg = round(float(np.clip(clamped_cfg + 0.15, 2.0, 2.65)), 2)
+                        cur_pos_temp = round(max(3.10, min(3.85, base_pos_temp * 0.80)), 3)
+                        cur_cfg = round(float(np.clip(clamped_cfg + 0.15, 2.25, 2.85)), 2)
                         cur_steps = min(52, max(actual_steps, 42))
-                        cur_t_shift = 0.11
+                        cur_t_shift = 0.10
                     else:
-                        cur_pos_temp = 1.50
-                        cur_cfg = 2.25
+                        cur_pos_temp = 2.85
+                        cur_cfg = 2.50
                         cur_steps = min(56, max(actual_steps, 44))
-                        cur_t_shift = 0.12
+                        cur_t_shift = 0.11
 
                     gen_config = OmniVoiceGenerationConfig(
                         num_step=cur_steps,
@@ -1975,9 +2047,11 @@ class VoiceCloneEngine:
             elif ev_type == "pause":
                 pause_dur = float(ev["duration"])
                 next_is_speech = (idx + 1 < len(events)) and (events[idx + 1]["type"] == "speech")
-                # Chèn nhịp lấy hơi phòng thu cực nhẹ trước câu mới sau một câu thuyết minh dài (>= 9 chữ, nghỉ >= 0.30s)
+                # Chỉ chèn tiếng lấy hơi tổng hợp ở chế độ 'Diễn cảm linh hoạt' (`not is_pure_clone`);
+                # ở chế độ 'Giống mẫu gốc nhất', giữ khoảng nghỉ sạch 100% không pha tiếng xì lấy hơi nhân tạo.
                 if (
-                    next_is_speech
+                    (not is_pure_clone)
+                    and next_is_speech
                     and pause_dur >= 0.30
                     and prev_speech_words >= 9
                     and inhale_cooldown == 0
@@ -2055,14 +2129,15 @@ class VoiceCloneEngine:
             assembled_wav,
             sr=sr,
             reference_wav=cleaned_ref_wav,
-            timbre_match=effective_timbre_match,
+            timbre_match=(effective_timbre_match and not is_pure_clone),
             preserve_lead_pause=lead_pause,
             preserve_trail_pause=trail_pause,
             normalize_lufs=normalize_lufs,
             target_lufs=clamped_target_lufs,
             voice_fx=voice_fx,
             output_sr=out_sr,
-            humanize=True,
+            humanize=not is_pure_clone,
+            pure_clone=is_pure_clone,
             seed=dsp_seed,
         )
         return final_wav, out_sr

@@ -300,13 +300,14 @@ class BotTtsRequestPayload(BaseModel):
     format: str = Field("mp3", description="Định dạng âm thanh trả về: mp3 hoặc wav")
     response_type: str = Field("audio", description="'audio' (trả file nhị phân trực tiếp) hoặc 'base64' / 'json'")
     voice_fx: str = Field("clean", description="Không gian âm thanh phòng thu")
-    temperature: float = Field(0.42, ge=0.05, le=1.2)
-    guidance_scale: float = Field(2.15, ge=1.0, le=5.0)
+    temperature: float = Field(0.30, ge=0.05, le=1.2)
+    guidance_scale: float = Field(2.45, ge=1.0, le=5.0)
     normalize_numbers: bool = True
     normalize_lufs: bool = True
     target_lufs: float = Field(TARGET_LUFS, ge=-24.0, le=-11.0, description="Chuẩn độ lớn: -14 (TikTok), -16 (YouTube/Podcast), -18 (Sách nói)")
     pause_scale: float = Field(1.0, ge=0.45, le=2.2, description="Hệ số độ dài nhịp nghỉ dấu câu (0.7 nhanh, 1.0 chuẩn, 1.35 chậm)")
-    timbre_match: bool = True
+    timbre_match: bool = False
+    preset_id: str = Field("similarity", description="'similarity' (Giống mẫu gốc nhất - mặc định) hoặc 'natural' (Diễn cảm linh hoạt)")
     denoise: bool = True
     seed: Optional[int] = 42
     use_cache: bool = Field(True, description="Sử dụng bộ nhớ đệm thông minh cho câu thoại trùng lặp")
@@ -322,13 +323,13 @@ class BotJobCreatePayload(BaseModel):
     dialogue_gap_sec: float = Field(0.38, ge=0.0, le=5.0)
     pause_scale: float = Field(1.0, ge=0.45, le=2.2)
     voice_fx: str = "clean"
-    preset_id: str = "natural"
-    temperature: float = Field(0.42, ge=0.05, le=1.2)
-    guidance_scale: float = Field(2.15, ge=1.0, le=5.0)
+    preset_id: str = "similarity"
+    temperature: float = Field(0.30, ge=0.05, le=1.2)
+    guidance_scale: float = Field(2.45, ge=1.0, le=5.0)
     normalize_numbers: bool = True
     normalize_lufs: bool = True
     target_lufs: float = Field(TARGET_LUFS, ge=-24.0, le=-11.0)
-    timbre_match: bool = True
+    timbre_match: bool = False
     denoise: bool = True
     seed: int = 42
     wait: bool = Field(False, description="Nếu true, chờ tạo xong rồi trả luôn toàn bộ link tải trong 1 lệnh")
@@ -823,7 +824,7 @@ def bot_api_synthesize_direct_tts(payload: BotTtsRequestPayload, request: Reques
             render_device="auto",
             guidance_scale=float(payload.guidance_scale),
             num_steps=None,
-            class_temperature=0.04,
+            class_temperature=0.0,
             timbre_match=bool(payload.timbre_match),
             normalize_numbers=bool(payload.normalize_numbers),
             normalize_lufs=bool(payload.normalize_lufs),
@@ -831,6 +832,7 @@ def bot_api_synthesize_direct_tts(payload: BotTtsRequestPayload, request: Reques
             pause_scale=clamped_pause,
             voice_fx=fx_key,
             language=clean_lang,
+            preset_id=str(payload.preset_id or "similarity"),
             seed=effective_seed,
             custom_ref_text=saved_ref_text,
         )

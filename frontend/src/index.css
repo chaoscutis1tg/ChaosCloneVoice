@@ -240,7 +240,7 @@ code,
 
 .cs-edition-meta strong {
   display: block;
-  font-size: 0.82rem;
+  font-size: 0.79rem;
   font-weight: 700;
   color: var(--cs-text);
   white-space: nowrap;
@@ -1981,12 +1981,12 @@ audio {
 
 @keyframes cardFadeIn {
   from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+  to { opacity: 1; transform: none; }
 }
 
 @keyframes drawerSlideDown {
   from { opacity: 0; transform: translateY(-5px); }
-  to { opacity: 1; transform: translateY(0); }
+  to { opacity: 1; transform: none; }
 }
 
 /* ==========================================================================
@@ -2042,6 +2042,23 @@ svg {
 
 /* Màn hình ngang thấp (Laptop 1366x768, 1280x720, hoặc 1080p scale 125% -> cao <= 800px) */
 @media (max-height: 800px) and (min-width: 921px) {
+  .page-container {
+    padding: 0.72rem 1.15rem 1.25rem;
+  }
+
+  .studio-left-panel,
+  .studio-right-panel {
+    gap: 0.65rem;
+  }
+
+  .studio-card {
+    padding: 0.72rem 0.94rem !important;
+  }
+
+  .cs-script-textarea {
+    min-height: 92px !important;
+  }
+
   .cs-sidebar {
     padding: 0.7rem 0.78rem;
     gap: 0.36rem;
@@ -2275,4 +2292,183 @@ svg {
   .cs-collapsible-body {
     animation: none !important;
   }
+}
+
+/* ==========================================================================
+   Calm Fixed 2-Column Studio Workspace, Centered Popups & Advanced Tools Menu
+   ========================================================================== */
+
+.cs-popup-card {
+  position: relative;
+  width: min(620px, 95vw);
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  background: var(--cs-card-bg);
+  border: 1px solid var(--cs-border);
+  border-radius: 18px;
+  padding: 1.15rem 1.3rem 1.25rem;
+  box-shadow: var(--cs-shadow-float);
+  display: flex;
+  flex-direction: column;
+  gap: 0.82rem;
+  animation: cardFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.cs-popup-card.wide {
+  width: min(760px, 95vw);
+}
+
+.cs-popup-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-bottom: 0.65rem;
+  border-bottom: 1px solid var(--cs-border);
+}
+
+.cs-popup-title {
+  display: flex;
+  align-items: center;
+  gap: 0.48rem;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--cs-text);
+  line-height: 1.35;
+}
+
+.cs-popup-sub {
+  font-size: 0.76rem;
+  color: var(--cs-text-muted);
+  margin-top: 0.16rem;
+  line-height: 1.45;
+}
+
+.cs-popup-close {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  border: 1px solid var(--cs-border);
+  background: var(--cs-well-bg);
+  color: var(--cs-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.cs-popup-close:hover {
+  background: var(--cs-card-elevated);
+  border-color: var(--cs-primary);
+  color: var(--cs-text);
+}
+
+.cs-clone-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.55rem;
+}
+
+.cs-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--cs-well-bg);
+  border: 1px solid var(--cs-border);
+  gap: 3px;
+}
+
+.cs-mode-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.34rem;
+  min-height: 31px;
+  padding: 0.24rem 0.68rem;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cs-text-muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.cs-mode-switch-btn:hover {
+  color: var(--cs-text);
+}
+
+.cs-mode-switch-btn.active {
+  background: var(--cs-primary-soft);
+  border-color: color-mix(in srgb, var(--cs-primary) 48%, var(--cs-border));
+  color: var(--cs-primary-ink);
+  font-weight: 700;
+}
+
+.cs-dropdown-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.cs-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 75;
+  min-width: 248px;
+  max-width: min(310px, 90vw);
+  background: var(--cs-card-bg);
+  border: 1px solid var(--cs-border);
+  border-radius: 13px;
+  padding: 0.38rem;
+  box-shadow: var(--cs-shadow-float);
+  display: flex;
+  flex-direction: column;
+  gap: 0.16rem;
+  animation: drawerSlideDown 0.16s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.cs-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: 100%;
+  min-height: 36px;
+  padding: 0.42rem 0.65rem;
+  border-radius: 9px;
+  border: none;
+  background: transparent;
+  color: var(--cs-text);
+  font-size: 0.79rem;
+  font-weight: 560;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.cs-dropdown-item:hover:not(:disabled) {
+  background: var(--cs-primary-soft);
+  color: var(--cs-primary-ink);
+}
+
+.cs-dropdown-item:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.cs-dropdown-divider {
+  height: 1px;
+  background: var(--cs-border);
+  margin: 0.22rem 0.35rem;
+}
+
+.cs-script-textarea {
+  min-height: 138px;
 }

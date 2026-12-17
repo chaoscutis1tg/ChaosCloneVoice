@@ -8,6 +8,7 @@
  */
 
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
   LayoutList,
   Users,
@@ -41,6 +42,8 @@ import {
   Plus,
   Eye,
   RotateCcw,
+  Target,
+  Sliders,
 } from 'lucide-react';
 
 import { ChaoMascot, ChaoIcon } from '../components/brand';
@@ -80,15 +83,15 @@ const ACTING_TAGS = [
 ];
 
 const PRESET_CONFIG_MAP = {
-  natural: { temperature: 0.42, guidanceScale: 2.15, numSteps: 0, classTemperature: 0.04 },
-  similarity: { temperature: 0.30, guidanceScale: 2.65, numSteps: 44, classTemperature: 0.00 },
-  studio: { temperature: 0.36, guidanceScale: 2.35, numSteps: 56, classTemperature: 0.02 },
+  similarity: { temperature: 0.30, guidanceScale: 2.50, numSteps: 0, classTemperature: 0.00, timbreMatch: false },
+  natural: { temperature: 0.42, guidanceScale: 2.15, numSteps: 0, classTemperature: 0.04, timbreMatch: true },
+  studio: { temperature: 0.32, guidanceScale: 2.45, numSteps: 52, classTemperature: 0.00, timbreMatch: false },
 };
 
 export default function VoiceStudio() {
   const { theme } = useChaoTheme();
   const initialPrefs = loadStudioPreferences();
-  const basePresetCfg = PRESET_CONFIG_MAP[initialPrefs.defaultPreset] || PRESET_CONFIG_MAP.natural;
+  const basePresetCfg = PRESET_CONFIG_MAP[initialPrefs.defaultPreset] || PRESET_CONFIG_MAP.similarity;
 
   const [renderDevice, setRenderDevice] = useState(initialPrefs.defaultDevice || 'auto');
   const [scriptMode, setScriptMode] = useState('single');
@@ -125,14 +128,14 @@ export default function VoiceStudio() {
   const [file, setFile] = useState(null);
   const [isSavingSample, setIsSavingSample] = useState(false);
 
-  // Tham số tinh chỉnh giọng
-  const [presetId, setPresetId] = useState(initialPrefs.defaultPreset || 'natural');
+  // Tham số tinh chỉnh giọng (Mặc định: Giống mẫu gốc nhất — 100% nguyên bản âm sắc & nhịp thở)
+  const [presetId, setPresetId] = useState(initialPrefs.defaultPreset || 'similarity');
   const [speed, setSpeed] = useState(initialPrefs.defaultSpeed ?? 1.0);
   const [temperature, setTemperature] = useState(basePresetCfg.temperature);
   const [guidanceScale, setGuidanceScale] = useState(basePresetCfg.guidanceScale);
   const [numSteps, setNumSteps] = useState(basePresetCfg.numSteps);
   const [classTemperature, setClassTemperature] = useState(basePresetCfg.classTemperature);
-  const [timbreMatch, setTimbreMatch] = useState(initialPrefs.timbreMatch ?? true);
+  const [timbreMatch, setTimbreMatch] = useState(initialPrefs.timbreMatch ?? basePresetCfg.timbreMatch ?? false);
   const [normalizeNumbers, setNormalizeNumbers] = useState(initialPrefs.normalizeNumbers ?? true);
   const [normalizeLufs, setNormalizeLufs] = useState(initialPrefs.normalizeLufs ?? true);
   const [targetLufs, setTargetLufs] = useState(initialPrefs.targetLufs ?? -16);
@@ -172,8 +175,12 @@ export default function VoiceStudio() {
   const [isSplittingStory, setIsSplittingStory] = useState(false);
   const [isAutoCasting, setIsAutoCasting] = useState(false);
 
-  // Hàng đợi Đa Tập (Multi-Episode Render Queue)
+  // Hàng đợi Đa Tập (Multi-Episode Render Queue) & Các cửa sổ nổi (Popup 0px đẩy lệch bố cục)
   const [showEpisodeDrawer, setShowEpisodeDrawer] = useState(false);
+  const [showAdvancedToolsMenu, setShowAdvancedToolsMenu] = useState(false);
+  const [showActingTagsModal, setShowActingTagsModal] = useState(false);
+  const [showTuningModal, setShowTuningModal] = useState(false);
+  const advToolsMenuRef = useRef(null);
   const [episodeInputs, setEpisodeInputs] = useState([
     { title: 'Tập 1', text: '' },
     { title: 'Tập 2', text: '' },
@@ -288,7 +295,7 @@ export default function VoiceStudio() {
     }
   }, []);
 
-  const restoreParamsOnce = useCallback((params) => {
+  const restoreParamsOnce = useCallback((params, restoreAcousticPreset = false) => {
     if (!params) return;
     if (params.raw_text) setText(params.raw_text);
     if (params.script_mode && ['single', 'batch', 'dialogue', 'srt'].includes(params.script_mode)) {
@@ -308,26 +315,30 @@ export default function VoiceStudio() {
     }
     if (params.emotion) setSelectedEmotion(params.emotion);
     if (typeof params.speed === 'number') setSpeed(params.speed);
-    if (typeof params.temperature === 'number') setTemperature(params.temperature);
-    if (typeof params.guidance_scale === 'number') setGuidanceScale(params.guidance_scale);
-    if (typeof params.num_steps === 'number') setNumSteps(params.num_steps);
-    if (typeof params.class_temperature === 'number') setClassTemperature(params.class_temperature);
-    if (typeof params.timbre_match === 'boolean') setTimbreMatch(params.timbre_match);
     if (typeof params.normalize_numbers === 'boolean') setNormalizeNumbers(params.normalize_numbers);
     if (typeof params.normalize_lufs === 'boolean') setNormalizeLufs(params.normalize_lufs);
     if (typeof params.target_lufs === 'number') setTargetLufs(params.target_lufs);
     if (typeof params.pause_scale === 'number') setPauseScale(params.pause_scale);
-    if (params.voice_fx) setVoiceFx(params.voice_fx);
     if (typeof params.dialogue_gap_sec === 'number') setDialogueGapSec(params.dialogue_gap_sec);
-    if (typeof params.denoise === 'boolean') setDenoise(params.denoise);
-    if (typeof params.seed === 'number') {
-      setSeedLocked(params.seed > 0);
-      if (params.seed > 0) setSeedValue(params.seed);
-    }
-    if (params.preset_id) setPresetId(params.preset_id);
-    if (params.render_device) setRenderDevice(params.render_device);
     if (params.language && ['vi', 'en', 'zh', 'ja'].includes(params.language)) {
       setLanguage(params.language);
+    }
+    // Chỉ khôi phục chế độ chất lượng cũ khi người dùng chủ động bấm mở lại 1 bản thu từ Ngăn Lịch sử;
+    // khi vừa mở Phòng thu, luôn giữ mặc định 'Giống mẫu gốc nhất' theo Cấu hình ưu tiên hiện tại!
+    if (restoreAcousticPreset) {
+      if (typeof params.temperature === 'number') setTemperature(params.temperature);
+      if (typeof params.guidance_scale === 'number') setGuidanceScale(params.guidance_scale);
+      if (typeof params.num_steps === 'number') setNumSteps(params.num_steps);
+      if (typeof params.class_temperature === 'number') setClassTemperature(params.class_temperature);
+      if (typeof params.timbre_match === 'boolean') setTimbreMatch(params.timbre_match);
+      if (params.voice_fx) setVoiceFx(params.voice_fx);
+      if (typeof params.denoise === 'boolean') setDenoise(params.denoise);
+      if (typeof params.seed === 'number') {
+        setSeedLocked(params.seed > 0);
+        if (params.seed > 0) setSeedValue(params.seed);
+      }
+      if (params.preset_id) setPresetId(params.preset_id);
+      if (params.render_device) setRenderDevice(params.render_device);
     }
   }, []);
 
@@ -368,7 +379,7 @@ export default function VoiceStudio() {
 
       if ((forceRestoreParams || !restoredFormOnceRef.current) && job.params) {
         restoredFormOnceRef.current = true;
-        restoreParamsOnce(job.params);
+        restoreParamsOnce(job.params, Boolean(forceRestoreParams));
       }
 
       const voiceLabel = job.voice_label || job.params?.sample_name || 'Giọng AI';
@@ -714,10 +725,91 @@ export default function VoiceStudio() {
     setGuidanceScale(preset.guidanceScale);
     setNumSteps(preset.numSteps);
     setClassTemperature(preset.classTemperature);
-    setTimbreMatch(preset.timbreMatch);
+    setTimbreMatch(Boolean(preset.timbreMatch));
     setNormalizeNumbers(preset.normalizeNumbers);
     setDenoise(preset.denoise);
   };
+
+  const handleSelectQuickCloneMode = (modeKey) => {
+    if (modeKey === 'natural') {
+      setPresetId('natural');
+      setTemperature(0.42);
+      setGuidanceScale(2.15);
+      setNumSteps(0);
+      setClassTemperature(0.04);
+      setTimbreMatch(true);
+    } else {
+      setPresetId('similarity');
+      setTemperature(0.30);
+      setGuidanceScale(2.50);
+      setNumSteps(0);
+      setClassTemperature(0.00);
+      setTimbreMatch(false);
+      setVoiceFx('clean');
+    }
+  };
+
+  useEffect(() => {
+    if (!showAdvancedToolsMenu) return undefined;
+    const onPointerDown = (ev) => {
+      if (advToolsMenuRef.current && !advToolsMenuRef.current.contains(ev.target)) {
+        setShowAdvancedToolsMenu(false);
+      }
+    };
+    const onEsc = (ev) => {
+      if (ev.key === 'Escape') setShowAdvancedToolsMenu(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onEsc);
+    };
+  }, [showAdvancedToolsMenu]);
+
+  useEffect(() => {
+    const anyModal =
+      showActingTagsModal ||
+      showAudioTranscriber ||
+      showDraftsDrawer ||
+      showEpisodeDrawer ||
+      isPreviewingSpoken ||
+      Boolean(spokenPreview) ||
+      isScanningText ||
+      Boolean(scanReport) ||
+      showNasExporter ||
+      Boolean(singleTakesSession);
+    if (!anyModal) return undefined;
+    const onKey = (ev) => {
+      if (ev.key !== 'Escape') return;
+      if (showActingTagsModal) setShowActingTagsModal(false);
+      else if (isPreviewingSpoken || spokenPreview) {
+        setIsPreviewingSpoken(false);
+        setSpokenPreview(null);
+      } else if (isScanningText || scanReport) {
+        setIsScanningText(false);
+        setScanReport(null);
+      }
+      else if (showAudioTranscriber) setShowAudioTranscriber(false);
+      else if (showDraftsDrawer) setShowDraftsDrawer(false);
+      else if (showEpisodeDrawer) setShowEpisodeDrawer(false);
+      else if (showNasExporter) setShowNasExporter(false);
+      else if (singleTakesSession) setSingleTakesSession(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [
+    showActingTagsModal,
+    showAudioTranscriber,
+    showDraftsDrawer,
+    showEpisodeDrawer,
+    isPreviewingSpoken,
+    spokenPreview,
+    isScanningText,
+    scanReport,
+    showNasExporter,
+    singleTakesSession,
+  ]);
 
   const handleSaveNewProfile = async () => {
     if (!file || !newProfileName.trim()) {
@@ -1018,19 +1110,16 @@ export default function VoiceStudio() {
     }
   };
 
-  const handleToggleDraftsDrawer = async () => {
-    const nextOpen = !showDraftsDrawer;
-    setShowDraftsDrawer(nextOpen);
-    if (nextOpen) {
-      try {
-        const res = await apiFetch('/api/drafts');
-        if (res.ok) {
-          const data = await res.json();
-          setDraftsList(Array.isArray(data.drafts) ? data.drafts : []);
-        }
-      } catch {
-        // ignore
+  const handleOpenDraftsModal = async () => {
+    setShowDraftsDrawer(true);
+    try {
+      const res = await apiFetch('/api/drafts');
+      if (res.ok) {
+        const data = await res.json();
+        setDraftsList(Array.isArray(data.drafts) ? data.drafts : []);
       }
+    } catch {
+      // ignore
     }
   };
 
@@ -1110,10 +1199,6 @@ export default function VoiceStudio() {
 
   const handlePreviewSpokenScript = async () => {
     if (!text.trim() || isPreviewingSpoken) return;
-    if (spokenPreview) {
-      setSpokenPreview(null);
-      return;
-    }
     setIsPreviewingSpoken(true);
     setStudioNotice('');
     try {
@@ -1848,29 +1933,84 @@ export default function VoiceStudio() {
               </div>
             </div>
 
-            {/* Thanh công cụ gọn 1 hàng: Nhập file, Bản nháp, Tách lời Audio, Quét từ nhạy cảm & Bộ gõ TV */}
+            {/* Hàng 1: Chế độ chất lượng giọng (Trái) & Tinh chỉnh thông số âm thanh (Phải) */}
+            <div className="cs-clone-mode-bar" style={{ marginBottom: '0.44rem' }}>
+              <div className="cs-mode-switch" role="group" aria-label="Chế độ nhân bản giọng nói">
+                <button
+                  type="button"
+                  className={`cs-mode-switch-btn ${presetId !== 'natural' ? 'active' : ''}`}
+                  onClick={() => handleSelectQuickCloneMode('similarity')}
+                  title="Giữ nguyên bản 100% âm sắc, thanh điệu & nhịp thở của giọng mẫu gốc (0% bẻ màu âm hay chèn tiếng lấy hơi nhân tạo)"
+                >
+                  <Target size={13} />
+                  <span>Giống mẫu gốc nhất</span>
+                </button>
+                <button
+                  type="button"
+                  className={`cs-mode-switch-btn ${presetId === 'natural' ? 'active' : ''}`}
+                  onClick={() => handleSelectQuickCloneMode('natural')}
+                  title="Tăng độ biến thiên ngữ điệu tự nhiên và chèn nhịp lấy hơi nhẹ giữa các câu thuyết minh dài"
+                >
+                  <Sparkles size={13} />
+                  <span>Diễn cảm linh hoạt</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowTuningModal(true)}
+                className="btn-secondary"
+                style={{
+                  minHeight: '32px',
+                  padding: '0.2rem 0.62rem',
+                  fontSize: '0.73rem',
+                  fontWeight: 650,
+                  background: 'var(--cs-well-bg)',
+                  borderColor: 'var(--cs-border-control)',
+                }}
+                title="Mở cửa sổ Tinh chỉnh Tốc độ đọc, Không gian âm thanh, Chuẩn LUFS & Thông số nâng cao"
+              >
+                <Sliders size={13} style={{ color: 'var(--cs-primary-ink)' }} />
+                <span>
+                  Tinh chỉnh ({speed.toFixed(2)}x • {normalizeLufs ? `${targetLufs} LUFS` : 'Thô'})
+                </span>
+              </button>
+            </div>
+
+            {/* Hàng 2: Thanh biên tập kịch bản gọn 1 dòng (Trái: Nhập File, Thẻ diễn xuất, Công cụ | Phải: Ngôn ngữ & Bộ gõ) */}
             <div
               style={{
                 display: 'flex',
-                justifyContent: 'space-between',
                 alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '0.3rem',
                 flexWrap: 'wrap',
-                gap: '0.34rem',
-                marginBottom: '0.55rem',
-                minWidth: 0,
+                marginBottom: '0.48rem',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem', flexWrap: 'wrap', minWidth: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.26rem', flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   onClick={() => scriptFileInputRef.current?.click()}
                   disabled={isJobRunning}
                   className="btn-secondary"
-                  style={{ padding: '0.22rem 0.54rem', minHeight: '30px', fontSize: '0.73rem' }}
+                  style={{ padding: '0.16rem 0.46rem', minHeight: '29px', fontSize: '0.71rem' }}
                   title="Tải kịch bản từ Word (.DOCX), Excel (.XLSX/.CSV), phụ đề .SRT hoặc .TXT"
                 >
-                  <ChaoIcon name="text-import" width={14} decorative />
+                  <ChaoIcon name="text-import" width={13} decorative />
                   <span>Nhập File</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowActingTagsModal(true)}
+                  disabled={isJobRunning}
+                  className="btn-secondary"
+                  style={{ padding: '0.16rem 0.46rem', minHeight: '29px', fontSize: '0.71rem' }}
+                  title="Mở bảng chèn thẻ diễn xuất & ngắt nghỉ ([nghỉ 0.5s], [thở dài], [cười]...) dạng cửa sổ nổi"
+                >
+                  <Sparkles size={12} style={{ color: 'var(--cs-primary-ink)' }} />
+                  <span>+ Diễn xuất</span>
                 </button>
 
                 <input
@@ -1881,133 +2021,6 @@ export default function VoiceStudio() {
                   onChange={handleImportScriptFile}
                 />
 
-                <button
-                  type="button"
-                  onClick={handleToggleDraftsDrawer}
-                  disabled={isJobRunning}
-                  className="btn-secondary"
-                  style={{
-                    padding: '0.22rem 0.54rem',
-                    minHeight: '30px',
-                    fontSize: '0.73rem',
-                    borderColor: showDraftsDrawer ? 'var(--cs-primary)' : undefined,
-                    background: showDraftsDrawer ? 'var(--cs-primary-soft)' : undefined,
-                    color: showDraftsDrawer ? 'var(--cs-primary-ink)' : undefined,
-                  }}
-                  title="Lưu kịch bản đang làm dở hoặc mở lại các bản nháp trước đó"
-                >
-                  <FolderOpen size={13} />
-                  <span>Bản nháp</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowAudioTranscriber((v) => !v)}
-                  disabled={isJobRunning}
-                  className="btn-secondary"
-                  style={{
-                    padding: '0.22rem 0.54rem',
-                    minHeight: '30px',
-                    fontSize: '0.73rem',
-                    borderColor: showAudioTranscriber ? 'var(--cs-primary)' : undefined,
-                    background: showAudioTranscriber ? 'var(--cs-primary-soft)' : undefined,
-                    color: showAudioTranscriber ? 'var(--cs-primary-ink)' : undefined,
-                  }}
-                  title="Bóc lời thoại từ file âm thanh hoặc video CapCut để lồng sang giọng mới"
-                >
-                  {isTranscribingAudio ? (
-                    <Loader2 size={12} className="loader" />
-                  ) : (
-                    <ChaoIcon name="audio-import" width={14} decorative />
-                  )}
-                  <span>{isTranscribingAudio ? 'Đang tách...' : 'Tách lời Audio'}</span>
-                </button>
-
-                {text.trim().length > 0 && scriptMode !== 'srt' && (
-                  <button
-                    type="button"
-                    onClick={handleAutoCastRawStory}
-                    disabled={isAutoCasting || isJobRunning}
-                    className="btn-secondary"
-                    style={{
-                      padding: '0.22rem 0.54rem',
-                      minHeight: '30px',
-                      fontSize: '0.73rem',
-                      borderColor: 'var(--cs-primary)',
-                      color: 'var(--cs-primary-ink)',
-                    }}
-                    title="Tự động tách lời dẫn & lời thoại trong ngoặc kép, đoán cảm xúc và gán nhân vật trong Kho Giọng (1 chạm)"
-                  >
-                    {isAutoCasting ? <Loader2 size={12} className="loader" /> : <Sparkles size={12} />}
-                    <span>Chia vai</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (isProExportLocked) {
-                      setStudioNotice('Tính năng Hàng Đợi Đa Tập thuộc Gói VIP. Liên hệ Admin để nâng cấp.');
-                      return;
-                    }
-                    setShowEpisodeDrawer((v) => !v);
-                  }}
-                  disabled={isJobRunning}
-                  className="btn-secondary"
-                  style={{
-                    padding: '0.22rem 0.54rem',
-                    minHeight: '30px',
-                    fontSize: '0.73rem',
-                    borderColor: showEpisodeDrawer ? 'var(--cs-primary)' : undefined,
-                    background: showEpisodeDrawer ? 'var(--cs-primary-soft)' : undefined,
-                    color: showEpisodeDrawer ? 'var(--cs-primary-ink)' : undefined,
-                  }}
-                  title="Xếp hàng từ 2 đến 15 tập kịch bản chạy nối tiếp tự động & tải 1 file ZIP phân thư mục từng tập"
-                >
-                  <Layers size={13} />
-                  <span>{isProExportLocked ? 'Đa tập (VIP)' : 'Đa tập'}</span>
-                </button>
-
-                {text.trim().length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={handlePreviewSpokenScript}
-                      disabled={isPreviewingSpoken || isJobRunning}
-                      className="btn-secondary"
-                      style={{
-                        padding: '0.22rem 0.54rem',
-                        minHeight: '30px',
-                        fontSize: '0.73rem',
-                        borderColor: spokenPreview ? 'var(--cs-primary)' : undefined,
-                        background: spokenPreview ? 'var(--cs-primary-soft)' : undefined,
-                        color: 'var(--cs-primary-ink)',
-                      }}
-                      title="Xem trước cách hệ thống đọc số, ngày giờ, tiền tệ, số La Mã, đơn vị đo và từ viết tắt"
-                    >
-                      {isPreviewingSpoken ? <Loader2 size={12} className="loader" /> : <Eye size={13} />}
-                      <span>Xem văn bản đọc</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handleScanScriptSafety}
-                      disabled={isScanningText || isJobRunning}
-                      className="btn-secondary"
-                      style={{
-                        padding: '0.22rem 0.54rem',
-                        minHeight: '30px',
-                        fontSize: '0.73rem',
-                        color: 'var(--cs-primary-ink)',
-                      }}
-                      title="Quét nhanh các từ nhạy cảm TikTok/YouTube/FB và kiểm tra an toàn nội dung"
-                    >
-                      {isScanningText ? <Loader2 size={12} className="loader" /> : <ShieldAlert size={13} />}
-                      <span>Quét từ nhạy cảm</span>
-                    </button>
-                  </>
-                )}
-
                 <input
                   ref={transcribeAudioInputRef}
                   type="file"
@@ -2016,33 +2029,147 @@ export default function VoiceStudio() {
                   onChange={handleTranscribeAudioFile}
                 />
 
-                {scriptMode !== 'srt' && text.length > 260 && (
+                <div className="cs-dropdown-wrap" ref={advToolsMenuRef}>
                   <button
                     type="button"
-                    onClick={handleAutoSplitLongStory}
-                    disabled={isSplittingStory || isJobRunning}
+                    onClick={() => setShowAdvancedToolsMenu((v) => !v)}
+                    disabled={isJobRunning}
                     className="btn-secondary"
+                    aria-expanded={showAdvancedToolsMenu}
+                    aria-label="Công cụ nâng cao"
                     style={{
-                      padding: '0.22rem 0.54rem',
-                      minHeight: '30px',
-                      fontSize: '0.73rem',
-                      color: 'var(--cs-primary-ink)',
+                      padding: '0.16rem 0.48rem',
+                      minHeight: '29px',
+                      fontSize: '0.71rem',
+                      borderColor: showAdvancedToolsMenu ? 'var(--cs-primary)' : undefined,
+                      background: showAdvancedToolsMenu ? 'var(--cs-primary-soft)' : undefined,
+                      color: showAdvancedToolsMenu ? 'var(--cs-primary-ink)' : undefined,
                     }}
-                    title="Tự động chia kịch bản dài thành từng đoạn vừa hơi tự nhiên"
+                    title="Mở các tiện ích biên tập nâng cao trong cửa sổ nổi (không đẩy giao diện)"
                   >
-                    {isSplittingStory ? <Loader2 size={12} className="loader" /> : <Scissors size={12} />}
-                    <span>Chia đoạn</span>
+                    <span>Công cụ</span>
+                    <ChevronDown size={12} />
                   </button>
-                )}
+
+                  {showAdvancedToolsMenu && (
+                    <div className="cs-dropdown-menu" role="menu">
+                      <button
+                        type="button"
+                        className="cs-dropdown-item"
+                        onClick={() => {
+                          setShowAdvancedToolsMenu(false);
+                          setShowActingTagsModal(true);
+                        }}
+                      >
+                        <Sparkles size={14} style={{ color: 'var(--cs-primary-ink)', flexShrink: 0 }} />
+                        <span>Chèn thẻ diễn xuất & Ngắt nhịp</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="cs-dropdown-item"
+                        onClick={() => {
+                          setShowAdvancedToolsMenu(false);
+                          setShowAudioTranscriber(true);
+                        }}
+                      >
+                        <ChaoIcon name="audio-import" width={15} decorative />
+                        <span>Tách lời từ Audio / Video</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="cs-dropdown-item"
+                        onClick={() => {
+                          setShowAdvancedToolsMenu(false);
+                          handleOpenDraftsModal();
+                        }}
+                      >
+                        <FolderOpen size={14} style={{ color: 'var(--cs-primary-ink)', flexShrink: 0 }} />
+                        <span>Kho Bản nháp dự án</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="cs-dropdown-item"
+                        onClick={() => {
+                          setShowAdvancedToolsMenu(false);
+                          if (isProExportLocked) {
+                            setStudioNotice('Tính năng Hàng Đợi Đa Tập thuộc Gói VIP. Liên hệ Admin để nâng cấp.');
+                            return;
+                          }
+                          setShowEpisodeDrawer(true);
+                        }}
+                      >
+                        <Layers size={14} style={{ color: 'var(--cs-primary-ink)', flexShrink: 0 }} />
+                        <span>{isProExportLocked ? 'Hàng đợi Đa tập (VIP)' : 'Hàng đợi Đa tập (2–15 tập)'}</span>
+                      </button>
+
+                      <div className="cs-dropdown-divider" />
+
+                      <button
+                        type="button"
+                        className="cs-dropdown-item"
+                        disabled={!text.trim() || scriptMode === 'srt' || isAutoCasting}
+                        onClick={() => {
+                          setShowAdvancedToolsMenu(false);
+                          handleAutoCastRawStory();
+                        }}
+                      >
+                        <Users size={14} style={{ color: 'var(--cs-primary-ink)', flexShrink: 0 }} />
+                        <span>Chia vai hội thoại tự động</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="cs-dropdown-item"
+                        disabled={!text.trim() || scriptMode === 'srt' || text.length <= 260 || isSplittingStory}
+                        onClick={() => {
+                          setShowAdvancedToolsMenu(false);
+                          handleAutoSplitLongStory();
+                        }}
+                      >
+                        <Scissors size={14} style={{ color: 'var(--cs-primary-ink)', flexShrink: 0 }} />
+                        <span>Chia đoạn kịch bản dài</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="cs-dropdown-item"
+                        disabled={!text.trim() || isPreviewingSpoken}
+                        onClick={() => {
+                          setShowAdvancedToolsMenu(false);
+                          handlePreviewSpokenScript();
+                        }}
+                      >
+                        <Eye size={14} style={{ color: 'var(--cs-primary-ink)', flexShrink: 0 }} />
+                        <span>Xem trước cách đọc số & viết tắt</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="cs-dropdown-item"
+                        disabled={!text.trim() || isScanningText}
+                        onClick={() => {
+                          setShowAdvancedToolsMenu(false);
+                          handleScanScriptSafety();
+                        }}
+                      >
+                        <ShieldAlert size={14} style={{ color: 'var(--cs-primary-ink)', flexShrink: 0 }} />
+                        <span>Quét từ nhạy cảm nền tảng</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem', marginLeft: 'auto' }}>
                 <div
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
-                    gap: '0.26rem',
-                    padding: '0.16rem 0.48rem',
+                    gap: '0.24rem',
+                    padding: '0.16rem 0.46rem',
                     borderRadius: '999px',
                     background: language !== 'vi' ? 'var(--cs-primary-soft)' : 'var(--cs-well-bg)',
                     border: `1px solid ${language !== 'vi' ? 'var(--cs-primary)' : 'var(--cs-border)'}`,
@@ -2088,14 +2215,15 @@ export default function VoiceStudio() {
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
-                      gap: '0.26rem',
-                      padding: '0.16rem 0.48rem',
+                      gap: '0.24rem',
+                      padding: '0.16rem 0.46rem',
                       borderRadius: '999px',
                       background: vnImeMode !== 'off' ? 'var(--cs-success-surface)' : 'var(--cs-well-bg)',
-                      border: `1px solid ${vnImeMode !== 'off'
+                      border: `1px solid ${
+                        vnImeMode !== 'off'
                           ? 'color-mix(in srgb, var(--cs-success) 40%, var(--cs-border))'
                           : 'var(--cs-border)'
-                        }`,
+                      }`,
                     }}
                     title="Bộ gõ Tiếng Việt tích hợp sẵn (Alt + Z để đổi nhanh)"
                   >
@@ -2147,574 +2275,6 @@ export default function VoiceStudio() {
               </div>
             </div>
 
-            {/* Ngăn Hàng Đợi Đa Tập (Multi-Episode Render Queue) */}
-            {showEpisodeDrawer && (
-              <div
-                className="sub-drawer"
-                style={{
-                  marginBottom: '0.65rem',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.52rem',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
-                  <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--cs-primary-ink)' }}>
-                    Hàng Đợi Kết Xuất Đa Tập ({episodeInputs.length} tập • Tự chạy nối tiếp)
-                  </span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem', flexWrap: 'wrap' }}>
-                    {text.trim() && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEpisodeInputs((prev) =>
-                            prev.map((ep, idx) => (idx === 0 ? { ...ep, text } : ep))
-                          )
-                        }
-                        className="tag-pill"
-                        style={{ fontSize: '0.7rem', background: 'var(--cs-card-bg)' }}
-                      >
-                        Chép ô chính → Tập 1
-                      </button>
-                    )}
-                    {episodeInputs.length < 15 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEpisodeInputs((prev) => [
-                            ...prev,
-                            { title: `Tập ${prev.length + 1}`, text: '' },
-                          ])
-                        }
-                        className="tag-pill"
-                        style={{ fontSize: '0.7rem', background: 'var(--cs-card-bg)', color: 'var(--cs-primary-ink)', fontWeight: 700 }}
-                      >
-                        <Plus size={11} />
-                        <span>Thêm tập</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setShowEpisodeDrawer(false)}
-                      className="tag-pill"
-                      style={{ padding: '0.16rem 0.4rem' }}
-                    >
-                      <X size={12} />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="cs-scroll-stack" style={{ gap: '0.48rem', maxHeight: '380px' }}>
-                  {episodeInputs.map((ep, idx) => (
-                    <div
-                      key={idx}
-                      style={{
-                        flexShrink: 0,
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '0.32rem',
-                        padding: '0.52rem 0.65rem',
-                        borderRadius: '9px',
-                        background: 'var(--cs-card-bg)',
-                        border: '1px solid var(--cs-border)',
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
-                        <input
-                          type="text"
-                          value={ep.title}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setEpisodeInputs((prev) =>
-                              prev.map((item, i) => (i === idx ? { ...item, title: val } : item))
-                            );
-                          }}
-                          placeholder={`Tên Tập ${idx + 1}...`}
-                          className="control-input"
-                          style={{ minHeight: '28px', padding: '0.15rem 0.5rem', fontSize: '0.76rem', fontWeight: 700, maxWidth: '220px' }}
-                        />
-                        {episodeInputs.length > 2 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setEpisodeInputs((prev) => prev.filter((_, i) => i !== idx))
-                            }
-                            className="tag-pill"
-                            style={{ padding: '0.12rem 0.36rem', color: 'var(--cs-error)' }}
-                          >
-                            <Trash2 size={11} />
-                          </button>
-                        )}
-                      </div>
-                      <textarea
-                        rows={2}
-                        value={ep.text}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setEpisodeInputs((prev) =>
-                            prev.map((item, i) => (i === idx ? { ...item, text: val } : item))
-                          );
-                        }}
-                        placeholder={`Dán nội dung ${ep.title || `Tập ${idx + 1}`} (hỗ trợ cả văn bản thường, [Vai]: thoại hoặc .SRT)...`}
-                        className="control-textarea"
-                        style={{ minHeight: '52px', fontSize: '0.78rem' }}
-                      />
-                    </div>
-                  ))}
-                </div>
-
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
-                  <button
-                    type="button"
-                    onClick={handleStartEpisodeQueue}
-                    disabled={isStartingEpisodes || episodeBatch?.status === 'running'}
-                    className="btn-generate"
-                    style={{ width: 'auto', minHeight: '36px', padding: '0 0.95rem', fontSize: '0.78rem' }}
-                  >
-                    {isStartingEpisodes || episodeBatch?.status === 'running' ? (
-                      <Loader2 size={13} className="loader" />
-                    ) : (
-                      <PlayCircle size={14} />
-                    )}
-                    <span>
-                      {episodeBatch?.status === 'running'
-                        ? `Đang chạy ${episodeBatch.completed_episodes}/${episodeBatch.total_episodes} tập...`
-                        : 'Bắt đầu Chạy Hàng Đợi Đa Tập'}
-                    </span>
-                  </button>
-
-                  {episodeBatch?.batch_group_id && episodeBatch?.completed_episodes > 0 && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem', flexWrap: 'wrap' }}>
-                      <a
-                        href={buildApiUrl(`/api/episodes/${episodeBatch.batch_group_id}/zip?format=wav`)}
-                        className="btn-secondary"
-                        style={{ minHeight: '32px', padding: '0 0.62rem', fontSize: '0.73rem', borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
-                      >
-                        <DownloadCloud size={12} />
-                        <span>Tải Trọn Bộ WAV (.ZIP)</span>
-                      </a>
-                      <a
-                        href={buildApiUrl(`/api/episodes/${episodeBatch.batch_group_id}/zip?format=mp3`)}
-                        className="btn-secondary"
-                        style={{ minHeight: '32px', padding: '0 0.58rem', fontSize: '0.73rem' }}
-                      >
-                        <DownloadCloud size={12} />
-                        <span>Trọn Bộ MP3</span>
-                      </a>
-                    </div>
-                  )}
-                </div>
-
-                {episodeBatch?.episodes?.length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.32rem' }}>
-                    {episodeBatch.episodes.map((ep) => (
-                      <button
-                        key={ep.job_id}
-                        type="button"
-                        onClick={() => handleSelectHistoryJob(ep.job_id)}
-                        className="tag-pill"
-                        style={{
-                          fontSize: '0.71rem',
-                          background: ep.status === 'completed' ? 'var(--cs-success-surface)' : 'var(--cs-card-bg)',
-                          borderColor: ep.status === 'completed' ? 'var(--cs-success)' : 'var(--cs-border)',
-                          color: ep.status === 'completed' ? 'var(--cs-success)' : 'var(--cs-text)',
-                        }}
-                        title="Nhấn để mở tập này trên Bàn dựng kết quả bên phải"
-                      >
-                        <span>
-                          {ep.status === 'completed' ? '✓ ' : ep.status === 'running' ? '⏳ ' : '• '}
-                          {ep.episode_title} ({ep.completed_items}/{ep.total_items})
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Ngăn Quản lý Nháp Dự Án Kịch Bản */}
-            {showDraftsDrawer && (
-              <div
-                className="sub-drawer"
-                style={{
-                  marginBottom: '0.65rem',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.52rem',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
-                  <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--cs-text)' }}>
-                    Kho Bản Nháp Dự Án ({draftsList.length})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowDraftsDrawer(false)}
-                    className="tag-pill"
-                    style={{ padding: '0.16rem 0.42rem' }}
-                  >
-                    <X size={13} />
-                  </button>
-                </div>
-
-                <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
-                  <input
-                    type="text"
-                    value={draftTitleInput}
-                    onChange={(e) => setDraftTitleInput(e.target.value)}
-                    placeholder="Đặt tên bản nháp (VD: Tập 5 Review Phim Cổ Trang)..."
-                    className="control-input"
-                    style={{ flex: '1 1 210px', minHeight: '36px', fontSize: '0.8rem', background: 'var(--cs-card-bg)' }}
-                  />
-                  <button
-                    type="button"
-                    onClick={handleSaveCurrentDraft}
-                    disabled={savingDraft || !text.trim()}
-                    className="btn-generate"
-                    style={{ width: 'auto', minHeight: '36px', padding: '0 0.9rem', fontSize: '0.78rem' }}
-                  >
-                    {savingDraft ? <Loader2 size={13} className="loader" /> : <Save size={13} />}
-                    <span>Lưu nháp hiện tại</span>
-                  </button>
-                </div>
-
-                {draftsList.length === 0 ? (
-                  <span style={{ fontSize: '0.76rem', color: 'var(--cs-text-muted)' }}>
-                    Chưa có bản nháp nào được lưu. Nhập kịch bản rồi bấm &ldquo;Lưu nháp hiện tại&rdquo; để hôm sau mở làm tiếp ngay.
-                  </span>
-                ) : (
-                  <div className="cs-scroll-stack" style={{ gap: '0.42rem', maxHeight: '280px' }}>
-                    {draftsList.map((dr) => (
-                      <div
-                        key={dr.id}
-                        style={{
-                          flexShrink: 0,
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          flexWrap: 'wrap',
-                          gap: '0.45rem',
-                          padding: '0.44rem 0.65rem',
-                          borderRadius: '9px',
-                          background: 'var(--cs-card-bg)',
-                          border: '1px solid var(--cs-border)',
-                        }}
-                      >
-                        <div style={{ minWidth: 0, flex: '1 1 200px' }}>
-                          <strong style={{ fontSize: '0.79rem', color: 'var(--cs-text)', display: 'block' }}>
-                            {dr.title}
-                          </strong>
-                          <span style={{ fontSize: '0.71rem', color: 'var(--cs-text-muted)' }}>
-                            {dr.line_count} dòng • {dr.char_count} ký tự • {dr.updated_date_vn}
-                          </span>
-                        </div>
-                        <div style={{ display: 'flex', gap: '0.35rem' }}>
-                          <button
-                            type="button"
-                            onClick={() => handleLoadSavedDraft(dr)}
-                            className="btn-secondary"
-                            style={{ minHeight: '29px', padding: '0 0.58rem', fontSize: '0.73rem', borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
-                          >
-                            Mở lại
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteSavedDraft(dr.id)}
-                            className="btn-secondary"
-                            style={{ minHeight: '29px', padding: '0 0.42rem', color: 'var(--cs-error)' }}
-                          >
-                            <Trash2 size={11} />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Khung Xem Trước Văn Bản Đọc Thực Tế (Số, Ngày tháng, Tiền tệ, Số La Mã, Từ điển) */}
-            {spokenPreview && (
-              <div
-                className="sub-drawer"
-                style={{
-                  marginBottom: '0.65rem',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.45rem',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                  <strong style={{ fontSize: '0.79rem', color: 'var(--cs-primary-ink)' }}>
-                    Xem trước văn bản phát âm ({spokenPreview.total_lines} câu • {spokenPreview.changed_count} câu đã chuẩn hóa số/viết tắt)
-                  </strong>
-                  <button
-                    type="button"
-                    onClick={() => setSpokenPreview(null)}
-                    className="tag-pill"
-                    style={{ padding: '0.14rem 0.38rem' }}
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
-
-                <div className="cs-scroll-stack" style={{ gap: '0.36rem', maxHeight: '210px' }}>
-                  {(spokenPreview.lines || []).map((ln) => (
-                    <div
-                      key={ln.index}
-                      style={{
-                        padding: '0.4rem 0.6rem',
-                        borderRadius: '8px',
-                        background: 'var(--cs-card-bg)',
-                        border: `1px solid ${ln.changed ? 'color-mix(in srgb, var(--cs-primary) 42%, var(--cs-border))' : 'var(--cs-border)'}`,
-                        fontSize: '0.75rem',
-                        lineHeight: 1.46,
-                      }}
-                    >
-                      <span className="mono" style={{ color: 'var(--cs-text-subtle)', marginRight: '0.4rem' }}>
-                        #{ln.index}
-                      </span>
-                      {ln.speaker && (
-                        <strong style={{ color: 'var(--cs-primary-ink)', marginRight: '0.35rem' }}>
-                          [{ln.speaker}]
-                        </strong>
-                      )}
-                      <span style={{ color: 'var(--cs-text)' }}>{ln.spoken}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Kết quả Quét Từ Nhạy Cảm Nền Tảng & Kiểm Tra Lừa Đảo */}
-            {scanReport && (
-              <div
-                className="sub-drawer"
-                style={{
-                  marginBottom: '0.65rem',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.48rem',
-                  background: scanReport.anti_scam_blocked
-                    ? 'var(--cs-error-surface, var(--cs-well-bg))'
-                    : scanReport.total_safe_word_hits > 0
-                      ? 'var(--cs-warning-surface)'
-                      : 'var(--cs-success-surface)',
-                  borderColor: scanReport.anti_scam_blocked
-                    ? 'var(--cs-error)'
-                    : scanReport.total_safe_word_hits > 0
-                      ? 'color-mix(in srgb, var(--cs-warning) 48%, var(--cs-border))'
-                      : 'color-mix(in srgb, var(--cs-success) 45%, var(--cs-border))',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                  <strong
-                    style={{
-                      fontSize: '0.79rem',
-                      color: scanReport.anti_scam_blocked
-                        ? 'var(--cs-error)'
-                        : scanReport.total_safe_word_hits > 0
-                          ? 'var(--cs-warning)'
-                          : 'var(--cs-success)',
-                    }}
-                  >
-                    {scanReport.anti_scam_blocked
-                      ? `⛔ Phát hiện dấu hiệu kịch bản Lừa đảo / Giả mạo (${scanReport.scam_matches.join(', ')})`
-                      : scanReport.total_safe_word_hits > 0
-                        ? `⚠ Phát hiện ${scanReport.total_safe_word_hits} từ nhạy cảm dễ bị bóp tương tác TikTok / YouTube / FB`
-                        : '✓ Kịch bản an toàn! Không phát hiện từ nhạy cảm nền tảng hay dấu hiệu lừa đảo.'}
-                  </strong>
-                  <button
-                    type="button"
-                    onClick={() => setScanReport(null)}
-                    className="tag-pill"
-                    style={{ padding: '0.14rem 0.38rem' }}
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
-
-                {scanReport.safe_word_matches?.length > 0 && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.32rem' }}>
-                      {scanReport.safe_word_matches.map((m) => (
-                        <span
-                          key={`${m.group}-${m.term}`}
-                          className="tag-pill"
-                          style={{ cursor: 'default', background: 'var(--cs-card-bg)', fontSize: '0.72rem' }}
-                        >
-                          <strong style={{ color: 'var(--cs-warning)' }}>{m.term}</strong>
-                          <span>&rarr;</span>
-                          <strong style={{ color: 'var(--cs-success)' }}>{m.replacement}</strong>
-                          <span>({m.count})</span>
-                        </span>
-                      ))}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (scanReport.suggested_clean_text) {
-                          setText(scanReport.suggested_clean_text);
-                        }
-                        setScanReport(null);
-                      }}
-                      className="btn-generate"
-                      style={{ width: 'auto', minHeight: '32px', padding: '0 0.8rem', fontSize: '0.75rem' }}
-                    >
-                      <Check size={12} />
-                      <span>Đổi sang từ nói giảm an toàn (1 chạm)</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Ngăn Tách Lời Từ Audio / Video (Thu gọn mặc định, mở khi bấm nút) */}
-            {showAudioTranscriber && (
-              <div
-                className="sub-drawer"
-                style={{
-                  marginBottom: '0.65rem',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.55rem',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                    <img
-                      src={chaoAsset(`illustrations/upload-audio-${theme}.svg`)}
-                      alt=""
-                      width="42"
-                      height="32"
-                      style={{ objectFit: 'contain' }}
-                    />
-                    <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--cs-text)' }}>
-                      Bóc băng File Audio / Video sang kịch bản để đổi giọng mới
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowAudioTranscriber(false)}
-                    className="tag-pill"
-                    style={{ padding: '0.18rem 0.42rem' }}
-                    aria-label="Đóng bảng tách lời"
-                    title="Thu gọn bảng tách lời"
-                  >
-                    <X size={13} />
-                  </button>
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
-                  <div className="segmented-tabs" style={{ flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className={`segmented-btn ${transcribeFormat === 'lines' ? 'active' : ''}`}
-                      onClick={() => handleSelectTranscribeFormat('lines')}
-                    >
-                      Từng dòng thoại
-                    </button>
-                    <button
-                      type="button"
-                      className={`segmented-btn ${transcribeFormat === 'srt' ? 'active' : ''}`}
-                      onClick={() => handleSelectTranscribeFormat('srt')}
-                    >
-                      Khớp giây CapCut (.SRT)
-                    </button>
-                    <button
-                      type="button"
-                      className={`segmented-btn ${transcribeFormat === 'merged' ? 'active' : ''}`}
-                      onClick={() => handleSelectTranscribeFormat('merged')}
-                    >
-                      Gộp 1 đoạn
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => transcribeAudioInputRef.current?.click()}
-                    disabled={isTranscribingAudio || isJobRunning}
-                    className="btn-secondary"
-                    style={{ borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
-                  >
-                    {isTranscribingAudio ? (
-                      <>
-                        <Loader2 size={14} className="loader" />
-                        <span>Đang nhận diện từng câu...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Upload size={14} />
-                        <span>{transcribedResult ? 'Chọn file Audio khác' : 'Chọn Audio / Video (.MP3, .WAV, .MP4...)'}</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                <label
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.45rem',
-                    fontSize: '0.75rem',
-                    color: 'var(--cs-text-muted)',
-                    cursor: 'pointer',
-                  }}
-                  title="Tự động lọc giảm nhạc nền từ video gốc để bóc tách chữ chính xác hơn (không chèn thêm bất kỳ nhạc nền nào)"
-                >
-                  <input
-                    type="checkbox"
-                    checked={isolateTranscribeVocals}
-                    onChange={(e) => setIsolateTranscribeVocals(e.target.checked)}
-                    style={{ width: '14px', height: '14px', accentColor: 'var(--cs-primary)' }}
-                  />
-                  <span>Lọc giảm nhạc nền có sẵn trong video gốc (Tách chữ chuẩn hơn khi video gốc vướng nhạc)</span>
-                </label>
-
-                {transcribedResult && !isTranscribingAudio && (
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '0.5rem',
-                      flexWrap: 'wrap',
-                      padding: '0.45rem 0.68rem',
-                      borderRadius: '9px',
-                      background: 'var(--cs-success-surface)',
-                      border: '1px solid color-mix(in srgb, var(--cs-success) 38%, var(--cs-border))',
-                      fontSize: '0.75rem',
-                      color: 'var(--cs-success)',
-                    }}
-                  >
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', minWidth: 0 }}>
-                      <Check size={14} style={{ flexShrink: 0 }} />
-                      <span>
-                        Đã tách <strong>{transcribedResult.segment_count} câu thoại</strong> ({transcribedResult.duration_sec}s) từ{' '}
-                        <em>{transcribedResult.source_filename}</em>.
-                      </span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleDownloadExtractedSrt}
-                      className="tag-pill"
-                      style={{ background: 'var(--cs-card-bg)' }}
-                    >
-                      <Download size={11} />
-                      <span>Lưu .SRT</span>
-                    </button>
-                  </div>
-                )}
-
-                {transcribeError && (
-                  <div style={{ fontSize: '0.76rem', color: 'var(--cs-error)', lineHeight: 1.45 }}>
-                    {transcribeError}
-                  </div>
-                )}
-              </div>
-            )}
-
             {/* Gợi ý thông minh khi dán .SRT hoặc nhiều dòng vào tab Gộp 1 file */}
             {scriptMode === 'single' && srtCueCount > 0 && (
               <div className="smart-mode-hint" onClick={() => setScriptMode('srt')}>
@@ -2751,8 +2311,8 @@ export default function VoiceStudio() {
                 <img
                   src={chaoAsset(`illustrations/multi-voice-conversation-${theme}.svg`)}
                   alt=""
-                  width="36"
-                  height="28"
+                  width="34"
+                  height="26"
                   style={{ objectFit: 'contain', flexShrink: 0 }}
                 />
                 <select
@@ -2815,46 +2375,31 @@ export default function VoiceStudio() {
                   display: 'flex',
                   alignItems: 'center',
                   gap: '0.65rem',
-                  padding: '0.48rem 0.7rem',
-                  marginBottom: '0.55rem',
+                  padding: '0.45rem 0.68rem',
+                  marginBottom: '0.5rem',
                   borderRadius: '10px',
                   background: 'var(--cs-primary-soft)',
                   border: '1px solid color-mix(in srgb, var(--cs-primary) 35%, var(--cs-border))',
-                  fontSize: '0.77rem',
+                  fontSize: '0.76rem',
                   color: 'var(--cs-text-muted)',
                 }}
               >
                 <img
                   src={chaoAsset(`illustrations/srt-subtitles-${theme}.svg`)}
                   alt=""
-                  width="42"
-                  height="32"
+                  width="38"
+                  height="28"
                   style={{ objectFit: 'contain', flexShrink: 0 }}
                 />
                 <span>
-                  Bấm <strong>Nhập .SRT / .TXT</strong> ở trên hoặc dán trực tiếp nội dung phụ đề có mốc thời gian <code>00:00:01,000 --&gt; 00:00:04,000</code>.
+                  Bấm <strong>Nhập File</strong> ở trên hoặc dán trực tiếp nội dung phụ đề có mốc thời gian <code>00:00:01,000 --&gt; 00:00:04,000</code>.
                 </span>
               </div>
             )}
 
-            {/* Thanh chèn nhanh thẻ diễn xuất & ngắt nghỉ */}
-            <div className="acting-toolbar">
-              {ACTING_TAGS.map((item) => (
-                <button
-                  key={item.tag}
-                  type="button"
-                  className={`acting-chip ${item.isPause ? 'pause-chip' : ''}`}
-                  onClick={() => handleInsertActingTag(item.tag)}
-                  title={item.tip}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-
             <textarea
               ref={scriptTextareaRef}
-              className="control-textarea"
+              className="control-textarea cs-script-textarea"
               data-no-vn-ime={language !== 'vi' ? 'true' : undefined}
               placeholder={
                 scriptMode === 'srt'
@@ -2873,7 +2418,7 @@ export default function VoiceStudio() {
                   handleGenerate();
                 }
               }}
-              style={{ minHeight: scriptMode !== 'single' ? '168px' : '150px', fontSize: '0.94rem' }}
+              style={{ fontSize: '0.94rem' }}
             />
 
             <div
@@ -2881,15 +2426,14 @@ export default function VoiceStudio() {
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
-                flexWrap: 'wrap',
                 gap: '0.45rem',
-                fontSize: '0.76rem',
+                fontSize: '0.74rem',
                 color: 'var(--cs-text-muted)',
-                marginTop: '0.45rem',
-                marginBottom: '0.75rem',
+                marginTop: '0.38rem',
+                marginBottom: '0.58rem',
               }}
             >
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.65rem' }}>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
                 <span className="mono">
                   {text.length} ký tự {scriptMode !== 'single' ? `• ${scriptLinesCount} câu` : ''}
                 </span>
@@ -2901,12 +2445,12 @@ export default function VoiceStudio() {
                       background: 'transparent',
                       border: 'none',
                       color: 'var(--cs-primary-ink)',
-                      fontSize: '0.75rem',
+                      fontSize: '0.73rem',
                       fontWeight: 600,
                       cursor: 'pointer',
                       display: 'inline-flex',
                       alignItems: 'center',
-                      gap: '0.2rem',
+                      gap: '0.16rem',
                     }}
                   >
                     <X size={12} />
@@ -2915,37 +2459,39 @@ export default function VoiceStudio() {
                 )}
               </div>
 
-              {scriptMode !== 'single' ? (
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.36rem' }}>
-                  <span>Nghỉ giữa các câu:</span>
-                  <select
-                    value={dialogueGapSec}
-                    onChange={(e) => setDialogueGapSec(parseFloat(e.target.value))}
-                    style={{
-                      background: 'var(--cs-well-bg)',
-                      border: '1px solid var(--cs-border-control)',
-                      borderRadius: '6px',
-                      color: 'var(--cs-text)',
-                      fontSize: '0.74rem',
-                      fontWeight: 600,
-                      padding: '2px 6px',
-                    }}
-                  >
-                    <option value={0.22}>Nhanh (0.22s)</option>
-                    <option value={0.38}>Tự nhiên (0.38s)</option>
-                    <option value={0.60}>Thong thả (0.6s)</option>
-                    <option value={0.90}>Chậm sâu (0.9s)</option>
-                  </select>
-                </label>
-              ) : (
-                <span>
-                  Phím tắt: <strong style={{ color: 'var(--cs-text)' }}>Ctrl + Enter</strong>
-                </span>
-              )}
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+                {scriptMode !== 'single' ? (
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.32rem' }}>
+                    <span>Nghỉ câu:</span>
+                    <select
+                      value={dialogueGapSec}
+                      onChange={(e) => setDialogueGapSec(parseFloat(e.target.value))}
+                      style={{
+                        background: 'var(--cs-well-bg)',
+                        border: '1px solid var(--cs-border-control)',
+                        borderRadius: '6px',
+                        color: 'var(--cs-text)',
+                        fontSize: '0.72rem',
+                        fontWeight: 600,
+                        padding: '2px 5px',
+                      }}
+                    >
+                      <option value={0.22}>0.22s</option>
+                      <option value={0.38}>0.38s</option>
+                      <option value={0.60}>0.60s</option>
+                      <option value={0.90}>0.90s</option>
+                    </select>
+                  </label>
+                ) : (
+                  <span style={{ fontSize: '0.72rem' }}>
+                    Phím tắt: <strong style={{ color: 'var(--cs-text)' }}>Ctrl + Enter</strong>
+                  </span>
+                )}
+              </div>
             </div>
 
             {isJobRunning && currentJob && (
-              <div className="job-progress-banner" style={{ marginBottom: '0.75rem' }}>
+              <div className="job-progress-banner" style={{ marginBottom: '0.68rem' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', fontSize: '0.79rem' }}>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.48rem', color: 'var(--cs-primary-ink)', fontWeight: 700, minWidth: 0 }}>
                     <ChaoMascot state="loading" theme={theme} width={26} height={26} orbit={false} decorative />
@@ -2975,7 +2521,7 @@ export default function VoiceStudio() {
                   disabled={isCancelling}
                   className="btn-secondary"
                   style={{
-                    minHeight: '48px',
+                    minHeight: '46px',
                     padding: '0 1rem',
                     borderRadius: '12px',
                     background: 'var(--cs-error-surface)',
@@ -2995,8 +2541,8 @@ export default function VoiceStudio() {
                   disabled={isClearingCache || isJobRunning}
                   className="btn-secondary"
                   style={{
-                    minHeight: '48px',
-                    padding: '0 0.95rem',
+                    minHeight: '46px',
+                    padding: '0 0.92rem',
                     borderRadius: '12px',
                     borderColor: cacheClearedDone ? 'var(--cs-success)' : undefined,
                     color: cacheClearedDone ? 'var(--cs-success)' : undefined,
@@ -3017,12 +2563,12 @@ export default function VoiceStudio() {
               <button
                 type="button"
                 className={`btn-generate ${isJobRunning ? 'is-generating' : ''}`}
+                style={{ minHeight: '46px' }}
                 onClick={handleGenerate}
                 disabled={
                   isJobRunning ||
                   !text.trim() ||
-                  (!['dialogue', 'srt'].includes(scriptMode) && !isCreatingProfile && !selectedProfile) ||
-                  (isCreatingProfile && (!file || !voiceConsent))
+                  (!['dialogue', 'srt'].includes(scriptMode) && !selectedProfile)
                 }
               >
                 {isJobRunning ? (
@@ -3040,56 +2586,17 @@ export default function VoiceStudio() {
                     ? currentJob?.total_items > 1
                       ? `Đang xử lý (${currentJob.completed_items}/${currentJob.total_items})...`
                       : 'Đang tổng hợp giọng AI...'
-                    : isCreatingProfile && file && !voiceConsent
-                      ? 'Tích ô cam kết giọng mẫu ở Bước 01'
-                      : scriptMode === 'srt'
-                        ? `Lồng Tiếng Khớp .SRT (${srtCueCount || ''} câu)`
-                        : scriptMode === 'dialogue'
-                          ? `Kết xuất Hội Thoại (${scriptLinesCount || ''} câu)`
-                          : scriptMode === 'batch'
-                            ? `Kết xuất ${scriptLinesCount || ''} Câu Hàng Loạt`
-                            : 'Tạo Giọng Thoại AI'}
+                    : scriptMode === 'srt'
+                      ? `Lồng Tiếng Khớp .SRT (${srtCueCount || ''} câu)`
+                      : scriptMode === 'dialogue'
+                        ? `Kết xuất Hội Thoại (${scriptLinesCount || ''} câu)`
+                        : scriptMode === 'batch'
+                          ? `Kết xuất ${scriptLinesCount || ''} Câu Hàng Loạt`
+                          : 'Tạo Giọng Thoại AI'}
                 </span>
               </button>
             </div>
           </div>
-
-          {/* NGĂN THU GỌN: TINH CHỈNH GIỌNG & KHÔNG GIAN ÂM */}
-          <TuningPanel
-            renderDevice={renderDevice}
-            setRenderDevice={setRenderDevice}
-            presetId={presetId}
-            onApplyPreset={handleApplyPreset}
-            onMarkCustomPreset={() => setPresetId('custom')}
-            speed={speed}
-            setSpeed={setSpeed}
-            temperature={temperature}
-            setTemperature={setTemperature}
-            guidanceScale={guidanceScale}
-            setGuidanceScale={setGuidanceScale}
-            numSteps={numSteps}
-            setNumSteps={setNumSteps}
-            classTemperature={classTemperature}
-            setClassTemperature={setClassTemperature}
-            timbreMatch={timbreMatch}
-            setTimbreMatch={setTimbreMatch}
-            normalizeNumbers={normalizeNumbers}
-            setNormalizeNumbers={setNormalizeNumbers}
-            normalizeLufs={normalizeLufs}
-            setNormalizeLufs={setNormalizeLufs}
-            targetLufs={targetLufs}
-            setTargetLufs={setTargetLufs}
-            pauseScale={pauseScale}
-            setPauseScale={setPauseScale}
-            voiceFx={voiceFx}
-            setVoiceFx={setVoiceFx}
-            denoise={denoise}
-            setDenoise={setDenoise}
-            seedLocked={seedLocked}
-            setSeedLocked={setSeedLocked}
-            seedValue={seedValue}
-            setSeedValue={setSeedValue}
-          />
         </div>
 
         {/* ==================== CỘT PHẢI: 03 BẢN NGHE & KẾT QUẢ + NGĂN PHỔ KỸ THUẬT ==================== */}
@@ -3327,93 +2834,6 @@ export default function VoiceStudio() {
                 </div>
               </div>
 
-              {/* KHAY LƯU THẲNG RA SERVER NAS / Ổ ĐĨA MẠNG (NGOÀI SANDBOX TRÌNH DUYỆT) */}
-              {isLocalExportHost && showNasExporter && currentJob?.job_id && completedBatchCount > 0 && (
-                <div
-                  className="sub-drawer fade-in-result"
-                  style={{
-                    marginBottom: '0.72rem',
-                    padding: '0.68rem 0.82rem',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '0.48rem',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
-                    <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--cs-text)' }}>
-                      Lưu thẳng ra Server NAS hoặc Thư mục máy tính (WAV / MP3 + Phụ đề .SRT)
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowNasExporter(false)}
-                      style={{ background: 'transparent', border: 'none', color: 'var(--cs-text-muted)', cursor: 'pointer', display: 'flex' }}
-                      title="Đóng khay lưu NAS"
-                    >
-                      <X size={14} />
-                    </button>
-                  </div>
-
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
-                    <input
-                      type="text"
-                      value={nasTargetDir}
-                      onChange={(e) => {
-                        setNasTargetDir(e.target.value);
-                        setNasSaveResult(null);
-                      }}
-                      placeholder="VD: \\192.168.1.100\TenShare\DuAn_Voice hoặc Z:\Voice hoặc D:\Voice"
-                      className="control-input mono"
-                      style={{ flex: '1 1 175px', minWidth: 0, minHeight: '32px', padding: '0.32rem 0.6rem', fontSize: '0.75rem' }}
-                    />
-
-                    <button
-                      type="button"
-                      onClick={handlePickNasExportFolder}
-                      disabled={isPickingNasFolder || isSavingToNas}
-                      className="btn-secondary"
-                      style={{ minHeight: '32px', padding: '0.28rem 0.62rem', fontSize: '0.74rem' }}
-                      title="Mở cửa sổ Windows Explorer để chọn ổ cứng, ổ mạng Z:\ hoặc gõ \\IP_NAS\Share"
-                    >
-                      {isPickingNasFolder ? <Loader2 size={12} className="loader" /> : <FolderOpen size={12} />}
-                      <span>Chọn...</span>
-                    </button>
-
-                    <select
-                      value={nasAudioFormat}
-                      onChange={(e) => setNasAudioFormat(e.target.value)}
-                      className="control-select"
-                      style={{ width: '82px', minHeight: '32px', padding: '0.26rem 0.45rem', fontSize: '0.74rem' }}
-                    >
-                      <option value="wav">WAV</option>
-                      <option value="mp3">MP3</option>
-                    </select>
-
-                    <button
-                      type="button"
-                      onClick={() => handleSaveDirectlyToNasFolder(currentJob.job_id)}
-                      disabled={isSavingToNas}
-                      className="btn-generate"
-                      style={{ width: 'auto', minHeight: '32px', padding: '0 0.85rem', fontSize: '0.75rem' }}
-                    >
-                      {isSavingToNas ? <Loader2 size={13} className="loader" /> : <Save size={13} />}
-                      <span>{isSavingToNas ? 'Đang ghi NAS...' : 'Lưu ngay'}</span>
-                    </button>
-                  </div>
-
-                  {nasSaveResult && (
-                    <div style={{ fontSize: '0.74rem', color: 'var(--cs-success)', fontWeight: 600 }}>
-                      ✓ Đã lưu thẳng {nasSaveResult.saved_count} tệp vào: <span className="mono">{nasSaveResult.saved_dir}</span>
-                    </div>
-                  )}
-
-                  {nasSaveError && (
-                    <div style={{ fontSize: '0.74rem', color: 'var(--cs-danger)', whiteSpace: 'pre-line', lineHeight: 1.45 }}>
-                      {nasSaveError}
-                    </div>
-                  )}
-                </div>
-              )}
-
               {/* TRÌNH PHÁT FILE MASTER GHÉP TOÀN BỘ */}
               {currentJob?.job_id && currentJob?.master_audio_url && completedBatchCount > 0 && (
                 <div className="master-dialogue-banner">
@@ -3502,9 +2922,9 @@ export default function VoiceStudio() {
               <div
                 className="batch-scroll-list"
                 style={
-                  batchItemsView.length <= 8
+                  batchItemsView.length <= 3
                     ? { maxHeight: 'none', overflowY: 'visible', paddingRight: 0 }
-                    : undefined
+                    : { maxHeight: '340px' }
                 }
               >
                 {batchItemsView.map((item, idx) => (
@@ -3697,77 +3117,91 @@ export default function VoiceStudio() {
                       </div>
                     </div>
 
-                    {/* Tầng 2: Cụm nút Tải âm thanh, Phụ đề, 3 Biến thể & Lưu NAS trên một hàng riêng thoáng gọn */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
-                      <a
-                        href={
-                          activeTab === 'cloned' && currentDisplay.jobId
-                            ? buildApiUrl(
+                    {/* Tầng 2: Cụm nút Tải xuống (Trái) & Tiện ích phòng thu (Phải) cân đối trên 1 hàng gọn */}
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '0.28rem',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.26rem', flexWrap: 'wrap' }}>
+                        <a
+                          href={
+                            activeTab === 'cloned' && currentDisplay.jobId
+                              ? buildApiUrl(
+                                  typeof currentDisplay.itemIndex === 'number'
+                                    ? `/api/jobs/${currentDisplay.jobId}/items/${currentDisplay.itemIndex}/audio?format=wav&download=true`
+                                    : `/api/jobs/${currentDisplay.jobId}/master-audio?format=wav&download=true`
+                                )
+                              : currentDisplay.url
+                          }
+                          download={`${(currentDisplay.label || 'ChaoStudio').replace(/[^a-z0-9]/gi, '_')}.wav`}
+                          className="btn-secondary"
+                          style={{
+                            padding: '0.18rem 0.44rem',
+                            minHeight: '29px',
+                            fontSize: '0.71rem',
+                            borderColor: 'var(--cs-primary)',
+                            color: 'var(--cs-primary-ink)',
+                          }}
+                        >
+                          <Download size={12} />
+                          <span>WAV</span>
+                        </a>
+
+                        {activeTab === 'cloned' && currentDisplay.jobId && (
+                          <>
+                            <a
+                              href={buildApiUrl(
                                 typeof currentDisplay.itemIndex === 'number'
-                                  ? `/api/jobs/${currentDisplay.jobId}/items/${currentDisplay.itemIndex}/audio?format=wav&download=true`
-                                  : `/api/jobs/${currentDisplay.jobId}/master-audio?format=wav&download=true`
-                              )
-                            : currentDisplay.url
-                        }
-                        download={`${(currentDisplay.label || 'ChaoStudio').replace(/[^a-z0-9]/gi, '_')}.wav`}
-                        className="btn-secondary"
-                        style={{
-                          padding: '0.2rem 0.48rem',
-                          minHeight: '30px',
-                          fontSize: '0.72rem',
-                          borderColor: 'var(--cs-primary)',
-                          color: 'var(--cs-primary-ink)',
-                        }}
-                      >
-                        <Download size={12} />
-                        <span>Tải WAV</span>
-                      </a>
+                                  ? `/api/jobs/${currentDisplay.jobId}/items/${currentDisplay.itemIndex}/audio?format=mp3&download=true`
+                                  : `/api/jobs/${currentDisplay.jobId}/master-audio?format=mp3&download=true`
+                              )}
+                              className="btn-secondary"
+                              style={{ padding: '0.18rem 0.44rem', minHeight: '29px', fontSize: '0.71rem' }}
+                              title="Tải định dạng .MP3 gọn nhẹ gửi Zalo/Web"
+                            >
+                              <Download size={12} />
+                              <span>MP3</span>
+                            </a>
+
+                            <a
+                              href={buildApiUrl(`/api/jobs/${currentDisplay.jobId}/srt`)}
+                              className="btn-secondary"
+                              style={{ padding: '0.18rem 0.42rem', minHeight: '29px', fontSize: '0.71rem' }}
+                              title="Tải phụ đề .SRT chuẩn"
+                            >
+                              <FileText size={12} />
+                              <span>.SRT</span>
+                            </a>
+
+                            <a
+                              href={buildApiUrl(`/api/jobs/${currentDisplay.jobId}/srt?style=short`)}
+                              className="btn-secondary"
+                              style={{ padding: '0.18rem 0.42rem', minHeight: '29px', fontSize: '0.71rem' }}
+                              title="Tải phụ đề .SRT nhịp ngắn 3–5 từ cho TikTok / Shorts"
+                            >
+                              <FileText size={12} />
+                              <span>.SRT TikTok</span>
+                            </a>
+                          </>
+                        )}
+                      </div>
 
                       {activeTab === 'cloned' && currentDisplay.jobId && (
-                        <>
-                          <a
-                            href={buildApiUrl(
-                              typeof currentDisplay.itemIndex === 'number'
-                                ? `/api/jobs/${currentDisplay.jobId}/items/${currentDisplay.itemIndex}/audio?format=mp3&download=true`
-                                : `/api/jobs/${currentDisplay.jobId}/master-audio?format=mp3&download=true`
-                            )}
-                            className="btn-secondary"
-                            style={{ padding: '0.2rem 0.46rem', minHeight: '30px', fontSize: '0.72rem' }}
-                            title="Tải định dạng .MP3 gọn nhẹ gửi Zalo/Web"
-                          >
-                            <Download size={12} />
-                            <span>Tải MP3</span>
-                          </a>
-
-                          <a
-                            href={buildApiUrl(`/api/jobs/${currentDisplay.jobId}/srt`)}
-                            className="btn-secondary"
-                            style={{ padding: '0.2rem 0.44rem', minHeight: '30px', fontSize: '0.72rem' }}
-                            title="Tải phụ đề .SRT chuẩn"
-                          >
-                            <FileText size={12} />
-                            <span>.SRT</span>
-                          </a>
-
-                          <a
-                            href={buildApiUrl(`/api/jobs/${currentDisplay.jobId}/srt?style=short`)}
-                            className="btn-secondary"
-                            style={{ padding: '0.2rem 0.44rem', minHeight: '30px', fontSize: '0.72rem' }}
-                            title="Tải phụ đề .SRT nhịp ngắn 3–5 từ cho TikTok / Shorts"
-                          >
-                            <FileText size={12} />
-                            <span>.SRT TikTok</span>
-                          </a>
-
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.26rem', flexWrap: 'wrap' }}>
                           <button
                             type="button"
                             onClick={handleGenerateSingleThreeTakes}
                             disabled={isGeneratingSingleTakes || isJobRunning}
                             className="btn-secondary"
                             style={{
-                              padding: '0.2rem 0.46rem',
-                              minHeight: '30px',
-                              fontSize: '0.72rem',
+                              padding: '0.18rem 0.44rem',
+                              minHeight: '29px',
+                              fontSize: '0.71rem',
                               color: 'var(--cs-primary-ink)',
                               borderColor: 'var(--cs-primary)',
                             }}
@@ -3786,9 +3220,9 @@ export default function VoiceStudio() {
                               }}
                               className="btn-secondary"
                               style={{
-                                padding: '0.2rem 0.46rem',
-                                minHeight: '30px',
-                                fontSize: '0.72rem',
+                                padding: '0.18rem 0.44rem',
+                                minHeight: '29px',
+                                fontSize: '0.71rem',
                                 borderColor: showNasExporter ? 'var(--cs-primary)' : undefined,
                                 background: showNasExporter ? 'var(--cs-primary-soft)' : undefined,
                                 color: showNasExporter ? 'var(--cs-primary-ink)' : undefined,
@@ -3799,74 +3233,9 @@ export default function VoiceStudio() {
                               <span>Lưu NAS</span>
                             </button>
                           )}
-                        </>
+                        </div>
                       )}
                     </div>
-
-                    {isLocalExportHost && showNasExporter && !showBatchSection && currentDisplay.jobId && (
-                      <div
-                        className="sub-drawer fade-in-result"
-                        style={{
-                          padding: '0.68rem 0.82rem',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: '0.45rem',
-                        }}
-                      >
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
-                          <input
-                            type="text"
-                            value={nasTargetDir}
-                            onChange={(e) => {
-                              setNasTargetDir(e.target.value);
-                              setNasSaveResult(null);
-                            }}
-                            placeholder="VD: \\192.168.1.100\TenShare\DuAn_Voice hoặc Z:\Voice"
-                            className="control-input mono"
-                            style={{ flex: '1 1 165px', minWidth: 0, minHeight: '32px', padding: '0.32rem 0.6rem', fontSize: '0.75rem' }}
-                          />
-                          <button
-                            type="button"
-                            onClick={handlePickNasExportFolder}
-                            disabled={isPickingNasFolder || isSavingToNas}
-                            className="btn-secondary"
-                            style={{ minHeight: '32px', padding: '0.28rem 0.62rem', fontSize: '0.74rem' }}
-                          >
-                            {isPickingNasFolder ? <Loader2 size={12} className="loader" /> : <FolderOpen size={12} />}
-                            <span>Chọn...</span>
-                          </button>
-                          <select
-                            value={nasAudioFormat}
-                            onChange={(e) => setNasAudioFormat(e.target.value)}
-                            className="control-select"
-                            style={{ width: '82px', minHeight: '32px', padding: '0.26rem 0.45rem', fontSize: '0.74rem' }}
-                          >
-                            <option value="wav">WAV</option>
-                            <option value="mp3">MP3</option>
-                          </select>
-                          <button
-                            type="button"
-                            onClick={() => handleSaveDirectlyToNasFolder(currentDisplay.jobId)}
-                            disabled={isSavingToNas}
-                            className="btn-generate"
-                            style={{ width: 'auto', minHeight: '32px', padding: '0 0.85rem', fontSize: '0.75rem' }}
-                          >
-                            {isSavingToNas ? <Loader2 size={13} className="loader" /> : <Save size={13} />}
-                            <span>{isSavingToNas ? 'Đang ghi NAS...' : 'Lưu ngay'}</span>
-                          </button>
-                        </div>
-                        {nasSaveResult && (
-                          <div style={{ fontSize: '0.74rem', color: 'var(--cs-success)', fontWeight: 600 }}>
-                            ✓ Đã lưu thẳng {nasSaveResult.saved_count} tệp vào: <span className="mono">{nasSaveResult.saved_dir}</span>
-                          </div>
-                        )}
-                        {nasSaveError && (
-                          <div style={{ fontSize: '0.74rem', color: 'var(--cs-danger)', whiteSpace: 'pre-line', lineHeight: 1.45 }}>
-                            {nasSaveError}
-                          </div>
-                        )}
-                      </div>
-                    )}
 
                     <OceanAudioPlayer
                       src={currentDisplay.url}
@@ -3883,57 +3252,6 @@ export default function VoiceStudio() {
                       onProgress={(ratio) => setPlayProgress(ratio)}
                       onEnded={() => setPlayProgress(0)}
                     />
-
-                    {activeTab === 'cloned' && singleTakesSession?.takes?.length > 0 && (
-                      <div className="sub-drawer" style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <strong style={{ fontSize: '0.78rem', color: 'var(--cs-primary-ink)' }}>
-                            Đạo Diễn Chọn Take — Nghe & chốt biến thể hay nhất:
-                          </strong>
-                          <button
-                            type="button"
-                            onClick={() => setSingleTakesSession(null)}
-                            className="tag-pill"
-                            style={{ padding: '0.14rem 0.38rem' }}
-                          >
-                            <X size={12} />
-                          </button>
-                        </div>
-                        {singleTakesSession.takes.map((tk) => (
-                          <div
-                            key={tk.take_index}
-                            style={{
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              alignItems: 'center',
-                              flexWrap: 'wrap',
-                              gap: '0.45rem',
-                              padding: '0.42rem 0.62rem',
-                              borderRadius: '9px',
-                              background: 'var(--cs-card-bg)',
-                              border: '1px solid var(--cs-border)',
-                            }}
-                          >
-                            <div style={{ flex: '1 1 220px', minWidth: 0 }}>
-                              <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--cs-text)', marginBottom: '0.2rem' }}>
-                                {tk.label} ({tk.duration_sec}s)
-                              </div>
-                              <OceanAudioPlayer src={buildApiUrl(tk.audio_url)} compact />
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => handleApplySingleTake(tk.take_index)}
-                              disabled={applyingSingleTakeIdx >= 0}
-                              className="btn-generate"
-                              style={{ width: 'auto', minHeight: '32px', padding: '0 0.75rem', fontSize: '0.75rem' }}
-                            >
-                              {applyingSingleTakeIdx === tk.take_index ? <Loader2 size={12} className="loader" /> : <Check size={12} />}
-                              <span>Chốt bản này</span>
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
                   </div>
                 )}
 
@@ -4050,13 +3368,13 @@ export default function VoiceStudio() {
                     </div>
                   </div>
                 ) : (
-                  <div className="cs-mascot-empty-stage" style={{ minHeight: showBatchSection ? '210px' : '290px' }}>
-                    <div className="cs-mascot-halo">
+                  <div className="cs-mascot-empty-stage" style={{ minHeight: showBatchSection ? '195px' : '246px', padding: '1rem' }}>
+                    <div className="cs-mascot-halo" style={{ width: '146px', height: '146px' }}>
                       <ChaoMascot
                         state="speaking"
                         theme={theme}
-                        width={156}
-                        height={156}
+                        width={132}
+                        height={132}
                         loading="eager"
                         className="cs-mascot-float"
                       />
@@ -4067,11 +3385,11 @@ export default function VoiceStudio() {
                       <span>Chao đã sẵn sàng</span>
                     </span>
 
-                    <h3 style={{ fontSize: '1.22rem', fontWeight: 750, color: 'var(--cs-text)', letterSpacing: '-0.015em' }}>
+                    <h3 style={{ fontSize: '1.12rem', fontWeight: 750, color: 'var(--cs-text)', letterSpacing: '-0.015em' }}>
                       Một chút ý tưởng. Thật nhiều cảm xúc.
                     </h3>
-                    <p style={{ fontSize: '0.84rem', color: 'var(--cs-text-muted)', maxWidth: '410px', lineHeight: 1.6 }}>
-                      Chọn nhân vật ở <strong>Bước 01</strong>, nhập lời thoại hoặc bật tab <strong>Đa Vai / Khớp .SRT</strong> ở <strong>Bước 02</strong> rồi nhấn <strong>Tạo Giọng Thoại AI</strong>.
+                    <p style={{ fontSize: '0.81rem', color: 'var(--cs-text-muted)', maxWidth: '400px', lineHeight: 1.54 }}>
+                      Chọn nhân vật ở <strong>Bước 01</strong>, nhập lời thoại ở <strong>Bước 02</strong> rồi nhấn <strong>Tạo Giọng Thoại AI</strong>.
                     </p>
                   </div>
                 )}
@@ -4084,19 +3402,19 @@ export default function VoiceStudio() {
             <div
               style={{
                 display: 'flex',
-                alignItems: 'flex-start',
-                gap: '0.75rem',
-                padding: '1rem 1.15rem',
-                borderRadius: '16px',
+                alignItems: 'center',
+                gap: '0.68rem',
+                padding: '0.72rem 0.95rem',
+                borderRadius: '14px',
                 border: '1px solid var(--cs-border)',
                 background: 'linear-gradient(120deg, var(--cs-primary-soft), var(--cs-card-bg))',
               }}
             >
               <div
                 style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 10,
+                  width: 30,
+                  height: 30,
+                  borderRadius: 9,
                   display: 'grid',
                   placeItems: 'center',
                   background: 'var(--cs-card-bg)',
@@ -4104,20 +3422,917 @@ export default function VoiceStudio() {
                   flexShrink: 0,
                 }}
               >
-                <ChaoIcon name="info" width={18} decorative />
+                <ChaoIcon name="info" width={16} decorative />
               </div>
-              <div>
-                <strong style={{ display: 'block', fontSize: '0.86rem', color: 'var(--cs-text)', marginBottom: '0.2rem' }}>
-                  Để câu chuyện có nhịp thở tự nhiên
-                </strong>
-                <p style={{ fontSize: '0.79rem', color: 'var(--cs-text-muted)', lineHeight: 1.55 }}>
-                  Đặt dấu phẩy, dấu chấm rõ ràng và chèn thẻ <code>[nghỉ 0.5s]</code> hoặc <code>[thở dài]</code> ở chỗ chuyển cảm xúc để giọng đọc có hồn như diễn viên thật.
-                </p>
-              </div>
+              <p style={{ fontSize: '0.77rem', color: 'var(--cs-text-muted)', lineHeight: 1.48, margin: 0 }}>
+                <strong style={{ color: 'var(--cs-text)' }}>Mẹo:</strong> Chế độ <strong>Giống mẫu gốc nhất</strong> giữ nguyên bản 100% âm sắc & nhịp nhả chữ của người nói gốc. Mọi tiện ích phụ đều mở trong cửa sổ nổi gọn gàng.
+              </p>
             </div>
           )}
         </div>
       </div>
+
+      {/* =====================================================================
+          HỆ THỐNG CỬA SỔ NỔI (CENTERED OVERLAY POPUPS — 0PX ĐẨY LỆCH GIAO DIỆN)
+          ===================================================================== */}
+
+      {showTuningModal && (
+        <TuningPanel
+          isModal
+          onClose={() => setShowTuningModal(false)}
+          renderDevice={renderDevice}
+          setRenderDevice={setRenderDevice}
+          presetId={presetId}
+          onApplyPreset={handleApplyPreset}
+          onMarkCustomPreset={() => setPresetId('custom')}
+          speed={speed}
+          setSpeed={setSpeed}
+          temperature={temperature}
+          setTemperature={setTemperature}
+          guidanceScale={guidanceScale}
+          setGuidanceScale={setGuidanceScale}
+          numSteps={numSteps}
+          setNumSteps={setNumSteps}
+          classTemperature={classTemperature}
+          setClassTemperature={setClassTemperature}
+          timbreMatch={timbreMatch}
+          setTimbreMatch={setTimbreMatch}
+          normalizeNumbers={normalizeNumbers}
+          setNormalizeNumbers={setNormalizeNumbers}
+          normalizeLufs={normalizeLufs}
+          setNormalizeLufs={setNormalizeLufs}
+          targetLufs={targetLufs}
+          setTargetLufs={setTargetLufs}
+          pauseScale={pauseScale}
+          setPauseScale={setPauseScale}
+          voiceFx={voiceFx}
+          setVoiceFx={setVoiceFx}
+          denoise={denoise}
+          setDenoise={setDenoise}
+          seedLocked={seedLocked}
+          setSeedLocked={setSeedLocked}
+          seedValue={seedValue}
+          setSeedValue={setSeedValue}
+        />
+      )}
+
+      {showActingTagsModal &&
+        createPortal(
+          <div
+            className="cs-modal-backdrop centered"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowActingTagsModal(false);
+            }}
+          >
+            <div className="cs-popup-card" role="dialog" aria-modal="true">
+              <div className="cs-popup-header">
+                <div>
+                  <div className="cs-popup-title">
+                    <Sparkles size={17} style={{ color: 'var(--cs-primary-ink)' }} />
+                    <span>Chèn thẻ diễn xuất & Ngắt nhịp</span>
+                  </div>
+                  <p className="cs-popup-sub">
+                    Nhấn vào thẻ để chèn ngay tại vị trí con trỏ trong ô kịch bản của bạn.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="cs-popup-close"
+                  onClick={() => setShowActingTagsModal(false)}
+                  aria-label="Đóng bảng thẻ diễn xuất"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
+                {ACTING_TAGS.map((item) => (
+                  <button
+                    key={item.tag}
+                    type="button"
+                    className={`acting-chip ${item.isPause ? 'pause-chip' : ''}`}
+                    style={{ padding: '0.38rem 0.72rem', fontSize: '0.8rem' }}
+                    onClick={() => {
+                      handleInsertActingTag(item.tag);
+                      setShowActingTagsModal(false);
+                    }}
+                    title={item.tip}
+                  >
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div style={{ fontSize: '0.75rem', color: 'var(--cs-text-muted)', lineHeight: 1.5 }}>
+                Bạn cũng có thể tự gõ trực tiếp số giây nghỉ bất kỳ trong ngoặc vuông, ví dụ: <code>[nghỉ 0.8s]</code> hoặc <code>[nghỉ 1.5s]</code>.
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {showAudioTranscriber &&
+        createPortal(
+          <div
+            className="cs-modal-backdrop centered"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowAudioTranscriber(false);
+            }}
+          >
+            <div className="cs-popup-card wide" role="dialog" aria-modal="true">
+              <div className="cs-popup-header">
+                <div>
+                  <div className="cs-popup-title">
+                    <ChaoIcon name="audio-import" width={18} decorative />
+                    <span>Tách lời thoại từ File Audio / Video sang Kịch bản</span>
+                  </div>
+                  <p className="cs-popup-sub">
+                    Tự động tách từng câu thoại hoặc xuất mốc thời gian <code>.SRT</code> khớp khung hình CapCut để lồng sang giọng mới.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="cs-popup-close"
+                  onClick={() => setShowAudioTranscriber(false)}
+                  aria-label="Đóng cửa sổ tách lời"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <div className="segmented-tabs" style={{ flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className={`segmented-btn ${transcribeFormat === 'lines' ? 'active' : ''}`}
+                    onClick={() => handleSelectTranscribeFormat('lines')}
+                  >
+                    Từng dòng thoại
+                  </button>
+                  <button
+                    type="button"
+                    className={`segmented-btn ${transcribeFormat === 'srt' ? 'active' : ''}`}
+                    onClick={() => handleSelectTranscribeFormat('srt')}
+                  >
+                    Khớp giây CapCut (.SRT)
+                  </button>
+                  <button
+                    type="button"
+                    className={`segmented-btn ${transcribeFormat === 'merged' ? 'active' : ''}`}
+                    onClick={() => handleSelectTranscribeFormat('merged')}
+                  >
+                    Gộp 1 đoạn
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => transcribeAudioInputRef.current?.click()}
+                  disabled={isTranscribingAudio || isJobRunning}
+                  className="btn-generate"
+                  style={{ width: 'auto', minHeight: '38px', padding: '0 1rem', fontSize: '0.81rem' }}
+                >
+                  {isTranscribingAudio ? (
+                    <>
+                      <Loader2 size={14} className="loader" />
+                      <span>Đang nhận diện từng câu...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Upload size={14} />
+                      <span>{transcribedResult ? 'Chọn file khác' : 'Chọn Audio / Video (.MP3, .WAV, .MP4...)'}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <label
+                className="toggle-row"
+                style={{ justifyContent: 'flex-start', gap: '0.5rem', fontSize: '0.77rem' }}
+              >
+                <input
+                  type="checkbox"
+                  checked={isolateTranscribeVocals}
+                  onChange={(e) => setIsolateTranscribeVocals(e.target.checked)}
+                  style={{ width: '15px', height: '15px', accentColor: 'var(--cs-primary)' }}
+                />
+                <span>Lọc giảm nhạc nền có sẵn trong video gốc để bóc chữ chuẩn hơn</span>
+              </label>
+
+              {transcribedResult && !isTranscribingAudio && (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.5rem',
+                    flexWrap: 'wrap',
+                    padding: '0.55rem 0.78rem',
+                    borderRadius: '10px',
+                    background: 'var(--cs-success-surface)',
+                    border: '1px solid color-mix(in srgb, var(--cs-success) 38%, var(--cs-border))',
+                    fontSize: '0.78rem',
+                    color: 'var(--cs-success)',
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                    <Check size={14} />
+                    <span>
+                      Đã điền <strong>{transcribedResult.segment_count} câu thoại</strong> ({transcribedResult.duration_sec}s) vào ô kịch bản!
+                    </span>
+                  </span>
+                  <div style={{ display: 'flex', gap: '0.4rem' }}>
+                    <button
+                      type="button"
+                      onClick={handleDownloadExtractedSrt}
+                      className="btn-secondary"
+                      style={{ minHeight: '30px', fontSize: '0.74rem' }}
+                    >
+                      <Download size={12} />
+                      <span>Lưu .SRT</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowAudioTranscriber(false)}
+                      className="btn-secondary"
+                      style={{ minHeight: '30px', fontSize: '0.74rem' }}
+                    >
+                      Hoàn tất
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {transcribeError && (
+                <div style={{ fontSize: '0.78rem', color: 'var(--cs-error)' }}>{transcribeError}</div>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {showDraftsDrawer &&
+        createPortal(
+          <div
+            className="cs-modal-backdrop centered"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowDraftsDrawer(false);
+            }}
+          >
+            <div className="cs-popup-card wide" role="dialog" aria-modal="true">
+              <div className="cs-popup-header">
+                <div>
+                  <div className="cs-popup-title">
+                    <FolderOpen size={17} style={{ color: 'var(--cs-primary-ink)' }} />
+                    <span>Kho Bản Nháp Dự Án ({draftsList.length})</span>
+                  </div>
+                  <p className="cs-popup-sub">
+                    Lưu nhanh kịch bản đang biên tập kèm nhân vật & cấu hình giọng để mở làm tiếp bất cứ lúc nào.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="cs-popup-close"
+                  onClick={() => setShowDraftsDrawer(false)}
+                  aria-label="Đóng kho bản nháp"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                <input
+                  type="text"
+                  value={draftTitleInput}
+                  onChange={(e) => setDraftTitleInput(e.target.value)}
+                  placeholder="Đặt tên bản nháp (VD: Tập 5 Review Phim Cổ Trang)..."
+                  className="control-input"
+                  style={{ flex: '1 1 210px', minHeight: '38px', fontSize: '0.82rem' }}
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveCurrentDraft}
+                  disabled={savingDraft || !text.trim()}
+                  className="btn-generate"
+                  style={{ width: 'auto', minHeight: '38px', padding: '0 1rem', fontSize: '0.81rem' }}
+                >
+                  {savingDraft ? <Loader2 size={13} className="loader" /> : <Save size={13} />}
+                  <span>Lưu nháp hiện tại</span>
+                </button>
+              </div>
+
+              {draftsList.length === 0 ? (
+                <div className="sub-drawer" style={{ fontSize: '0.78rem', color: 'var(--cs-text-muted)' }}>
+                  Chưa có bản nháp nào được lưu. Nhập kịch bản ở ô chính rồi bấm &ldquo;Lưu nháp hiện tại&rdquo;.
+                </div>
+              ) : (
+                <div className="cs-scroll-stack" style={{ gap: '0.45rem', maxHeight: '320px' }}>
+                  {draftsList.map((dr) => (
+                    <div
+                      key={dr.id}
+                      style={{
+                        flexShrink: 0,
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: '0.45rem',
+                        padding: '0.52rem 0.72rem',
+                        borderRadius: '10px',
+                        background: 'var(--cs-well-bg)',
+                        border: '1px solid var(--cs-border)',
+                      }}
+                    >
+                      <div style={{ minWidth: 0, flex: '1 1 200px' }}>
+                        <strong style={{ fontSize: '0.82rem', color: 'var(--cs-text)', display: 'block' }}>
+                          {dr.title}
+                        </strong>
+                        <span style={{ fontSize: '0.72rem', color: 'var(--cs-text-muted)' }}>
+                          {dr.line_count} dòng • {dr.char_count} ký tự • {dr.updated_date_vn}
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', gap: '0.38rem' }}>
+                        <button
+                          type="button"
+                          onClick={() => handleLoadSavedDraft(dr)}
+                          className="btn-secondary"
+                          style={{ minHeight: '32px', padding: '0 0.65rem', fontSize: '0.75rem', borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
+                        >
+                          Mở lại
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSavedDraft(dr.id)}
+                          className="btn-secondary"
+                          style={{ minHeight: '32px', padding: '0 0.48rem', color: 'var(--cs-error)' }}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {showEpisodeDrawer &&
+        createPortal(
+          <div
+            className="cs-modal-backdrop centered"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowEpisodeDrawer(false);
+            }}
+          >
+            <div className="cs-popup-card wide" role="dialog" aria-modal="true">
+              <div className="cs-popup-header">
+                <div>
+                  <div className="cs-popup-title">
+                    <Layers size={17} style={{ color: 'var(--cs-primary-ink)' }} />
+                    <span>Hàng Đợi Kết Xuất Đa Tập ({episodeInputs.length} tập • Tự chạy nối tiếp)</span>
+                  </div>
+                  <p className="cs-popup-sub">
+                    Xếp hàng từ 2 đến 15 tập kịch bản chạy tự động và gom tải về 1 gói <code>.ZIP</code> phân thư mục từng tập.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="cs-popup-close"
+                  onClick={() => setShowEpisodeDrawer(false)}
+                  aria-label="Đóng hàng đợi đa tập"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.4rem', flexWrap: 'wrap' }}>
+                {text.trim() && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEpisodeInputs((prev) =>
+                        prev.map((ep, idx) => (idx === 0 ? { ...ep, text } : ep))
+                      )
+                    }
+                    className="tag-pill"
+                  >
+                    Chép ô kịch bản chính → Tập 1
+                  </button>
+                )}
+                {episodeInputs.length < 15 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEpisodeInputs((prev) => [
+                        ...prev,
+                        { title: `Tập ${prev.length + 1}`, text: '' },
+                      ])
+                    }
+                    className="tag-pill"
+                    style={{ color: 'var(--cs-primary-ink)', fontWeight: 700 }}
+                  >
+                    <Plus size={12} />
+                    <span>Thêm tập mới</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="cs-scroll-stack" style={{ gap: '0.52rem', maxHeight: '360px' }}>
+                {episodeInputs.map((ep, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      flexShrink: 0,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.36rem',
+                      padding: '0.58rem 0.72rem',
+                      borderRadius: '10px',
+                      background: 'var(--cs-well-bg)',
+                      border: '1px solid var(--cs-border)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
+                      <input
+                        type="text"
+                        value={ep.title}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setEpisodeInputs((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, title: val } : item))
+                          );
+                        }}
+                        placeholder={`Tên Tập ${idx + 1}...`}
+                        className="control-input"
+                        style={{ minHeight: '30px', padding: '0.18rem 0.55rem', fontSize: '0.78rem', fontWeight: 700, maxWidth: '240px', background: 'var(--cs-card-bg)' }}
+                      />
+                      {episodeInputs.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEpisodeInputs((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="tag-pill"
+                          style={{ padding: '0.14rem 0.4rem', color: 'var(--cs-error)' }}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      )}
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={ep.text}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setEpisodeInputs((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, text: val } : item))
+                        );
+                      }}
+                      placeholder={`Dán nội dung ${ep.title || `Tập ${idx + 1}`} (hỗ trợ cả văn bản thường, [Vai]: thoại hoặc .SRT)...`}
+                      className="control-textarea"
+                      style={{ minHeight: '58px', fontSize: '0.8rem', background: 'var(--cs-card-bg)' }}
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <button
+                  type="button"
+                  onClick={handleStartEpisodeQueue}
+                  disabled={isStartingEpisodes || episodeBatch?.status === 'running'}
+                  className="btn-generate"
+                  style={{ width: 'auto', minHeight: '40px', padding: '0 1.1rem', fontSize: '0.82rem' }}
+                >
+                  {isStartingEpisodes || episodeBatch?.status === 'running' ? (
+                    <Loader2 size={14} className="loader" />
+                  ) : (
+                    <PlayCircle size={15} />
+                  )}
+                  <span>
+                    {episodeBatch?.status === 'running'
+                      ? `Đang chạy ${episodeBatch.completed_episodes}/${episodeBatch.total_episodes} tập...`
+                      : 'Bắt đầu Chạy Hàng Đợi Đa Tập'}
+                  </span>
+                </button>
+
+                {episodeBatch?.batch_group_id && episodeBatch?.completed_episodes > 0 && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.38rem', flexWrap: 'wrap' }}>
+                    <a
+                      href={buildApiUrl(`/api/episodes/${episodeBatch.batch_group_id}/zip?format=wav`)}
+                      className="btn-secondary"
+                      style={{ minHeight: '34px', fontSize: '0.75rem', borderColor: 'var(--cs-primary)', color: 'var(--cs-primary-ink)' }}
+                    >
+                      <DownloadCloud size={13} />
+                      <span>Tải Trọn Bộ WAV (.ZIP)</span>
+                    </a>
+                    <a
+                      href={buildApiUrl(`/api/episodes/${episodeBatch.batch_group_id}/zip?format=mp3`)}
+                      className="btn-secondary"
+                      style={{ minHeight: '34px', fontSize: '0.75rem' }}
+                    >
+                      <DownloadCloud size={13} />
+                      <span>Trọn Bộ MP3</span>
+                    </a>
+                  </div>
+                )}
+              </div>
+
+              {episodeBatch?.episodes?.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.36rem' }}>
+                  {episodeBatch.episodes.map((ep) => (
+                    <button
+                      key={ep.job_id}
+                      type="button"
+                      onClick={() => {
+                        setShowEpisodeDrawer(false);
+                        handleSelectHistoryJob(ep.job_id);
+                      }}
+                      className="tag-pill"
+                      style={{
+                        fontSize: '0.73rem',
+                        background: ep.status === 'completed' ? 'var(--cs-success-surface)' : 'var(--cs-well-bg)',
+                        borderColor: ep.status === 'completed' ? 'var(--cs-success)' : 'var(--cs-border)',
+                        color: ep.status === 'completed' ? 'var(--cs-success)' : 'var(--cs-text)',
+                      }}
+                    >
+                      <span>
+                        {ep.status === 'completed' ? '✓ ' : ep.status === 'running' ? '⏳ ' : '• '}
+                        {ep.episode_title} ({ep.completed_items}/{ep.total_items})
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {(isPreviewingSpoken || spokenPreview) &&
+        createPortal(
+          <div
+            className="cs-modal-backdrop centered"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                setIsPreviewingSpoken(false);
+                setSpokenPreview(null);
+              }
+            }}
+          >
+            <div className="cs-popup-card wide" role="dialog" aria-modal="true">
+              <div className="cs-popup-header">
+                <div>
+                  <div className="cs-popup-title">
+                    <Eye size={17} style={{ color: 'var(--cs-primary-ink)' }} />
+                    <span>
+                      {spokenPreview
+                        ? `Xem trước văn bản phát âm (${spokenPreview.total_lines} câu)`
+                        : 'Đang phân tích cách đọc số & từ viết tắt...'}
+                    </span>
+                  </div>
+                  <p className="cs-popup-sub">
+                    {spokenPreview
+                      ? `Đã tự động chuẩn hóa ${spokenPreview.changed_count} câu có chứa số, ngày tháng, tiền tệ, số La Mã hoặc từ viết tắt.`
+                      : 'Hệ thống đang áp dụng Từ điển phát âm riêng và chuẩn hóa số Tiếng Việt.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="cs-popup-close"
+                  onClick={() => {
+                    setIsPreviewingSpoken(false);
+                    setSpokenPreview(null);
+                  }}
+                  aria-label="Đóng xem trước"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {!spokenPreview ? (
+                <div className="sub-drawer" style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', fontSize: '0.82rem' }}>
+                  <Loader2 size={15} className="loader" />
+                  <span>Đang tạo bản xem trước phát âm...</span>
+                </div>
+              ) : (
+                <div className="cs-scroll-stack" style={{ gap: '0.42rem', maxHeight: '360px' }}>
+                  {(spokenPreview.lines || []).map((ln) => (
+                    <div
+                      key={ln.index}
+                      style={{
+                        padding: '0.5rem 0.72rem',
+                        borderRadius: '9px',
+                        background: 'var(--cs-well-bg)',
+                        border: `1px solid ${ln.changed ? 'color-mix(in srgb, var(--cs-primary) 45%, var(--cs-border))' : 'var(--cs-border)'}`,
+                        fontSize: '0.8rem',
+                        lineHeight: 1.5,
+                      }}
+                    >
+                      <span className="mono" style={{ color: 'var(--cs-text-subtle)', marginRight: '0.45rem' }}>
+                        #{ln.index}
+                      </span>
+                      {ln.speaker && (
+                        <strong style={{ color: 'var(--cs-primary-ink)', marginRight: '0.4rem' }}>
+                          [{ln.speaker}]
+                        </strong>
+                      )}
+                      <span style={{ color: 'var(--cs-text)' }}>{ln.spoken}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {(isScanningText || scanReport) &&
+        createPortal(
+          <div
+            className="cs-modal-backdrop centered"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                setIsScanningText(false);
+                setScanReport(null);
+              }
+            }}
+          >
+            <div className="cs-popup-card" role="dialog" aria-modal="true">
+              <div className="cs-popup-header">
+                <div>
+                  <div className="cs-popup-title">
+                    <ShieldAlert size={17} style={{ color: 'var(--cs-primary-ink)' }} />
+                    <span>Kết quả Quét Từ Nhạy Cảm & An Toàn Nội Dung</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="cs-popup-close"
+                  onClick={() => {
+                    setIsScanningText(false);
+                    setScanReport(null);
+                  }}
+                  aria-label="Đóng kết quả quét"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {!scanReport ? (
+                <div className="sub-drawer" style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', fontSize: '0.82rem' }}>
+                  <Loader2 size={15} className="loader" />
+                  <span>Đang đối chiếu bộ lọc từ nhạy cảm & chống lừa đảo...</span>
+                </div>
+              ) : (
+                <>
+                  <div
+                    className="sub-drawer"
+                    style={{
+                      background: scanReport.anti_scam_blocked
+                        ? 'var(--cs-error-surface)'
+                        : scanReport.total_safe_word_hits > 0
+                          ? 'var(--cs-warning-surface)'
+                          : 'var(--cs-success-surface)',
+                      borderColor: scanReport.anti_scam_blocked
+                        ? 'var(--cs-error)'
+                        : scanReport.total_safe_word_hits > 0
+                          ? 'color-mix(in srgb, var(--cs-warning) 48%, var(--cs-border))'
+                          : 'color-mix(in srgb, var(--cs-success) 45%, var(--cs-border))',
+                      fontSize: '0.82rem',
+                      fontWeight: 650,
+                      color: scanReport.anti_scam_blocked
+                        ? 'var(--cs-error)'
+                        : scanReport.total_safe_word_hits > 0
+                          ? 'var(--cs-warning)'
+                          : 'var(--cs-success)',
+                    }}
+                  >
+                    {scanReport.anti_scam_blocked
+                      ? `⛔ Phát hiện dấu hiệu kịch bản Lừa đảo / Giả mạo (${scanReport.scam_matches.join(', ')})`
+                      : scanReport.total_safe_word_hits > 0
+                        ? `⚠ Phát hiện ${scanReport.total_safe_word_hits} từ nhạy cảm dễ bị bóp tương tác TikTok / YouTube / FB`
+                        : '✓ Kịch bản an toàn! Không phát hiện từ nhạy cảm nền tảng hay dấu hiệu lừa đảo.'}
+                  </div>
+
+                  {scanReport.safe_word_matches?.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.36rem' }}>
+                        {scanReport.safe_word_matches.map((m) => (
+                          <span
+                            key={`${m.group}-${m.term}`}
+                            className="tag-pill"
+                            style={{ cursor: 'default', background: 'var(--cs-well-bg)', fontSize: '0.75rem' }}
+                          >
+                            <strong style={{ color: 'var(--cs-warning)' }}>{m.term}</strong>
+                            <span>&rarr;</span>
+                            <strong style={{ color: 'var(--cs-success)' }}>{m.replacement}</strong>
+                            <span>({m.count})</span>
+                          </span>
+                        ))}
+                      </div>
+
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.45rem' }}>
+                        <button
+                          type="button"
+                          onClick={() => setScanReport(null)}
+                          className="btn-secondary"
+                        >
+                          Giữ nguyên
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (scanReport.suggested_clean_text) {
+                              setText(scanReport.suggested_clean_text);
+                            }
+                            setScanReport(null);
+                          }}
+                          className="btn-generate"
+                          style={{ width: 'auto', minHeight: '38px', padding: '0 1rem', fontSize: '0.8rem' }}
+                        >
+                          <Check size={14} />
+                          <span>Đổi sang từ nói giảm an toàn</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {isLocalExportHost &&
+        showNasExporter &&
+        (currentJob?.job_id || currentDisplay?.jobId) &&
+        createPortal(
+          <div
+            className="cs-modal-backdrop centered"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowNasExporter(false);
+            }}
+          >
+            <div className="cs-popup-card" role="dialog" aria-modal="true">
+              <div className="cs-popup-header">
+                <div>
+                  <div className="cs-popup-title">
+                    <FolderOpen size={17} style={{ color: 'var(--cs-primary-ink)' }} />
+                    <span>Lưu thẳng ra Server NAS hoặc Thư mục máy tính</span>
+                  </div>
+                  <p className="cs-popup-sub">
+                    Ghi trực tiếp toàn bộ file âm thanh (WAV / MP3) kèm phụ đề <code>.SRT</code> vào ổ cứng hoặc đường dẫn mạng <code>\\IP_NAS\Share</code>.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="cs-popup-close"
+                  onClick={() => setShowNasExporter(false)}
+                  aria-label="Đóng cửa sổ lưu NAS"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', alignItems: 'center' }}>
+                <input
+                  type="text"
+                  value={nasTargetDir}
+                  onChange={(e) => {
+                    setNasTargetDir(e.target.value);
+                    setNasSaveResult(null);
+                  }}
+                  placeholder="VD: \\192.168.1.100\TenShare\DuAn_Voice hoặc Z:\Voice hoặc D:\Voice"
+                  className="control-input mono"
+                  style={{ flex: '1 1 220px', minWidth: 0, fontSize: '0.78rem' }}
+                />
+                <button
+                  type="button"
+                  onClick={handlePickNasExportFolder}
+                  disabled={isPickingNasFolder || isSavingToNas}
+                  className="btn-secondary"
+                >
+                  {isPickingNasFolder ? <Loader2 size={14} className="loader" /> : <FolderOpen size={14} />}
+                  <span>Chọn...</span>
+                </button>
+                <select
+                  value={nasAudioFormat}
+                  onChange={(e) => setNasAudioFormat(e.target.value)}
+                  className="control-select"
+                  style={{ width: '92px' }}
+                >
+                  <option value="wav">WAV</option>
+                  <option value="mp3">MP3</option>
+                </select>
+              </div>
+
+              {nasSaveResult && (
+                <div style={{ fontSize: '0.78rem', color: 'var(--cs-success)', fontWeight: 650 }}>
+                  ✓ Đã lưu thẳng {nasSaveResult.saved_count} tệp vào: <span className="mono">{nasSaveResult.saved_dir}</span>
+                </div>
+              )}
+
+              {nasSaveError && (
+                <div style={{ fontSize: '0.78rem', color: 'var(--cs-error)', whiteSpace: 'pre-line', lineHeight: 1.45 }}>
+                  {nasSaveError}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.45rem' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowNasExporter(false)}
+                  className="btn-secondary"
+                >
+                  Đóng
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSaveDirectlyToNasFolder(currentDisplay?.jobId || currentJob?.job_id)}
+                  disabled={isSavingToNas}
+                  className="btn-generate"
+                  style={{ width: 'auto', minHeight: '38px', padding: '0 1.1rem', fontSize: '0.82rem' }}
+                >
+                  {isSavingToNas ? <Loader2 size={14} className="loader" /> : <Save size={14} />}
+                  <span>{isSavingToNas ? 'Đang ghi NAS...' : 'Lưu ngay'}</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {singleTakesSession?.takes?.length > 0 &&
+        createPortal(
+          <div
+            className="cs-modal-backdrop centered"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setSingleTakesSession(null);
+            }}
+          >
+            <div className="cs-popup-card" role="dialog" aria-modal="true">
+              <div className="cs-popup-header">
+                <div>
+                  <div className="cs-popup-title">
+                    <Sparkles size={17} style={{ color: 'var(--cs-primary-ink)' }} />
+                    <span>Đạo Diễn Chọn Take — Nghe & chốt biến thể ưng ý nhất</span>
+                  </div>
+                  <p className="cs-popup-sub">
+                    3 phương án nhấn nhá tự nhiên khác nhau trên cùng câu thoại vừa tạo.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="cs-popup-close"
+                  onClick={() => setSingleTakesSession(null)}
+                  aria-label="Đóng chọn Take"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                {singleTakesSession.takes.map((tk) => (
+                  <div
+                    key={tk.take_index}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: '0.5rem',
+                      padding: '0.55rem 0.72rem',
+                      borderRadius: '10px',
+                      background: 'var(--cs-well-bg)',
+                      border: '1px solid var(--cs-border)',
+                    }}
+                  >
+                    <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+                      <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--cs-text)', marginBottom: '0.25rem' }}>
+                        {tk.label} ({tk.duration_sec}s)
+                      </div>
+                      <OceanAudioPlayer src={buildApiUrl(tk.audio_url)} compact />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleApplySingleTake(tk.take_index)}
+                      disabled={applyingSingleTakeIdx >= 0}
+                      className="btn-generate"
+                      style={{ width: 'auto', minHeight: '36px', padding: '0 0.9rem', fontSize: '0.78rem' }}
+                    >
+                      {applyingSingleTakeIdx === tk.take_index ? <Loader2 size={13} className="loader" /> : <Check size={13} />}
+                      <span>Chốt bản này</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

@@ -82,47 +82,32 @@ export default function StudioHeader({
         : serverStatus.init_stage || 'Đang khởi động AI...';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', marginBottom: '1.15rem' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginBottom: '0.75rem' }}>
       <div
         style={{
           display: 'flex',
           justifyContent: 'space-between',
-          alignItems: 'flex-end',
+          alignItems: 'center',
           flexWrap: 'wrap',
-          gap: '0.8rem',
+          gap: '0.6rem',
         }}
       >
-        <div style={{ minWidth: 0 }}>
-          <div
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.45rem',
-              fontSize: '0.7rem',
-              fontWeight: 700,
-              letterSpacing: '0.1em',
-              textTransform: 'uppercase',
-              color: 'var(--cs-primary-ink)',
-              marginBottom: '0.25rem',
-            }}
-          >
-            <span style={{ width: 14, height: 1.5, background: 'currentColor', display: 'inline-block' }} />
-            <span>ChaoStudio • Voice Lab</span>
-          </div>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.65rem', flexWrap: 'wrap', minWidth: 0 }}>
           <h1
             style={{
-              fontSize: 'clamp(1.28rem, 2.2vw, 1.68rem)',
+              fontSize: 'clamp(1.12rem, 1.7vw, 1.32rem)',
               fontWeight: 750,
-              letterSpacing: '-0.025em',
+              letterSpacing: '-0.02em',
               color: 'var(--cs-text)',
               lineHeight: 1.25,
+              margin: 0,
             }}
           >
             Phòng thu giọng AI
           </h1>
-          <p style={{ fontSize: '0.84rem', color: 'var(--cs-text-muted)', marginTop: '0.2rem', lineHeight: 1.5 }}>
-            Nhân bản giọng nói Tiếng Việt • Hội thoại đa nhân vật • Khớp phụ đề .SRT
-          </p>
+          <span style={{ fontSize: '0.78rem', color: 'var(--cs-text-muted)' }}>
+            Nhân bản nguyên mẫu • Hội thoại đa vai • Khớp phụ đề .SRT
+          </span>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.48rem', maxWidth: '100%' }}>

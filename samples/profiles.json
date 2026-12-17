@@ -30,7 +30,7 @@
     "emotions": {
       "normal": "Hồ_Chí_Minh_normal.wav"
     },
-    "category": "",
+    "category": "historical",
     "transcripts": {
       "normal": "Hỡi đồng bào cả nước, tất cả mọi người đều sinh ra có quyền bình đẳng."
     }
@@ -42,7 +42,8 @@
     },
     "category": "female",
     "transcripts": {
-      "normal": "Nếu hai người muốn giúp dân thì phải nghe theo ý kiến ta, không phải cứ thể hiện sức mạnh với phép thuật là tốt."
+      "normal": "Nếu hai người muốn giúp dân thì phải nghe theo ý kiến ta, không phải cứ thể hiện sức mạnh với phép thuật là tốt.",
+      "gentle": "Muốn xin huynh một điều Đừng biến mình thành kẻ thù của người dân Biển vẫn là một phần của văn lang."
     },
     "emotion_labels": {
       "gentle": {
@@ -220,7 +221,7 @@
     "emotions": {
       "normal": "Kim_Quý_normal.wav"
     },
-    "category": "",
+    "category": "historical",
     "transcripts": {
       "normal": "Hồ Ly khơi dậy tham vọng của Vua Ân, Mộc Tinh mở đường rừng núi, Ngư Tinh dẫn lối sông nước."
     }
@@ -247,7 +248,7 @@
     "emotions": {
       "surprised": "Giọng_nữ_khỏe_surprised.wav"
     },
-    "category": "",
+    "category": "female",
     "transcripts": {
       "surprised": "Mọi người cố gắng lên! Chỉ cần ngăn bọn chúng lại, không cho bọn chúng tiếp tục đi đường lớn, chúng ta mới có cơ hội!"
     }
@@ -256,7 +257,7 @@
     "emotions": {
       "normal": "Ce_Thắm_normal.wav"
     },
-    "category": "",
+    "category": "female",
     "transcripts": {
       "normal": "Xin được hân hạnh chào mừng toàn thể quý vị đã đến với chương trình workshop Mầm Sống Khai Sinh ngày hôm nay."
     }
@@ -342,7 +343,9 @@
     "emotions": {
       "normal": "Adam_normal.wav"
     },
-    "transcripts": {},
+    "transcripts": {
+      "normal": "Từ nam tiêu lúc này, giống như một con thú hoang bị nhốt trong lòng, mắt đã hằn lên những tia máu đỏ ngầu. Dù bị thân hình vạm vỡ của ông chủ vương chắn trước mặt, anh vẫn điên cuồng muốn lao về phía trước."
+    },
     "category": "npc",
     "user_created": true,
     "consent_verified_at": 1797249543
@@ -355,5 +358,75 @@
     "category": "female",
     "user_created": true,
     "consent_verified_at": 1797251681
+  },
+  "Hà My - Mở Đầu & MC (Nữ Bắc)": {
+    "emotions": {
+      "normal": "Ha_My_Mo_Dau_MC_Nu_Bac_normal.wav"
+    },
+    "category": "narrator",
+    "transcripts": {
+      "normal": "Mấy bạn đã học được gì khi lớn lên từ gia đình khá giả hoặc gia đình kinh doanh?"
+    },
+    "consent_verified_at": 1797330412
+  },
+  "Gia Huy - Trẻ Năng Động (Nam Bắc)": {
+    "emotions": {
+      "normal": "Gia_Huy_Tre_Nang_Dong_Nam_Bac_normal.wav"
+    },
+    "category": "male",
+    "transcripts": {
+      "normal": "Hồi nhỏ tao rất thích để dành tiền ống heo, nhưng mẹ tao la tao, luôn nói tao nghĩ cách kiếm tiền đừng nghĩ cách tiết kiệm."
+    },
+    "consent_verified_at": 1797330412
+  },
+  "Phương Thảo - Kể Chuyện (Nữ Nam)": {
+    "emotions": {
+      "normal": "Phuong_Thao_Ke_Chuyen_Nu_Nam_normal.wav"
+    },
+    "category": "female",
+    "transcripts": {
+      "normal": "Mẹ tao làm giám đốc cho một công ty, về năm hai ngàn thì nó chiếm hầu hết thị trường bánh kẹo lúc đó. Mẹ tao mỗi ngày đều làm việc bù đầu, học ngôn ngữ mới, nhiều lần còn khóc vì công việc nhưng đổi lại lương cao."
+    },
+    "consent_verified_at": 1797330412
+  },
+  "Đức Mạnh - Quyết Đoán (Nam Bắc)": {
+    "emotions": {
+      "normal": "Duc_Manh_Quyet_Doan_Nam_Bac_normal.wav"
+    },
+    "category": "male",
+    "transcripts": {
+      "normal": "Không bao giờ có tư tưởng làm thuê, phải luôn có suy nghĩ làm chủ. Và đúng là giờ bố tao làm chủ hai doanh nghiệp."
+    },
+    "consent_verified_at": 1797330412
+  },
+  "Quốc Bảo - Chia Sẻ & Podcast (Nam Bắc)": {
+    "emotions": {
+      "normal": "Quoc_Bao_Chia_Se_Podcast_Nam_Bac_normal.wav"
+    },
+    "category": "narrator",
+    "transcripts": {
+      "normal": "Ra đường làm ăn giao thiệp thì cười nhiều lên. Kể cả kinh doanh hay làm thuê cũng vậy, phải xởi lởi nói chuyện, khéo miệng cười duyên thì người ta mới quý mình. Hai, kiểm soát tốt cảm xúc cá nhân."
+    },
+    "consent_verified_at": 1797330412
+  },
+  "Thanh Trúc - Tâm Sự Dịu Dàng (Nữ Nam)": {
+    "emotions": {
+      "normal": "Thanh_Truc_Tam_Su_Diu_Dang_Nu_Nam_normal.wav"
+    },
+    "category": "female",
+    "transcripts": {
+      "normal": "Mẹ tôi tính, một gói mì gói hai trăm đến ba trăm đồng, một gói thuốc lời tám trăm đến hai ngàn đồng, to hơn là một thùng bia sẽ lời được năm đến mười nghìn đồng."
+    },
+    "consent_verified_at": 1797330412
+  },
+  "Hải Đăng - Tự Sự Trầm Ấm (Nam Bắc)": {
+    "emotions": {
+      "normal": "Hai_Dang_Tu_Su_Tram_Am_Nam_Bac_normal.wav"
+    },
+    "category": "male",
+    "transcripts": {
+      "normal": "Bây giờ không còn khái niệm phá gia chi tử nữa đâu. Con nhà giàu bây giờ sẽ càng giàu và giỏi hơn thế hệ trước rất nhiều. Xưa bảy tám tuổi, nghe u chả hiểu gì, giờ càng lớn càng thấm từng lời cha mẹ dạy."
+    },
+    "consent_verified_at": 1797330412
   }
 }

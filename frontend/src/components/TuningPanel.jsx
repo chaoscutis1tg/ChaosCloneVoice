@@ -7,7 +7,8 @@
  * ============================================================================
  */
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ShieldCheck,
   Sparkles,
@@ -21,15 +22,29 @@ import {
   RefreshCw,
   Volume2,
   Radio,
+  X,
 } from 'lucide-react';
 import { ChaoIcon } from './brand';
 import { PAUSE_SCALE_OPTIONS, PLATFORM_LUFS_OPTIONS, VOICE_FX_OPTIONS } from '../services/api';
 
 const SMART_PRESETS = [
   {
+    id: 'similarity',
+    title: 'Giống mẫu gốc nhất',
+    sub: 'Nguyên bản 100% • Mặc định',
+    icon: Target,
+    temperature: 0.30,
+    guidanceScale: 2.50,
+    numSteps: 0,
+    classTemperature: 0.00,
+    timbreMatch: false,
+    normalizeNumbers: true,
+    denoise: true,
+  },
+  {
     id: 'natural',
-    title: 'Tự nhiên',
-    sub: 'Mượt mà • Mặc định',
+    title: 'Diễn cảm linh hoạt',
+    sub: 'Biến thiên ngữ điệu & hơi thở',
     icon: Sparkles,
     temperature: 0.42,
     guidanceScale: 2.15,
@@ -40,28 +55,15 @@ const SMART_PRESETS = [
     denoise: true,
   },
   {
-    id: 'similarity',
-    title: 'Bám sát mẫu',
-    sub: 'Giống giọng gốc nhất',
-    icon: Target,
-    temperature: 0.30,
-    guidanceScale: 2.65,
-    numSteps: 44,
-    classTemperature: 0.00,
-    timbreMatch: true,
-    normalizeNumbers: true,
-    denoise: true,
-  },
-  {
     id: 'studio',
     title: 'Phòng thu Pro',
-    sub: 'Độ nét & chi tiết cao',
+    sub: 'Độ nét cao • 52 bước giải mã',
     icon: Award,
-    temperature: 0.36,
-    guidanceScale: 2.35,
-    numSteps: 56,
-    classTemperature: 0.02,
-    timbreMatch: true,
+    temperature: 0.32,
+    guidanceScale: 2.45,
+    numSteps: 52,
+    classTemperature: 0.00,
+    timbreMatch: false,
     normalizeNumbers: true,
     denoise: true,
   },
@@ -101,44 +103,30 @@ export default function TuningPanel({
   setSeedLocked,
   seedValue,
   setSeedValue,
+  isModal = false,
+  onClose,
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
+  useEffect(() => {
+    if (!isModal) return undefined;
+    const onKey = (ev) => {
+      if (ev.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isModal, onClose]);
+
   const activePresetTitle =
     SMART_PRESETS.find((p) => p.id === presetId)?.title || 'Tùy chỉnh';
   const activeFxShort =
-    voiceFx === 'none' || !voiceFx
+    voiceFx === 'none' || !voiceFx || voiceFx === 'clean'
       ? 'Gốc'
       : VOICE_FX_OPTIONS.find((f) => f.id === voiceFx)?.label?.split('(')[0]?.trim() || 'Hiệu ứng';
 
-  return (
-    <div className="cs-collapsible">
-      <button
-        type="button"
-        className="cs-collapsible-trigger"
-        onClick={() => setIsOpen((v) => !v)}
-        aria-expanded={isOpen}
-      >
-        <div className="cs-collapsible-title">
-          <ChaoIcon name="sliders" width={18} style={{ color: 'var(--cs-primary-ink)' }} decorative />
-          <span>Tinh chỉnh Giọng & Không gian Âm</span>
-        </div>
-
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
-          <span className="cs-collapsible-summary">
-            {activePresetTitle} • {speed.toFixed(2)}x • {normalizeLufs ? `${targetLufs} LUFS` : activeFxShort}
-          </span>
-          {isOpen ? (
-            <ChevronUp size={16} style={{ color: 'var(--cs-text-muted)' }} />
-          ) : (
-            <ChevronDown size={16} style={{ color: 'var(--cs-text-muted)' }} />
-          )}
-        </div>
-      </button>
-
-      {isOpen && (
-        <div className="cs-collapsible-body" style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem', paddingTop: '0.85rem' }}>
+  const bodyContent = (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem', paddingTop: isModal ? 0 : '0.85rem' }}>
           {/* 3 Chế độ Chất lượng thông minh */}
           <div className="preset-grid">
             {SMART_PRESETS.map((preset) => {
@@ -482,8 +470,82 @@ export default function TuningPanel({
               </div>
             </div>
           )}
+    </div>
+  );
+
+  if (isModal) {
+    return createPortal(
+      <div
+        className="cs-modal-backdrop centered"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose?.();
+        }}
+      >
+        <div className="cs-popup-card wide" role="dialog" aria-modal="true">
+          <div className="cs-popup-header">
+            <div>
+              <div className="cs-popup-title">
+                <ChaoIcon name="sliders" width={18} style={{ color: 'var(--cs-primary-ink)' }} decorative />
+                <span>Tinh chỉnh Giọng & Không gian Âm</span>
+                <span className="readonly-badge" style={{ fontSize: '0.65rem', textTransform: 'none' }}>
+                  {activePresetTitle} • {speed.toFixed(2)}x
+                </span>
+              </div>
+              <p className="cs-popup-sub">
+                Điều chỉnh tốc độ đọc, chuẩn độ lớn LUFS nền tảng, không gian phòng thu và thông số nâng cao.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="cs-popup-close"
+              onClick={onClose}
+              aria-label="Đóng cửa sổ tinh chỉnh"
+            >
+              <X size={16} />
+            </button>
+          </div>
+          {bodyContent}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: '0.35rem', borderTop: '1px solid var(--cs-border)' }}>
+            <button
+              type="button"
+              onClick={onClose}
+              className="btn-generate"
+              style={{ width: 'auto', minHeight: '38px', padding: '0 1.2rem', fontSize: '0.83rem' }}
+            >
+              <span>Áp dụng & Đóng</span>
+            </button>
+          </div>
         </div>
-      )}
+      </div>,
+      document.body
+    );
+  }
+
+  return (
+    <div className="cs-collapsible">
+      <button
+        type="button"
+        className="cs-collapsible-trigger"
+        onClick={() => setIsOpen((v) => !v)}
+        aria-expanded={isOpen}
+      >
+        <div className="cs-collapsible-title">
+          <ChaoIcon name="sliders" width={18} style={{ color: 'var(--cs-primary-ink)' }} decorative />
+          <span>Tinh chỉnh Giọng & Không gian Âm</span>
+        </div>
+
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
+          <span className="cs-collapsible-summary">
+            {activePresetTitle} • {speed.toFixed(2)}x • {normalizeLufs ? `${targetLufs} LUFS` : activeFxShort}
+          </span>
+          {isOpen ? (
+            <ChevronUp size={16} style={{ color: 'var(--cs-text-muted)' }} />
+          ) : (
+            <ChevronDown size={16} style={{ color: 'var(--cs-text-muted)' }} />
+          )}
+        </div>
+      </button>
+      {isOpen && <div className="cs-collapsible-body">{bodyContent}</div>}
     </div>
   );
 }
