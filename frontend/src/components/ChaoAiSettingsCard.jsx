@@ -10,7 +10,6 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import {
-  Sparkles,
   KeyRound,
   Download,
   Trash2,
@@ -57,6 +56,7 @@ export default function ChaoAiSettingsCard({ isDesktopSinglePc = false, isLocked
   const [loading, setLoading] = useState(true);
 
   const [apiKeyInput, setApiKeyInput] = useState('');
+  const [editingKey, setEditingKey] = useState(false);
   const [clientTempInput, setClientTempInput] = useState(() => loadClientTempGeminiKey());
   const [savingCfg, setSavingCfg] = useState(false);
   const [testingKey, setTestingKey] = useState(false);
@@ -64,7 +64,6 @@ export default function ChaoAiSettingsCard({ isDesktopSinglePc = false, isLocked
   const [errorMsg, setErrorMsg] = useState('');
   const [showKeyGuide, setShowKeyGuide] = useState(false);
   const [deletingTier, setDeletingTier] = useState('');
-  const [discoveringModels, setDiscoveringModels] = useState(false);
 
   const fetchAiStatus = useCallback(async () => {
     try {
@@ -144,30 +143,59 @@ export default function ChaoAiSettingsCard({ isDesktopSinglePc = false, isLocked
 
   const handleSaveServerApiKey = async () => {
     const clean = apiKeyInput.trim();
-    if (!clean) {
-      setErrorMsg('Vui lòng dán Khóa Google API (bắt đầu bằng AIza...) vào ô nhập.');
+    if (!clean || savingCfg || testingKey) {
+      if (!clean) setErrorMsg('Vui lòng dán Khóa Google API (bắt đầu bằng AIza...) vào ô nhập.');
       return;
     }
-    await handleUpdateServerConfig(
-      { gemini_api_key: clean },
-      'Đã lưu bảo mật Khóa Google API trên hệ thống!'
-    );
-    setApiKeyInput('');
+    setSavingCfg(true);
+    setErrorMsg('');
+    setFeedbackMsg('');
+    try {
+      const saveRes = await apiFetch('/api/ai-director/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ gemini_api_key: clean }),
+      });
+      const savedStatus = await saveRes.json().catch(() => ({}));
+      if (!saveRes.ok) throw new Error(savedStatus.detail || 'Không thể lưu Khóa Google API.');
+      setAiStatus(savedStatus);
+      setApiKeyInput('');
+      setEditingKey(false);
+
+      // Tự động kiểm tra kết nối & quét danh sách mô hình thực tế ngay trong 1 lần bấm
+      const testRes = await apiFetch('/api/ai-director/test-key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ api_key: '' }),
+      });
+      const testData = await testRes.json().catch(() => ({}));
+      if (testRes.ok) {
+        if (testData.status) setAiStatus(testData.status);
+        setFeedbackMsg(testData.message || 'Đã lưu Khóa & kết nối Google API thành công!');
+      } else {
+        setFeedbackMsg('Đã lưu Khóa Google API (hãy kiểm tra lại mạng hoặc quyền API nếu chưa gọi được).');
+      }
+    } catch (err) {
+      setErrorMsg(err.message || 'Lỗi lưu Khóa Google API.');
+    } finally {
+      setSavingCfg(false);
+    }
   };
 
   const handleClearServerApiKey = async () => {
+    setEditingKey(false);
     await handleUpdateServerConfig({ gemini_api_key: '' }, 'Đã gỡ Khóa Google API khỏi máy chủ.');
   };
 
-  const handleSaveClientTempKey = async () => {
+  const handleSaveAndTestClientTempKey = async () => {
     const clean = saveClientTempGeminiKey(clientTempInput);
-    setFeedbackMsg(
-      clean
-        ? 'Đã lưu Khóa cá nhân tạm thời cho phiên trình duyệt này!'
-        : 'Đã xóa Khóa cá nhân tạm thời.'
-    );
-    setErrorMsg('');
-    await fetchAiStatus();
+    if (!clean) {
+      setFeedbackMsg('Đã xóa Khóa cá nhân tạm thời.');
+      setErrorMsg('');
+      await fetchAiStatus();
+      return;
+    }
+    await handleTestConnection();
   };
 
   const handleTestConnection = async () => {
@@ -187,40 +215,13 @@ export default function ChaoAiSettingsCard({ isDesktopSinglePc = false, isLocked
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || 'Kiểm tra kết nối thất bại.');
-      setFeedbackMsg(data.message || 'Kết nối Google API thành công!');
+      setFeedbackMsg(data.message || 'Kết nối & đồng bộ mô hình Google API thành công!');
       if (data.status) setAiStatus(data.status);
       else await fetchAiStatus();
     } catch (err) {
       setErrorMsg(err.message || 'Không thể kết nối với Khóa API này.');
     } finally {
       setTestingKey(false);
-    }
-  };
-
-  const handleDiscoverModels = async () => {
-    if (discoveringModels) return;
-    setDiscoveringModels(true);
-    setErrorMsg('');
-    setFeedbackMsg('');
-    try {
-      const candidate = aiStatus?.can_edit_server_config ? apiKeyInput.trim() : clientTempInput.trim();
-      const res = await apiFetch('/api/ai-director/discover-models', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ api_key: candidate }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.detail || 'Không thể quét danh sách mô hình từ Khóa API.');
-      if (data.status) setAiStatus(data.status);
-      else await fetchAiStatus();
-      const cnt = (data.text_models?.length || 0) + (data.tts_models?.length || 0);
-      setFeedbackMsg(
-        `Đã quét trực tiếp từ tài khoản Google: tìm thấy ${cnt} mô hình khả dụng (Khuyên dùng: ${data.best_text_model})!`
-      );
-    } catch (err) {
-      setErrorMsg(err.message || 'Không thể quét danh sách mô hình.');
-    } finally {
-      setDiscoveringModels(false);
     }
   };
 
@@ -476,114 +477,116 @@ export default function ChaoAiSettingsCard({ isDesktopSinglePc = false, isLocked
 
           {canEditServer ? (
             <>
-              {aiStatus?.has_server_api_key && (
+              {aiStatus?.has_server_api_key && !editingKey ? (
                 <div
                   style={{
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    gap: '0.5rem',
-                    padding: '0.45rem 0.6rem',
-                    borderRadius: '9px',
+                    flexWrap: 'wrap',
+                    gap: '0.45rem',
+                    padding: '0.46rem 0.6rem',
+                    borderRadius: '10px',
                     background: 'var(--cs-card-bg)',
                     border: '1px solid color-mix(in srgb, var(--cs-success) 40%, var(--cs-border))',
                     fontSize: '0.76rem',
                   }}
                 >
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-                    <ShieldCheck size={14} style={{ color: 'var(--cs-success)' }} />
+                    <ShieldCheck size={14} style={{ color: 'var(--cs-success)', flexShrink: 0 }} />
                     <span>
-                      Đã lưu Khóa bảo mật: <code className="mono">{aiStatus.masked_server_api_key}</code>
+                      Khóa đã lưu: <code className="mono">{aiStatus.masked_server_api_key}</code>
                     </span>
                   </span>
+
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                    <button
+                      type="button"
+                      disabled={isLockedByLicense || testingKey}
+                      onClick={handleTestConnection}
+                      className="btn-secondary"
+                      style={{ minHeight: '27px', padding: '0.1rem 0.52rem', fontSize: '0.71rem' }}
+                      title="Kiểm tra kết nối & tự động cập nhật danh sách Model mới nhất từ tài khoản Google"
+                    >
+                      <RefreshCw size={11} className={testingKey ? 'loader' : ''} />
+                      <span>{testingKey ? 'Đang kiểm tra...' : 'Đồng bộ & Kiểm tra'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isLockedByLicense || savingCfg}
+                      onClick={() => setEditingKey(true)}
+                      className="btn-secondary"
+                      style={{ minHeight: '27px', padding: '0.1rem 0.48rem', fontSize: '0.71rem' }}
+                    >
+                      <span>Đổi Khóa</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isLockedByLicense || savingCfg}
+                      onClick={handleClearServerApiKey}
+                      className="btn-secondary"
+                      style={{ minHeight: '27px', padding: '0.1rem 0.42rem', fontSize: '0.71rem' }}
+                      title="Gỡ Khóa khỏi máy"
+                    >
+                      <Trash2 size={11} />
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', gap: '0.38rem', flexWrap: 'wrap' }}>
+                  <input
+                    type="password"
+                    className="control-input"
+                    disabled={isLockedByLicense}
+                    value={apiKeyInput}
+                    onChange={(e) => setApiKeyInput(e.target.value)}
+                    placeholder="Dán Khóa Google API vào đây (AIza...)"
+                    style={{ flex: '1 1 190px', minHeight: '35px', background: 'var(--cs-card-bg)' }}
+                  />
                   <button
                     type="button"
-                    disabled={savingCfg || isLockedByLicense}
-                    onClick={handleClearServerApiKey}
-                    className="btn-secondary"
-                    style={{ minHeight: '26px', padding: '0.1rem 0.48rem', fontSize: '0.7rem' }}
+                    disabled={isLockedByLicense || savingCfg || !apiKeyInput.trim()}
+                    onClick={handleSaveServerApiKey}
+                    className="btn-generate"
+                    style={{ width: 'auto', minHeight: '35px', padding: '0 0.85rem', fontSize: '0.76rem' }}
                   >
-                    <Trash2 size={11} />
-                    <span>Gỡ Khóa</span>
+                    {savingCfg ? <Loader2 size={13} className="loader" /> : <KeyRound size={13} />}
+                    <span>Lưu & Kết nối</span>
                   </button>
+                  {aiStatus?.has_server_api_key && editingKey && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setApiKeyInput('');
+                        setEditingKey(false);
+                      }}
+                      className="btn-secondary"
+                      style={{ minHeight: '35px', padding: '0 0.65rem', fontSize: '0.74rem', background: 'var(--cs-card-bg)' }}
+                    >
+                      <span>Hủy</span>
+                    </button>
+                  )}
                 </div>
               )}
 
-              <div style={{ display: 'flex', gap: '0.38rem', flexWrap: 'wrap' }}>
-                <input
-                  type="password"
-                  className="control-input"
-                  disabled={isLockedByLicense}
-                  value={apiKeyInput}
-                  onChange={(e) => setApiKeyInput(e.target.value)}
-                  placeholder={
-                    aiStatus?.has_server_api_key
-                      ? 'Nhập Khóa mới nếu muốn thay đổi (AIza...)'
-                      : 'Dán Khóa Google API của bạn vào đây (AIza...)'
-                  }
-                  style={{ flex: '1 1 190px', minHeight: '36px', background: 'var(--cs-card-bg)' }}
-                />
-                <button
-                  type="button"
-                  disabled={isLockedByLicense || savingCfg || !apiKeyInput.trim()}
-                  onClick={handleSaveServerApiKey}
-                  className="btn-generate"
-                  style={{ width: 'auto', minHeight: '36px', padding: '0 0.8rem', fontSize: '0.77rem' }}
-                >
-                  {savingCfg ? <Loader2 size={13} className="loader" /> : <KeyRound size={13} />}
-                  <span>Lưu Khóa</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={isLockedByLicense || testingKey || (!apiKeyInput.trim() && !aiStatus?.has_server_api_key)}
-                  onClick={handleTestConnection}
-                  className="btn-secondary"
-                  style={{ minHeight: '36px', padding: '0 0.7rem', fontSize: '0.76rem', background: 'var(--cs-card-bg)' }}
-                >
-                  {testingKey ? <Loader2 size={13} className="loader" /> : <Sparkles size={13} />}
-                  <span>Kiểm tra</span>
-                </button>
-              </div>
-
-              {/* Bộ chọn Mô hình Đám mây (Tự động cập nhật danh sách thực tế từ tài khoản Google API Key) */}
+              {/* Bộ chọn Mô hình Đám mây gọn 2 ô (Kịch bản & Giọng Điện Ảnh) */}
               <div
                 style={{
-                  padding: '0.58rem 0.65rem',
+                  padding: '0.55rem 0.62rem',
                   borderRadius: '10px',
                   background: 'var(--cs-card-bg)',
                   border: '1px solid var(--cs-border)',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '0.48rem',
+                  gap: '0.44rem',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.35rem' }}>
-                  <span style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--cs-text)' }}>
-                    Lựa chọn Mô hình Google AI ({aiStatus?.has_discovered_models ? 'Đã đồng bộ theo Key' : 'Mặc định thông minh'})
-                  </span>
-                  <button
-                    type="button"
-                    disabled={
-                      isLockedByLicense ||
-                      discoveringModels ||
-                      (!apiKeyInput.trim() && !aiStatus?.has_server_api_key)
-                    }
-                    onClick={handleDiscoverModels}
-                    className="tag-pill"
-                    style={{ fontSize: '0.69rem', padding: '0.12rem 0.48rem', background: 'var(--cs-well-bg)' }}
-                    title="Quét danh sách toàn bộ Model thực tế đang mở trên tài khoản Google của bạn"
-                  >
-                    <RefreshCw size={11} className={discoveringModels ? 'loader' : ''} />
-                    <span>{discoveringModels ? 'Đang quét...' : 'Quét Model từ Key'}</span>
-                  </button>
-                </div>
-
                 <div>
-                  <label className="control-label" style={{ fontSize: '0.71rem', marginBottom: '0.18rem', display: 'block' }}>
-                    1. Mô hình Đạo diễn Kịch bản & Đề xuất
+                  <label className="control-label" style={{ fontSize: '0.71rem', marginBottom: '0.16rem', display: 'block' }}>
+                    1. Mô hình Kịch bản & Đề xuất
                     {aiStatus?.resolved_text_model ? (
                       <span style={{ color: 'var(--cs-success)', fontWeight: 700, marginLeft: 6 }}>
-                        • Đang kích hoạt: {aiStatus.resolved_text_model}
+                        • {aiStatus.resolved_text_model}
                       </span>
                     ) : null}
                   </label>
@@ -594,10 +597,10 @@ export default function ChaoAiSettingsCard({ isDesktopSinglePc = false, isLocked
                     onChange={(e) =>
                       handleUpdateServerConfig(
                         { gemini_text_model: e.target.value },
-                        `Đã đổi mô hình Đạo diễn sang: ${e.target.value === 'auto' ? 'Tự động tối ưu' : e.target.value}`
+                        `Đã chọn mô hình Kịch bản: ${e.target.value === 'auto' ? 'Tự động tối ưu' : e.target.value}`
                       )
                     }
-                    style={{ minHeight: '34px', fontSize: '0.76rem', background: 'var(--cs-well-bg)' }}
+                    style={{ minHeight: '33px', fontSize: '0.75rem', background: 'var(--cs-well-bg)' }}
                   >
                     {(aiStatus?.text_model_options || []).map((opt) => (
                       <option key={opt.id} value={opt.id}>
@@ -608,11 +611,11 @@ export default function ChaoAiSettingsCard({ isDesktopSinglePc = false, isLocked
                 </div>
 
                 <div>
-                  <label className="control-label" style={{ fontSize: '0.71rem', marginBottom: '0.18rem', display: 'block' }}>
-                    2. Mô hình Giọng Diễn Xuất Điện Ảnh (Audio TTS)
+                  <label className="control-label" style={{ fontSize: '0.71rem', marginBottom: '0.16rem', display: 'block' }}>
+                    2. Mô hình Giọng Điện Ảnh (Audio TTS)
                     {aiStatus?.resolved_tts_model ? (
                       <span style={{ color: 'var(--cs-primary-ink)', fontWeight: 700, marginLeft: 6 }}>
-                        • Đang kích hoạt: {aiStatus.resolved_tts_model}
+                        • {aiStatus.resolved_tts_model}
                       </span>
                     ) : null}
                   </label>
@@ -623,10 +626,10 @@ export default function ChaoAiSettingsCard({ isDesktopSinglePc = false, isLocked
                     onChange={(e) =>
                       handleUpdateServerConfig(
                         { gemini_tts_model: e.target.value },
-                        `Đã đổi mô hình Giọng Điện Ảnh sang: ${e.target.value === 'auto' ? 'Tự động mới nhất' : e.target.value}`
+                        `Đã chọn mô hình Giọng Điện Ảnh: ${e.target.value === 'auto' ? 'Tự động mới nhất' : e.target.value}`
                       )
                     }
-                    style={{ minHeight: '34px', fontSize: '0.76rem', background: 'var(--cs-well-bg)' }}
+                    style={{ minHeight: '33px', fontSize: '0.75rem', background: 'var(--cs-well-bg)' }}
                   >
                     {(aiStatus?.tts_model_options || []).map((opt) => (
                       <option key={opt.id} value={opt.id}>
@@ -717,20 +720,13 @@ export default function ChaoAiSettingsCard({ isDesktopSinglePc = false, isLocked
                     />
                     <button
                       type="button"
-                      onClick={handleSaveClientTempKey}
+                      disabled={testingKey}
+                      onClick={handleSaveAndTestClientTempKey}
                       className="btn-generate"
-                      style={{ width: 'auto', minHeight: '35px', padding: '0 0.75rem', fontSize: '0.76rem' }}
+                      style={{ width: 'auto', minHeight: '35px', padding: '0 0.85rem', fontSize: '0.76rem' }}
                     >
-                      <span>Lưu tạm</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={testingKey || !clientTempInput.trim()}
-                      onClick={handleTestConnection}
-                      className="btn-secondary"
-                      style={{ minHeight: '35px', padding: '0 0.65rem', fontSize: '0.75rem', background: 'var(--cs-card-bg)' }}
-                    >
-                      <span>Kiểm tra</span>
+                      {testingKey ? <Loader2 size={13} className="loader" /> : <KeyRound size={13} />}
+                      <span>{clientTempInput.trim() ? 'Lưu tạm & Kết nối' : 'Xóa Khóa tạm'}</span>
                     </button>
                   </div>
                 </>

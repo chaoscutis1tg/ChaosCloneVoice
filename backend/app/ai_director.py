@@ -30,6 +30,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import struct
 import threading
 import time
@@ -156,6 +157,37 @@ def _extract_json_block(raw_text: str) -> Optional[Dict]:
     return None
 
 
+def _parse_note_and_script(raw_out: str, script_json_key: str, default_note: str) -> Tuple[str, str]:
+    """Bóc tách siêu tốc định dạng văn bản thuần `GHI_CHU: ...` (hoặc tương thích ngược JSON nếu model trả JSON)."""
+    cleaned = (raw_out or "").strip()
+    if not cleaned:
+        return "", default_note
+
+    if cleaned.startswith("{") or cleaned.startswith("```json"):
+        parsed = _extract_json_block(cleaned)
+        if parsed and str(parsed.get(script_json_key) or "").strip():
+            return (
+                str(parsed[script_json_key]).strip(),
+                str(parsed.get("director_note") or default_note).strip(),
+            )
+
+    cleaned = re.sub(r"^```[a-zA-Z]*\s*", "", cleaned)
+    cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+    lines = cleaned.splitlines()
+    note = default_note
+    start_idx = 0
+    for i, ln in enumerate(lines[:3]):
+        m = re.match(r"^\s*(?:GHI_CHU|GHI CHÚ|NHẬN XÉT|NOTE)\s*[:：]\s*(.+)$", ln, flags=re.IGNORECASE)
+        if m:
+            note = m.group(1).strip()
+            start_idx = i + 1
+            break
+    while start_idx < len(lines) and (not lines[start_idx].strip() or lines[start_idx].strip() in ("---", "===")):
+        start_idx += 1
+    body = "\n".join(lines[start_idx:]).strip()
+    return (body or cleaned), note
+
+
 class ChaoAiDirectorManager:
     """Quản lý tập trung cấu hình Đạo diễn Cáo Chao, kết nối Google API và Bộ não Cục bộ Offline."""
 
@@ -216,6 +248,14 @@ class ChaoAiDirectorManager:
                 base["local_tier"] = "lite_1b"
             if base["preferred_provider"] not in ("auto", "google_api", "local_llm"):
                 base["preferred_provider"] = "auto"
+            if isinstance(base.get("discovered_text_models"), list) and base["discovered_text_models"]:
+                base["discovered_text_models"] = sorted(
+                    [m for m in base["discovered_text_models"] if isinstance(m, dict) and m.get("id")],
+                    key=lambda m: self._score_gemini_model_id(str(m["id"]), is_tts=False),
+                    reverse=True,
+                )
+                if "thinking" in str(base.get("resolved_text_model") or "").lower():
+                    base["resolved_text_model"] = base["discovered_text_models"][0]["id"]
             return base
 
     def _save_raw_config(self, cfg: Dict) -> Dict:
@@ -708,8 +748,11 @@ class ChaoAiDirectorManager:
 
     @staticmethod
     def _score_gemini_model_id(mid: str, is_tts: bool = False) -> Tuple[int, float, int]:
-        """Xếp hạng thông minh ưu tiên phiên bản mới nhất, ổn định và tốc độ cao (Flash -> Pro -> Lite)."""
+        """Xếp hạng thông minh ưu tiên mô hình Flash tốc độ cao (loại trừ các bản Thinking chậm gây timeout)."""
         low = (mid or "").strip().lower()
+        if "thinking" in low or "deep-research" in low:
+            return (-1, 0.0, 0)
+
         ver_match = re.search(r"gemini-(\d+)(?:\.(\d+))?", low)
         if ver_match:
             major = int(ver_match.group(1))
@@ -725,16 +768,28 @@ class ChaoAiDirectorManager:
             tier_rank = 3 if ("flash-tts" in low and "lite" not in low) else (2 if "flash" in low else 1)
         else:
             if low == "gemini-flash-latest":
-                tier_rank = 4
+                tier_rank = 5
             elif "flash" in low and "lite" not in low:
+                tier_rank = 5
+            elif "flash-lite" in low:
                 tier_rank = 4
             elif "pro" in low:
-                tier_rank = 3
-            elif "flash-lite" in low:
                 tier_rank = 2
             else:
                 tier_rank = 1
         return (tier_rank, ver_num, is_stable)
+
+    @staticmethod
+    def _build_fast_thinking_config(model_id: str) -> Optional[Dict]:
+        """Giới hạn suy luận ngầm (Chain-of-Thought) để phản hồi kịch bản dài chỉ trong 2–5 giây thay vì 50 giây."""
+        low = (model_id or "").strip().lower()
+        if "tts" in low or "thinking" in low:
+            return None
+        if "gemini-2.5-flash" in low or low in ("gemini-flash-latest", "gemini-flash-lite-latest"):
+            return {"thinkingBudget": 0}
+        if low.startswith("gemini-3") and "flash" in low:
+            return {"thinkingLevel": "LOW"}
+        return None
 
     def discover_google_models(
         self,
@@ -920,7 +975,7 @@ class ChaoAiDirectorManager:
                 ordered.append(fb)
         return ordered
 
-    def _call_google_gemini_rest(self, model_id: str, api_key: str, body_obj: Dict, timeout_sec: float = 48.0) -> Dict:
+    def _call_google_gemini_rest(self, model_id: str, api_key: str, body_obj: Dict, timeout_sec: float = 85.0) -> Dict:
         clean_key = (api_key or "").strip()
         if not clean_key:
             raise HTTPException(
@@ -948,6 +1003,12 @@ class ChaoAiDirectorManager:
                 pass
             code = int(http_err.code or 500)
             low_err = err_body.lower()
+            # Nếu mô hình chưa hỗ trợ tham số `thinkingConfig`, tự động gỡ bỏ và gọi lại tức thì
+            if code == 400 and "thinking" in low_err and isinstance(body_obj.get("generationConfig"), dict) and "thinkingConfig" in body_obj["generationConfig"]:
+                clean_body = json.loads(json.dumps(body_obj))
+                clean_body["generationConfig"].pop("thinkingConfig", None)
+                return self._call_google_gemini_rest(model_id=model_id, api_key=api_key, body_obj=clean_body, timeout_sec=timeout_sec)
+
             if code in (401, 403) or (code == 400 and ("api_key_invalid" in low_err or "api key not valid" in low_err)):
                 raise HTTPException(
                     status_code=401,
@@ -967,7 +1028,17 @@ class ChaoAiDirectorManager:
                 status_code=502,
                 detail=f"Kết nối đám mây Google tạm gián đoạn (Mã {code}). Vui lòng thử lại sau giây lát.",
             ) from http_err
+        except (TimeoutError, socket.timeout) as tm_err:
+            raise HTTPException(
+                status_code=504,
+                detail="Đám mây Google phản hồi quá thời gian chờ trên đoạn dài. Vui lòng thử lại hoặc chọn bản Flash Lite trong Cài đặt AI.",
+            ) from tm_err
         except urllib.error.URLError as net_err:
+            if isinstance(getattr(net_err, "reason", None), (TimeoutError, socket.timeout)):
+                raise HTTPException(
+                    status_code=504,
+                    detail="Kết nối tới Google API bị quá thời gian chờ. Hệ thống khuyến nghị thử lại hoặc dùng Bộ não Offline.",
+                ) from net_err
             raise HTTPException(
                 status_code=503,
                 detail="Không có kết nối Internet tới dịch vụ Google API. Bạn có thể chuyển sang Bộ não Cục bộ Offline để làm việc không cần mạng.",
@@ -996,9 +1067,17 @@ class ChaoAiDirectorManager:
         resp = None
         last_exc: Optional[HTTPException] = None
         for m_try in candidates_to_try[:5]:
+            ping_gen_cfg: Dict = {"maxOutputTokens": 128, "temperature": 0.1}
+            t_cfg = self._build_fast_thinking_config(m_try)
+            if t_cfg is not None:
+                ping_gen_cfg["thinkingConfig"] = t_cfg
+            ping_body = {
+                "contents": body["contents"],
+                "generationConfig": ping_gen_cfg,
+            }
             try:
                 t0 = time.time()
-                resp = self._call_google_gemini_rest(model_id=m_try, api_key=key_to_test, body_obj=body, timeout_sec=18.0)
+                resp = self._call_google_gemini_rest(model_id=m_try, api_key=key_to_test, body_obj=ping_body, timeout_sec=18.0)
                 if resp.get("candidates"):
                     working_model = m_try
                     break
@@ -1045,30 +1124,36 @@ class ChaoAiDirectorManager:
         api_key: str,
         expect_json: bool = False,
     ) -> str:
-        gen_cfg: Dict = {
-            "temperature": 0.42,
-            "maxOutputTokens": 8192,
-        }
-        if expect_json:
-            gen_cfg["responseMimeType"] = "application/json"
-
-        body = {
-            "systemInstruction": {"parts": [{"text": system_prompt}]},
-            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-            "generationConfig": gen_cfg,
-        }
         candidate_models = self._build_ordered_text_candidates(api_key)
         resp = None
         used_model = ""
-        for idx_m, m_try in enumerate(candidate_models[:5]):
+        last_exc: Optional[HTTPException] = None
+        for idx_m, m_try in enumerate(candidate_models[:4]):
+            gen_cfg: Dict = {
+                "temperature": 0.40,
+                "maxOutputTokens": 8192,
+            }
+            if expect_json:
+                gen_cfg["responseMimeType"] = "application/json"
+            think_cfg = self._build_fast_thinking_config(m_try)
+            if think_cfg is not None:
+                gen_cfg["thinkingConfig"] = think_cfg
+
+            body = {
+                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                "generationConfig": gen_cfg,
+            }
             try:
-                resp = self._call_google_gemini_rest(model_id=m_try, api_key=api_key, body_obj=body, timeout_sec=48.0)
+                resp = self._call_google_gemini_rest(model_id=m_try, api_key=api_key, body_obj=body, timeout_sec=85.0)
                 used_model = m_try
                 break
             except HTTPException as exc:
-                if exc.status_code == 404 and idx_m < min(4, len(candidate_models) - 1):
-                    # Nếu model lưu cũ bị ngừng hỗ trợ, quét lại danh sách thực tế ngay lập tức
-                    if idx_m == 0:
+                last_exc = exc
+                if exc.status_code == 401:
+                    raise
+                if exc.status_code in (404, 429, 502, 503, 504) and idx_m < min(3, len(candidate_models) - 1):
+                    if exc.status_code == 404 and idx_m == 0:
                         try:
                             fresh = self.discover_google_models(candidate_key=api_key)
                             for fm in (fresh.get("text_models") or []):
@@ -1078,6 +1163,9 @@ class ChaoAiDirectorManager:
                             pass
                     continue
                 raise
+
+        if not resp and last_exc:
+            raise last_exc
 
         if used_model:
             cfg = self._load_raw_config()
@@ -1164,14 +1252,18 @@ class ChaoAiDirectorManager:
         tts_candidates = self._build_ordered_tts_candidates(api_key)
         resp = None
         used_tts_model = ""
+        last_tts_exc: Optional[HTTPException] = None
         for idx_m, m_try in enumerate(tts_candidates[:5]):
             try:
-                resp = self._call_google_gemini_rest(model_id=m_try, api_key=api_key, body_obj=body, timeout_sec=55.0)
+                resp = self._call_google_gemini_rest(model_id=m_try, api_key=api_key, body_obj=body, timeout_sec=75.0)
                 used_tts_model = m_try
                 break
             except HTTPException as exc:
-                if exc.status_code == 404 and idx_m < min(4, len(tts_candidates) - 1):
-                    if idx_m == 0:
+                last_tts_exc = exc
+                if exc.status_code == 401:
+                    raise
+                if exc.status_code in (404, 429, 502, 503, 504) and idx_m < min(4, len(tts_candidates) - 1):
+                    if exc.status_code == 404 and idx_m == 0:
                         try:
                             fresh = self.discover_google_models(candidate_key=api_key)
                             for fm in (fresh.get("tts_models") or []):
@@ -1181,6 +1273,9 @@ class ChaoAiDirectorManager:
                             pass
                     continue
                 raise
+
+        if not resp and last_tts_exc:
+            raise last_tts_exc
 
         if used_tts_model:
             cfg = self._load_raw_config()
@@ -1294,12 +1389,12 @@ class ChaoAiDirectorManager:
                 detail="Bạn đang chọn Bộ não Cục bộ Offline nhưng chưa tải dữ liệu mô hình. Vui lòng mở Cài đặt -> bấm Tải Gói Nhẹ hoặc Gói Chuẩn.",
             )
 
-        # Chế độ 'auto': Ưu tiên Google API (nhanh & không tốn RAM), nếu mất mạng/không Key tự chuyển sang Local Offline
+        # Chế độ 'auto': Ưu tiên Google API (nhanh & không tốn RAM), nếu mất mạng/quá tải/timeout tự chuyển sang Local Offline
         if api_key:
             try:
                 return self._generate_with_google_text(system_prompt, user_prompt, api_key, expect_json=expect_json), "google_api"
             except HTTPException as exc:
-                if local_ok and exc.status_code in (429, 502, 503):
+                if local_ok and exc.status_code in (429, 502, 503, 504):
                     return self._generate_with_local_llm(system_prompt, user_prompt), "local_llm"
                 raise
         if local_ok:
@@ -1425,13 +1520,14 @@ class ChaoAiDirectorManager:
         sys_prompt = (
             "Bạn là Đạo Diễn Cáo Chao — đạo diễn lồng tiếng AI chuyên nghiệp của phòng thu ChaoStudio.\n"
             "Nhiệm vụ: Thổi hồn cảm xúc tự nhiên như diễn viên thật vào kịch bản mà KHÔNG làm sai lệch nội dung gốc.\n"
-            "QUY TẮC VÀNG:\n"
-            f"1. Chỉ được phép sử dụng đúng các thẻ diễn xuất hợp lệ sau (đặt ở vị trí ngắt hơi tự nhiên, tiết chế vừa đủ 1-3 thẻ mỗi đoạn, không lạm dụng dày đặc): {ALLOWED_ACTING_TAGS_DOC}.\n"
-            "2. Tuyệt đối KHÔNG tự bịa thẻ tiếng Anh hay thẻ ngoài danh sách trên.\n"
-            "3. Tinh chỉnh dấu phẩy `,`, dấu ba chấm `...` (khi ngập ngừng/lắng đọng), dấu chấm than `!` (khi nhấn mạnh) để dẫn dắt cao độ giọng đọc tự nhiên.\n"
+            "QUY TẮC:\n"
+            f"1. Chỉ dùng các thẻ diễn xuất hợp lệ sau (đặt ở chỗ ngắt hơi tự nhiên, tiết chế tinh tế, không nhồi nhét mọi câu): {ALLOWED_ACTING_TAGS_DOC}.\n"
+            "2. Tuyệt đối KHÔNG bịa thẻ tiếng Anh ngoài danh sách trên.\n"
+            "3. Tinh chỉnh dấu `,`, `...` (ngập ngừng/lắng đọng), `!` (nhấn mạnh) để dẫn cao độ giọng đọc tự nhiên.\n"
             f"4. {mode_rule}\n"
-            "5. Trả về đúng định dạng JSON hợp lệ gồm 2 trường: "
-            '`{"directed_script": "<toàn bộ kịch bản hoàn chỉnh>", "director_note": "<nhận xét ngắn gọn 1-2 câu của Cáo Chao về cách đặt cảm xúc>"}`.'
+            "5. Định dạng trả về văn bản thuần (KHÔNG bọc JSON, KHÔNG dùng markdown ```):\n"
+            "Dòng đầu tiên ghi: GHI_CHU: <1 câu ngắn nhận xét cách đặt cảm xúc>\n"
+            "Từ dòng thứ 2 trở đi: <toàn bộ kịch bản đã đạo diễn hoàn chỉnh>"
         )
 
         extra_req = f"\nYêu cầu riêng thêm từ người dùng: {custom_instruction.strip()}" if custom_instruction.strip() else ""
@@ -1441,16 +1537,14 @@ class ChaoAiDirectorManager:
             system_prompt=sys_prompt,
             user_prompt=usr_prompt,
             client_temp_key=client_temp_key,
-            expect_json=True,
+            expect_json=False,
         )
 
-        parsed = _extract_json_block(raw_out)
-        if parsed and str(parsed.get("directed_script") or "").strip():
-            final_script = str(parsed["directed_script"]).strip()
-            note = str(parsed.get("director_note") or "Cáo Chao đã phân tích tâm lý câu thoại, thêm nhịp lấy hơi và điểm nhấn cảm xúc tự nhiên.").strip()
-        else:
-            final_script = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", raw_out.strip()).strip()
-            note = "Cáo Chao đã tinh chỉnh nhịp thở và gắn thẻ diễn xuất cảm xúc cho kịch bản."
+        final_script, note = _parse_note_and_script(
+            raw_out,
+            script_json_key="directed_script",
+            default_note="Cáo Chao đã phân tích tâm lý câu thoại, thêm nhịp lấy hơi và điểm nhấn cảm xúc tự nhiên.",
+        )
 
         # Dự phòng đảm bảo đúng cú pháp Đa Vai nếu Local LLM nhỏ quên ngoặc vuông
         if is_dialogue and "[" not in final_script and profiles_map:
@@ -1502,7 +1596,9 @@ class ChaoAiDirectorManager:
             "(hoặc thực hiện chính xác yêu cầu sáng tạo/dịch thuật người dùng giao).\n"
             f"- {srt_clause}\n"
             f"- Có thể kết hợp tinh tế các thẻ diễn xuất hợp lệ nếu phù hợp cảm xúc: {ALLOWED_ACTING_TAGS_DOC}.\n"
-            '- Trả về JSON hợp lệ: `{"polished_script": "<nội dung kịch bản mới>", "director_note": "<tóm tắt ngắn 1 câu những gì Cáo Chao vừa biên tập>"}`.'
+            "- Định dạng trả về văn bản thuần (KHÔNG bọc JSON, KHÔNG dùng markdown ```):\n"
+            "Dòng đầu tiên ghi: GHI_CHU: <1 câu ngắn tóm tắt nội dung vừa biên tập>\n"
+            "Từ dòng thứ 2 trở đi: <nội dung kịch bản hoàn chỉnh>"
         )
 
         if custom_instruction.strip() and raw_text:
@@ -1516,15 +1612,13 @@ class ChaoAiDirectorManager:
             system_prompt=sys_prompt,
             user_prompt=usr_prompt,
             client_temp_key=client_temp_key,
-            expect_json=True,
+            expect_json=False,
         )
-        parsed = _extract_json_block(raw_out)
-        if parsed and str(parsed.get("polished_script") or "").strip():
-            final_script = str(parsed["polished_script"]).strip()
-            note = str(parsed.get("director_note") or "Cáo Chao đã biên tập lại câu chữ theo lối văn nói tự nhiên, dễ bắt cảm xúc.").strip()
-        else:
-            final_script = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", raw_out.strip()).strip()
-            note = "Cáo Chao đã hoàn tất biên tập lời thoại tự nhiên theo yêu cầu."
+        final_script, note = _parse_note_and_script(
+            raw_out,
+            script_json_key="polished_script",
+            default_note="Cáo Chao đã biên tập lại câu chữ theo lối văn nói tự nhiên, dễ bắt cảm xúc.",
+        )
 
         return {
             "task_type": "polish_spoken",

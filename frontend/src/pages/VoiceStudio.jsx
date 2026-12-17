@@ -2017,18 +2017,6 @@ export default function VoiceStudio() {
                   <span>Nhập File</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => setShowActingTagsModal(true)}
-                  disabled={isJobRunning}
-                  className="btn-secondary"
-                  style={{ padding: '0.16rem 0.46rem', minHeight: '29px', fontSize: '0.71rem' }}
-                  title="Mở bảng chèn thẻ diễn xuất & ngắt nghỉ ([nghỉ 0.5s], [thở dài], [cười]...) dạng cửa sổ nổi"
-                >
-                  <Sparkles size={12} style={{ color: 'var(--cs-primary-ink)' }} />
-                  <span>+ Diễn xuất</span>
-                </button>
-
                 <input
                   ref={scriptFileInputRef}
                   type="file"

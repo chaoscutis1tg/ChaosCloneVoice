@@ -1,15 +1,13 @@
 /**
  * ============================================================================
  * MODULE: components/ChaoDirectorBar.jsx
- * Thanh Trợ Lý "Đạo Diễn Cáo Chao AI" & Khung Đối Chiếu Đề Xuất Kịch Bản
- *   - Đại diện bởi linh vật Cáo Chao đeo tai nghe phòng thu chuyển đổi biểu cảm.
- *   - Hỗ trợ song song Trí tuệ Đám mây Google (API) & Bộ não Cục bộ Offline.
- *   - Cung cấp 4 công cụ: Đạo diễn cảm xúc tự động, Chuyển sang văn nói/Dịch SRT,
- *     Quét Từ điển phát âm & Từ nhạy cảm, và Đúc Bộ Mẫu Cảm Xúc Thật cho nhân vật.
+ * Thanh Trợ Lý "Đạo Diễn Cáo Chao AI" Tinh Gọn 1 Dòng (Single-Row Studio Strip)
+ *   - Thiết kế tối giản trên 1 hàng ngang duy nhất (~42px), dành trọn không gian cho ô Kịch bản.
+ *   - 2 nút chính 1-chạm (Thêm cảm xúc, Làm mượt) + Menu gọn "Tiện ích ▾" + Công tắc "Điện ảnh".
  * ============================================================================
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -24,9 +22,9 @@ import {
   Send,
   Settings as SettingsIcon,
   ChevronDown,
-  ChevronUp,
   Layers,
   AlertTriangle,
+  MessageSquarePlus,
 } from 'lucide-react';
 import { ChaoMascot } from './brand';
 import { apiFetch, EMOTION_OPTIONS } from '../services/api';
@@ -52,7 +50,7 @@ function renderHighlightedScriptPreview(rawText) {
           key={idx}
           style={{
             display: 'inline-block',
-            padding: '0.06rem 0.36rem',
+            padding: '0.05rem 0.34rem',
             margin: '0 0.08rem',
             borderRadius: '6px',
             background: 'color-mix(in srgb, var(--cs-primary) 18%, transparent)',
@@ -92,6 +90,9 @@ export default function ChaoDirectorBar({
   const navigate = useNavigate();
 
   const [busyTask, setBusyTask] = useState('');
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const moreMenuRef = useRef(null);
+
   const [showCustomPrompt, setShowCustomPrompt] = useState(false);
   const [customInstruction, setCustomInstruction] = useState('');
   const [proposal, setProposal] = useState(null);
@@ -100,7 +101,7 @@ export default function ChaoDirectorBar({
   const [savingPronDict, setSavingPronDict] = useState(false);
   const [pronSavedDone, setPronSavedDone] = useState(false);
 
-  // Hộp thoại Đúc Bộ Mẫu Cảm Xúc Thật 1-Chạm cho nhân vật
+  // Hộp thoại Đúc Bộ Mẫu Cảm Xúc Thật 1-Chạm
   const [showBakeModal, setShowBakeModal] = useState(false);
   const [bakeProfile, setBakeProfile] = useState('');
   const [bakeSelectedEmos, setBakeSelectedEmos] = useState(() =>
@@ -126,6 +127,24 @@ export default function ChaoDirectorBar({
         : profileKeys[0] || '';
 
   useEffect(() => {
+    if (!showMoreMenu) return undefined;
+    const onOutside = (ev) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(ev.target)) {
+        setShowMoreMenu(false);
+      }
+    };
+    const onEsc = (ev) => {
+      if (ev.key === 'Escape') setShowMoreMenu(false);
+    };
+    document.addEventListener('mousedown', onOutside);
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      window.removeEventListener('keydown', onEsc);
+    };
+  }, [showMoreMenu]);
+
+  useEffect(() => {
     if (!showBakeModal || isBakingBank) return undefined;
     const onEsc = (ev) => {
       if (ev.key === 'Escape') setShowBakeModal(false);
@@ -134,7 +153,6 @@ export default function ChaoDirectorBar({
     return () => window.removeEventListener('keydown', onEsc);
   }, [showBakeModal, isBakingBank]);
 
-  // Xác định biểu cảm sống động của Cáo Chao theo trạng thái công việc
   let mascotState = 'hero';
   if (busyTask || isBakingBank || loadingBakePrompts) {
     mascotState = 'thinking';
@@ -148,27 +166,28 @@ export default function ChaoDirectorBar({
     mascotState = 'quiet';
   }
 
-  const brainBadgeText =
+  const brainTooltip =
     activeBrain === 'google_api'
-      ? 'Đám mây Google'
+      ? 'Đạo Diễn Cáo Chao: Đang kết nối Đám mây Google (Bấm để mở Cài đặt AI)'
       : activeBrain === 'local_llm'
-        ? 'Cục bộ Offline'
-        : 'Chưa kết nối AI';
+        ? 'Đạo Diễn Cáo Chao: Đang chạy Bộ não Cục bộ Offline (Bấm để mở Cài đặt AI)'
+        : 'Đạo Diễn Cáo Chao: Chưa kết nối AI — Bấm để cài đặt';
 
   const handleRunTask = async (taskType) => {
     if (disabled || busyTask) return;
+    setShowMoreMenu(false);
     if (isLockedByLicense) {
       onNotice?.('Tính năng Đạo diễn Cáo Chao AI thuộc Gói VIP. Vui lòng liên hệ Admin để mở khóa.');
       return;
     }
     if (!isAiReady) {
       onNotice?.(
-        'Đạo diễn Cáo Chao chưa được kết nối trí tuệ AI. Hãy bấm nút "Cài đặt AI" bên phải để nhập Google API Key hoặc tải Bộ não Cục bộ Offline.'
+        'Đạo diễn Cáo Chao chưa kết nối AI. Hãy bấm vào biểu tượng Cáo Chao để nhập Google API Key hoặc tải Bộ não Offline.'
       );
       return;
     }
     if (!text.trim() && !(taskType === 'polish_spoken' && customInstruction.trim())) {
-      onNotice?.('Vui lòng nhập lời thoại kịch bản (hoặc gõ yêu cầu sáng tác cho Cáo Chao) trước khi thực hiện.');
+      onNotice?.('Vui lòng nhập kịch bản vào ô bên dưới trước khi thực hiện.');
       return;
     }
 
@@ -208,10 +227,7 @@ export default function ChaoDirectorBar({
 
   const handleApplyProposal = () => {
     if (!proposal?.suggested_text) return;
-    setUndoSnapshot({
-      text,
-      scriptMode,
-    });
+    setUndoSnapshot({ text, scriptMode });
     const nextScript = proposal.suggested_text;
     setText(nextScript);
     if (
@@ -228,9 +244,7 @@ export default function ChaoDirectorBar({
   const handleUndoProposal = () => {
     if (!undoSnapshot) return;
     setText(undoSnapshot.text);
-    if (undoSnapshot.scriptMode) {
-      setScriptMode(undoSnapshot.scriptMode);
-    }
+    if (undoSnapshot.scriptMode) setScriptMode(undoSnapshot.scriptMode);
     setUndoSnapshot(null);
     onSuccessNotice?.('Đã hoàn tác về kịch bản gốc.');
   };
@@ -258,7 +272,8 @@ export default function ChaoDirectorBar({
     }
   };
 
-  const handleOpenBakeModal = async () => {
+  const handleOpenBakeModal = () => {
+    setShowMoreMenu(false);
     if (isLockedByLicense) {
       onNotice?.('Tính năng Đúc Bộ Mẫu Cảm Xúc Thật thuộc Gói VIP.');
       return;
@@ -273,7 +288,6 @@ export default function ChaoDirectorBar({
     setBakeResult(null);
     setShowBakeModal(true);
 
-    // Khởi tạo sẵn bộ câu mồi mặc định, nếu AI sẵn sàng có thể bấm gợi ý theo tính cách nhân vật
     const initMap = {};
     BAKEABLE_EMOTIONS.forEach((em) => {
       const std = EMOTION_OPTIONS.find((x) => x.id === em.id);
@@ -343,118 +357,194 @@ export default function ChaoDirectorBar({
   return (
     <div
       style={{
-        marginBottom: '0.58rem',
-        borderRadius: '14px',
+        marginBottom: '0.48rem',
+        borderRadius: '11px',
         background:
-          'linear-gradient(135deg, color-mix(in srgb, var(--cs-primary-soft) 72%, var(--cs-card-bg)), var(--cs-card-bg))',
-        border: '1px solid color-mix(in srgb, var(--cs-primary) 34%, var(--cs-border))',
-        padding: '0.56rem 0.68rem',
+          'linear-gradient(135deg, color-mix(in srgb, var(--cs-primary-soft) 65%, var(--cs-card-bg)), var(--cs-card-bg))',
+        border: '1px solid color-mix(in srgb, var(--cs-primary) 30%, var(--cs-border))',
+        padding: '0.34rem 0.48rem',
         display: 'flex',
         flexDirection: 'column',
-        gap: '0.48rem',
+        gap: '0.38rem',
       }}
     >
-      {/* Hàng 1: Avatar Cáo Chao + Trạng thái Bộ Não + Công tắc Diễn xuất Điện ảnh + Cài đặt */}
+      {/* THANH 1 DÒNG DUY NHẤT GỌN THOÁNG */}
       <div
         style={{
           display: 'flex',
           alignItems: 'center',
-          justifyContent: 'space-between',
+          gap: '0.32rem',
           flexWrap: 'wrap',
-          gap: '0.45rem',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.52rem', minWidth: 0 }}>
-          <div
+        {/* Huy hiệu Linh vật Cáo Chao (Bấm mở nhanh Cài đặt AI) */}
+        <button
+          type="button"
+          onClick={() => navigate('/settings#chao-ai-director')}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.36rem',
+            padding: '0.12rem 0.45rem 0.12rem 0.18rem',
+            borderRadius: '999px',
+            background: 'var(--cs-card-bg)',
+            border: '1px solid color-mix(in srgb, var(--cs-primary) 38%, var(--cs-border))',
+            cursor: 'pointer',
+            flexShrink: 0,
+          }}
+          title={brainTooltip}
+        >
+          <ChaoMascot state={mascotState} theme={theme} width={26} height={26} loading="eager" />
+          <span style={{ fontSize: '0.74rem', fontWeight: 800, color: 'var(--cs-text)' }}>
+            Cáo Chao
+          </span>
+          <span
             style={{
-              position: 'relative',
-              width: '38px',
-              height: '38px',
-              borderRadius: '11px',
-              background: 'var(--cs-card-bg)',
-              border: '1.5px solid color-mix(in srgb, var(--cs-primary) 48%, var(--cs-border))',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              overflow: 'hidden',
+              width: 7,
+              height: 7,
+              borderRadius: '50%',
+              background: isAiReady ? 'var(--cs-success)' : 'var(--cs-text-subtle)',
               flexShrink: 0,
-              boxShadow: '0 3px 10px rgba(14, 165, 233, 0.14)',
             }}
-            title="Đạo Diễn Cáo Chao — Trợ lý biên tập cảm xúc & diễn xuất giọng nói"
+          />
+        </button>
+
+        {/* Nút chính 1: Thêm cảm xúc / Đạo diễn Đa Vai */}
+        <button
+          type="button"
+          disabled={disabled || Boolean(busyTask)}
+          onClick={() => handleRunTask('act_direct')}
+          className="btn-secondary"
+          style={{
+            minHeight: '29px',
+            padding: '0.14rem 0.54rem',
+            fontSize: '0.72rem',
+            fontWeight: 700,
+            borderRadius: '8px',
+            background: 'var(--cs-card-bg)',
+            borderColor: 'color-mix(in srgb, var(--cs-primary) 42%, var(--cs-border))',
+            color: 'var(--cs-primary-ink)',
+          }}
+          title="Tự thêm nhịp thở, thẻ diễn xuất [thở dài]/[nghẹn giọng] và phân vai cảm xúc"
+        >
+          {busyTask === 'act_direct' ? <Loader2 size={12} className="loader" /> : <Sparkles size={12} />}
+          <span>{scriptMode === 'dialogue' ? 'Phân vai & Cảm xúc' : 'Thêm cảm xúc'}</span>
+        </button>
+
+        {/* Nút chính 2: Làm mượt văn nói / Khớp SRT */}
+        <button
+          type="button"
+          disabled={disabled || Boolean(busyTask)}
+          onClick={() => handleRunTask('polish_spoken')}
+          className="btn-secondary"
+          style={{
+            minHeight: '29px',
+            padding: '0.14rem 0.52rem',
+            fontSize: '0.72rem',
+            borderRadius: '8px',
+            background: 'var(--cs-card-bg)',
+          }}
+          title="Chuyển văn viết sang lời thoại tự nhiên (giữ nguyên mốc giờ nếu là .SRT)"
+        >
+          {busyTask === 'polish_spoken' ? <Loader2 size={12} className="loader" /> : <BookOpen size={12} />}
+          <span>{scriptMode === 'srt' ? 'Mượt .SRT' : 'Làm mượt'}</span>
+        </button>
+
+        {/* Menu gọn chứa các tiện ích phụ để không bao giờ tràn dòng */}
+        <div ref={moreMenuRef} style={{ position: 'relative' }}>
+          <button
+            type="button"
+            disabled={disabled || Boolean(busyTask)}
+            onClick={() => setShowMoreMenu((v) => !v)}
+            className="btn-secondary"
+            style={{
+              minHeight: '29px',
+              padding: '0.14rem 0.48rem',
+              fontSize: '0.72rem',
+              borderRadius: '8px',
+              background: showMoreMenu || showCustomPrompt ? 'var(--cs-primary-soft)' : 'var(--cs-card-bg)',
+            }}
+            title="Mở thêm tiện ích của Đạo Diễn Cáo Chao"
           >
-            <ChaoMascot
-              state={mascotState}
-              theme={theme}
-              width={36}
-              height={36}
-              loading="eager"
-            />
-          </div>
+            {busyTask === 'scan_dict_and_safety' ? (
+              <Loader2 size={12} className="loader" />
+            ) : (
+              <ChevronDown size={12} />
+            )}
+            <span>Tiện ích AI</span>
+          </button>
 
-          <div style={{ minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.38rem', flexWrap: 'wrap' }}>
-              <span
-                style={{
-                  fontSize: '0.8rem',
-                  fontWeight: 800,
-                  color: 'var(--cs-text)',
-                  letterSpacing: '-0.01em',
+          {showMoreMenu && (
+            <div className="cs-dropdown-menu" style={{ minWidth: '235px', zIndex: 50 }}>
+              <button
+                type="button"
+                className="cs-dropdown-item"
+                disabled={!text.trim()}
+                onClick={() => handleRunTask('scan_dict_and_safety')}
+              >
+                <ShieldCheck size={14} style={{ color: 'var(--cs-primary-ink)', flexShrink: 0 }} />
+                <span>Quét phiên âm & Lách từ cấm</span>
+              </button>
+
+              <button
+                type="button"
+                className="cs-dropdown-item"
+                onClick={() => {
+                  setShowMoreMenu(false);
+                  setShowCustomPrompt((v) => !v);
                 }}
               >
-                Đạo Diễn Cáo Chao
-              </span>
+                <MessageSquarePlus size={14} style={{ color: 'var(--cs-primary-ink)', flexShrink: 0 }} />
+                <span>{showCustomPrompt ? 'Ẩn ô Giao việc riêng' : 'Giao việc riêng cho Cáo Chao...'}</span>
+              </button>
 
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.24rem',
-                  padding: '0.1rem 0.44rem',
-                  borderRadius: '999px',
-                  fontSize: '0.67rem',
-                  fontWeight: 700,
-                  background: isAiReady
-                    ? 'color-mix(in srgb, var(--cs-success) 15%, var(--cs-card-bg))'
-                    : 'var(--cs-well-bg)',
-                  color: isAiReady ? 'var(--cs-success)' : 'var(--cs-text-muted)',
-                  border: `1px solid ${
-                    isAiReady
-                      ? 'color-mix(in srgb, var(--cs-success) 38%, var(--cs-border))'
-                      : 'var(--cs-border)'
-                  }`,
+              <button
+                type="button"
+                className="cs-dropdown-item"
+                onClick={handleOpenBakeModal}
+              >
+                <Layers size={14} style={{ color: 'var(--cs-primary-ink)', flexShrink: 0 }} />
+                <span>Đúc Bộ mẫu cảm xúc nhân vật...</span>
+              </button>
+
+              <div className="cs-dropdown-divider" />
+
+              <button
+                type="button"
+                className="cs-dropdown-item"
+                onClick={() => {
+                  setShowMoreMenu(false);
+                  navigate('/settings#chao-ai-director');
                 }}
               >
-                <span
-                  style={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: '50%',
-                    background: isAiReady ? 'var(--cs-success)' : 'var(--cs-text-subtle)',
-                  }}
-                />
-                <span>{brainBadgeText}</span>
-              </span>
+                <SettingsIcon size={14} style={{ color: 'var(--cs-primary-ink)', flexShrink: 0 }} />
+                <span>Cài đặt Não AI & Chọn Model</span>
+              </button>
             </div>
-            <div
-              style={{
-                fontSize: '0.7rem',
-                color: 'var(--cs-text-muted)',
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-              }}
-            >
-              {busyTask
-                ? 'Cáo Chao đang đọc kịch bản và đặt điểm nhấn cảm xúc...'
-                : cinematicActing && canUseCinematic
-                  ? 'Đang bật Giọng Điện Ảnh: Diễn xuất giàu cảm xúc rồi phủ màu giọng nhân vật'
-                  : 'Tự thêm nhịp thở, thẻ diễn xuất, làm mượt văn nói & đúc mẫu cảm xúc thật'}
-            </div>
-          </div>
+          )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
-          {/* Công tắc Giọng Diễn Xuất Điện Ảnh (Google Flow Prosody + Character Timbre) */}
+        {/* Nhóm bên phải: Hoàn tác (khi có) + Công tắc gọn Giọng Điện Ảnh */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', marginLeft: 'auto' }}>
+          {undoSnapshot && (
+            <button
+              type="button"
+              onClick={handleUndoProposal}
+              disabled={disabled || Boolean(busyTask)}
+              className="btn-secondary"
+              style={{
+                minHeight: '28px',
+                padding: '0.12rem 0.46rem',
+                fontSize: '0.7rem',
+                borderRadius: '999px',
+              }}
+              title="Hoàn tác về kịch bản trước khi áp dụng AI"
+            >
+              <RotateCcw size={11} />
+              <span>Hoàn tác</span>
+            </button>
+          )}
+
           <button
             type="button"
             disabled={disabled}
@@ -465,7 +555,7 @@ export default function ChaoDirectorBar({
               }
               if (!canUseCinematic) {
                 onNotice?.(
-                  'Chế độ Diễn xuất Điện ảnh cần Khóa kết nối Google API. Hãy nhập Khóa miễn phí trong Cài đặt AI!'
+                  'Giọng Điện Ảnh cần Khóa Google API. Bấm vào biểu tượng Cáo Chao để nhập Khóa miễn phí!'
                 );
                 return;
               }
@@ -474,183 +564,33 @@ export default function ChaoDirectorBar({
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '0.32rem',
-              minHeight: '30px',
-              padding: '0.18rem 0.6rem',
+              gap: '0.28rem',
+              minHeight: '28px',
+              padding: '0.12rem 0.54rem',
               borderRadius: '999px',
-              fontSize: '0.72rem',
+              fontSize: '0.71rem',
               fontWeight: 700,
               cursor: disabled ? 'not-allowed' : 'pointer',
               background:
-                cinematicActing && canUseCinematic
-                  ? 'var(--cs-cta-gradient)'
-                  : 'var(--cs-card-bg)',
-              color: cinematicActing && canUseCinematic ? 'var(--cs-cta-text)' : 'var(--cs-text)',
+                cinematicActing && canUseCinematic ? 'var(--cs-cta-gradient)' : 'var(--cs-card-bg)',
+              color: cinematicActing && canUseCinematic ? 'var(--cs-cta-text)' : 'var(--cs-text-muted)',
               border: `1px solid ${
                 cinematicActing && canUseCinematic ? 'var(--cs-primary)' : 'var(--cs-border)'
               }`,
-              boxShadow:
-                cinematicActing && canUseCinematic
-                  ? 'var(--cs-cta-shadow)'
-                  : 'none',
-              transition: 'all 0.16s ease',
+              boxShadow: cinematicActing && canUseCinematic ? 'var(--cs-cta-shadow)' : 'none',
+              transition: 'all 0.15s ease',
             }}
-            title="Khi bật: Tạo ngữ điệu diễn xuất cảm xúc thật trên đám mây rồi phủ 100% màu giọng nhân vật đang chọn"
+            title="Bật để tạo ngữ điệu diễn xuất cảm xúc thật trên đám mây rồi phủ 100% màu giọng nhân vật đang chọn"
           >
-            <Film size={12} />
-            <span>Diễn xuất Điện ảnh: {cinematicActing && canUseCinematic ? 'BẬT' : 'TẮT'}</span>
-          </button>
-
-          {undoSnapshot && (
-            <button
-              type="button"
-              onClick={handleUndoProposal}
-              disabled={disabled || Boolean(busyTask)}
-              className="btn-secondary"
-              style={{
-                minHeight: '30px',
-                padding: '0.18rem 0.54rem',
-                fontSize: '0.71rem',
-                borderRadius: '999px',
-              }}
-              title="Khôi phục lại kịch bản trước khi áp dụng đề xuất của Cáo Chao"
-            >
-              <RotateCcw size={12} />
-              <span>Hoàn tác</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => navigate('/settings#chao-ai-director')}
-            className="btn-secondary"
-            style={{
-              minHeight: '30px',
-              padding: '0.18rem 0.54rem',
-              fontSize: '0.71rem',
-              borderRadius: '999px',
-              borderColor: !isAiReady ? 'var(--cs-primary)' : undefined,
-              color: !isAiReady ? 'var(--cs-primary-ink)' : undefined,
-            }}
-            title="Cấu hình Google API Key hoặc tải Bộ não Cục bộ Offline"
-          >
-            <SettingsIcon size={12} />
-            <span>{isAiReady ? 'Não AI' : 'Cài đặt AI'}</span>
+            <Film size={11} />
+            <span>Điện ảnh{cinematicActing && canUseCinematic ? ' • BẬT' : ''}</span>
           </button>
         </div>
       </div>
 
-      {/* Hàng 2: Các nút hành động 1 chạm của Đạo Diễn Cáo Chao */}
-      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.34rem' }}>
-        <button
-          type="button"
-          disabled={disabled || Boolean(busyTask)}
-          onClick={() => handleRunTask('act_direct')}
-          className="btn-secondary"
-          style={{
-            minHeight: '31px',
-            padding: '0.2rem 0.62rem',
-            fontSize: '0.73rem',
-            fontWeight: 700,
-            background: 'var(--cs-card-bg)',
-            borderColor: 'color-mix(in srgb, var(--cs-primary) 42%, var(--cs-border))',
-            color: 'var(--cs-primary-ink)',
-          }}
-          title="Tự động phân tích tâm lý câu thoại, thêm dấu ngắt hơi, chèn thẻ [thở dài]/[nghẹn giọng] và phân vai hội thoại"
-        >
-          {busyTask === 'act_direct' ? <Loader2 size={13} className="loader" /> : <Sparkles size={13} />}
-          <span>
-            {scriptMode === 'dialogue'
-              ? 'Đạo diễn Đa Vai & Cảm xúc'
-              : 'Tự thêm Cảm xúc & Nhịp thở'}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          disabled={disabled || Boolean(busyTask)}
-          onClick={() => handleRunTask('polish_spoken')}
-          className="btn-secondary"
-          style={{
-            minHeight: '31px',
-            padding: '0.2rem 0.58rem',
-            fontSize: '0.73rem',
-            background: 'var(--cs-card-bg)',
-          }}
-          title="Chuyển văn viết khô khan sang lời kể chuyện/thoại đời thường tự nhiên (giữ nguyên mốc giờ nếu là .SRT)"
-        >
-          {busyTask === 'polish_spoken' ? <Loader2 size={13} className="loader" /> : <BookOpen size={13} />}
-          <span>{scriptMode === 'srt' ? 'Làm mượt khớp giây .SRT' : 'Chuyển sang Văn nói'}</span>
-        </button>
-
-        <button
-          type="button"
-          disabled={disabled || Boolean(busyTask)}
-          onClick={() => handleRunTask('scan_dict_and_safety')}
-          className="btn-secondary"
-          style={{
-            minHeight: '31px',
-            padding: '0.2rem 0.58rem',
-            fontSize: '0.73rem',
-            background: 'var(--cs-card-bg)',
-          }}
-          title="Tự tìm từ tiếng Anh gợi ý phiên âm Tiếng Việt & viết lại mượt nghĩa các câu dính từ hạn chế TikTok/YouTube"
-        >
-          {busyTask === 'scan_dict_and_safety' ? (
-            <Loader2 size={13} className="loader" />
-          ) : (
-            <ShieldCheck size={13} />
-          )}
-          <span>Đề xuất Phiên âm & Lách từ cấm</span>
-        </button>
-
-        <button
-          type="button"
-          disabled={disabled || Boolean(busyTask)}
-          onClick={handleOpenBakeModal}
-          className="btn-secondary"
-          style={{
-            minHeight: '31px',
-            padding: '0.2rem 0.58rem',
-            fontSize: '0.73rem',
-            background: 'var(--cs-card-bg)',
-          }}
-          title="Đúc 1 chạm trọn bộ 6 file mẫu cảm xúc thật (.wav) lưu vào nhân vật để chạy Offline cũng giàu cảm xúc"
-        >
-          <Layers size={13} style={{ color: 'var(--cs-primary-ink)' }} />
-          <span>Đúc Bộ Mẫu Cảm Xúc</span>
-        </button>
-
-        <button
-          type="button"
-          disabled={disabled || Boolean(busyTask)}
-          onClick={() => setShowCustomPrompt((v) => !v)}
-          className="tag-pill"
-          style={{
-            minHeight: '31px',
-            padding: '0.18rem 0.55rem',
-            fontSize: '0.72rem',
-            background: showCustomPrompt ? 'var(--cs-primary-soft)' : 'var(--cs-card-bg)',
-            marginLeft: 'auto',
-          }}
-          title="Gõ yêu cầu biên tập, dịch thuật hoặc sáng tác riêng cho Đạo diễn Cáo Chao"
-        >
-          <span>Giao việc riêng</span>
-          {showCustomPrompt ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-        </button>
-      </div>
-
-      {/* Ô nhập lệnh tự do cho Đạo Diễn Cáo Chao */}
+      {/* Ô nhập lệnh tự do (chỉ mở khi chọn "Giao việc riêng") */}
       {showCustomPrompt && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.38rem',
-            flexWrap: 'wrap',
-            paddingTop: '0.12rem',
-          }}
-        >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.34rem' }}>
           <input
             type="text"
             className="control-input"
@@ -662,11 +602,11 @@ export default function ChaoDirectorBar({
                 handleRunTask('polish_spoken');
               }
             }}
-            placeholder="VD: Viết lại theo giọng review phim hồi hộp, dịch sang Tiếng Việt khớp khẩu hình, viết đoạn mở đầu..."
+            placeholder="Giao việc cho Cáo Chao (VD: Viết lại kịch tính hơn, dịch khớp giây SRT...)"
             style={{
-              flex: '1 1 240px',
-              minHeight: '34px',
-              fontSize: '0.79rem',
+              flex: 1,
+              minHeight: '32px',
+              fontSize: '0.77rem',
               background: 'var(--cs-card-bg)',
             }}
           />
@@ -675,41 +615,45 @@ export default function ChaoDirectorBar({
             disabled={disabled || Boolean(busyTask) || (!customInstruction.trim() && !text.trim())}
             onClick={() => handleRunTask('polish_spoken')}
             className="btn-generate"
-            style={{
-              width: 'auto',
-              minHeight: '34px',
-              padding: '0 0.8rem',
-              fontSize: '0.76rem',
-            }}
+            style={{ width: 'auto', minHeight: '32px', padding: '0 0.72rem', fontSize: '0.74rem' }}
           >
-            {busyTask ? <Loader2 size={13} className="loader" /> : <Send size={13} />}
-            <span>Nhờ Cáo Chao thực hiện</span>
+            {busyTask ? <Loader2 size={12} className="loader" /> : <Send size={12} />}
+            <span>Thực hiện</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowCustomPrompt(false)}
+            className="btn-secondary"
+            style={{ minHeight: '32px', padding: '0 0.45rem' }}
+            title="Thu gọn"
+          >
+            <X size={13} />
           </button>
         </div>
       )}
 
-      {/* Khung Xem Trước Đối Chiếu Đề Xuất Từ Cáo Chao (Bản Gốc vs Bản Đề Xuất) */}
+      {/* Khung Xem Trước Đối Chiếu Đề Xuất Từ Cáo Chao */}
       {proposal && (
         <div
           style={{
-            marginTop: '0.18rem',
-            padding: '0.68rem',
-            borderRadius: '12px',
+            marginTop: '0.12rem',
+            padding: '0.62rem',
+            borderRadius: '11px',
             background: 'var(--cs-card-bg)',
-            border: '1.5px solid color-mix(in srgb, var(--cs-primary) 50%, var(--cs-border))',
+            border: '1.5px solid color-mix(in srgb, var(--cs-primary) 48%, var(--cs-border))',
             display: 'flex',
             flexDirection: 'column',
-            gap: '0.55rem',
+            gap: '0.48rem',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.5rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <ChaoMascot state="success" theme={theme} width={42} height={42} />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+              <ChaoMascot state="success" theme={theme} width={36} height={36} />
               <div>
-                <div style={{ fontSize: '0.79rem', fontWeight: 800, color: 'var(--cs-primary-ink)' }}>
-                  Đề xuất từ Đạo Diễn Cáo Chao ({proposal.provider === 'google_api' ? 'Đám mây Google' : 'Cục bộ Offline'})
+                <div style={{ fontSize: '0.77rem', fontWeight: 800, color: 'var(--cs-primary-ink)' }}>
+                  Đề xuất từ Cáo Chao ({proposal.provider === 'google_api' ? 'Đám mây Google' : 'Cục bộ Offline'})
                 </div>
-                <div style={{ fontSize: '0.75rem', color: 'var(--cs-text-muted)' }}>
+                <div style={{ fontSize: '0.73rem', color: 'var(--cs-text-muted)' }}>
                   {proposal.director_note}
                 </div>
               </div>
@@ -718,84 +662,80 @@ export default function ChaoDirectorBar({
               type="button"
               onClick={() => setProposal(null)}
               className="btn-secondary"
-              style={{ minHeight: '26px', padding: '0.15rem 0.42rem' }}
-              title="Đóng bản đề xuất"
+              style={{ minHeight: '25px', padding: '0.1rem 0.38rem' }}
+              title="Đóng"
             >
               <X size={13} />
             </button>
           </div>
 
           {proposal.suggested_text && (
-            <div
-              className="responsive-2col"
-              style={{ gap: '0.5rem', alignItems: 'stretch' }}
-            >
+            <div className="responsive-2col" style={{ gap: '0.45rem', alignItems: 'stretch' }}>
               <div
                 style={{
-                  padding: '0.52rem 0.62rem',
-                  borderRadius: '10px',
+                  padding: '0.48rem 0.58rem',
+                  borderRadius: '9px',
                   background: 'var(--cs-well-bg)',
                   border: '1px solid var(--cs-border)',
-                  maxHeight: '185px',
+                  maxHeight: '175px',
                   overflowY: 'auto',
-                  fontSize: '0.79rem',
-                  lineHeight: 1.55,
+                  fontSize: '0.78rem',
+                  lineHeight: 1.52,
                   whiteSpace: 'pre-wrap',
                   color: 'var(--cs-text-muted)',
                 }}
               >
-                <div style={{ fontSize: '0.68rem', fontWeight: 700, textTransform: 'uppercase', marginBottom: '0.25rem' }}>
-                  Bản hiện tại
+                <div style={{ fontSize: '0.66rem', fontWeight: 700, textTransform: 'uppercase', marginBottom: '0.2rem' }}>
+                  Bản gốc
                 </div>
                 {proposal.original_text || '(Trống)'}
               </div>
 
               <div
                 style={{
-                  padding: '0.52rem 0.62rem',
-                  borderRadius: '10px',
+                  padding: '0.48rem 0.58rem',
+                  borderRadius: '9px',
                   background: 'color-mix(in srgb, var(--cs-primary-soft) 45%, var(--cs-card-bg))',
                   border: '1px solid color-mix(in srgb, var(--cs-primary) 38%, var(--cs-border))',
-                  maxHeight: '185px',
+                  maxHeight: '175px',
                   overflowY: 'auto',
-                  fontSize: '0.81rem',
-                  lineHeight: 1.58,
+                  fontSize: '0.8rem',
+                  lineHeight: 1.55,
                   whiteSpace: 'pre-wrap',
                   color: 'var(--cs-text)',
                 }}
               >
                 <div
                   style={{
-                    fontSize: '0.68rem',
+                    fontSize: '0.66rem',
                     fontWeight: 700,
                     textTransform: 'uppercase',
                     color: 'var(--cs-primary-ink)',
-                    marginBottom: '0.25rem',
+                    marginBottom: '0.2rem',
                   }}
                 >
-                  Bản Cáo Chao đề xuất
+                  Bản đề xuất
                 </div>
                 {renderHighlightedScriptPreview(proposal.suggested_text)}
               </div>
             </div>
           )}
 
-          {/* Bảng gợi ý thêm nhanh Từ điển phát âm (nếu có) */}
           {Array.isArray(proposal.dictionary_suggestions) && proposal.dictionary_suggestions.length > 0 && (
             <div
               style={{
-                padding: '0.52rem 0.62rem',
-                borderRadius: '10px',
+                padding: '0.48rem 0.58rem',
+                borderRadius: '9px',
                 background: 'var(--cs-well-bg)',
                 border: '1px solid var(--cs-border)',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '0.38rem',
+                gap: '0.35rem',
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--cs-text)' }}>
-                  Phát hiện {proposal.dictionary_suggestions.length} từ nước ngoài / viết tắt nên lưu vào Từ điển phát âm:
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.35rem' }}>
+                <span style={{ fontSize: '0.73rem', fontWeight: 700, color: 'var(--cs-text)' }}>
+                  Gợi ý {proposal.dictionary_suggestions.length} phiên âm Từ điển:
                 </span>
                 <button
                   type="button"
@@ -803,23 +743,19 @@ export default function ChaoDirectorBar({
                   onClick={handleQuickSavePronunciations}
                   className="btn-secondary"
                   style={{
-                    minHeight: '28px',
-                    padding: '0.15rem 0.6rem',
-                    fontSize: '0.72rem',
+                    minHeight: '26px',
+                    padding: '0.12rem 0.54rem',
+                    fontSize: '0.71rem',
                     borderColor: pronSavedDone ? 'var(--cs-success)' : 'var(--cs-primary)',
                     color: pronSavedDone ? 'var(--cs-success)' : 'var(--cs-primary-ink)',
                   }}
                 >
-                  {savingPronDict ? (
-                    <Loader2 size={12} className="loader" />
-                  ) : (
-                    <Check size={12} />
-                  )}
-                  <span>{pronSavedDone ? 'Đã lưu vào Từ điển!' : 'Lưu các từ đã chọn vào Từ điển'}</span>
+                  {savingPronDict ? <Loader2 size={11} className="loader" /> : <Check size={11} />}
+                  <span>{pronSavedDone ? 'Đã lưu!' : 'Lưu vào Từ điển'}</span>
                 </button>
               </div>
 
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.34rem' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem' }}>
                 {proposal.dictionary_suggestions.map((item) => {
                   const checked = Boolean(selectedPronTerms[item.term]);
                   return (
@@ -828,12 +764,12 @@ export default function ChaoDirectorBar({
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
-                        gap: '0.3rem',
-                        padding: '0.2rem 0.48rem',
-                        borderRadius: '8px',
+                        gap: '0.28rem',
+                        padding: '0.16rem 0.44rem',
+                        borderRadius: '7px',
                         background: 'var(--cs-card-bg)',
                         border: `1px solid ${checked ? 'var(--cs-primary)' : 'var(--cs-border)'}`,
-                        fontSize: '0.73rem',
+                        fontSize: '0.72rem',
                         cursor: 'pointer',
                       }}
                     >
@@ -859,30 +795,29 @@ export default function ChaoDirectorBar({
             </div>
           )}
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '0.42rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '0.38rem' }}>
             <button
               type="button"
               onClick={() => setProposal(null)}
               className="btn-secondary"
-              style={{ minHeight: '33px', padding: '0 0.75rem', fontSize: '0.76rem' }}
+              style={{ minHeight: '31px', padding: '0 0.68rem', fontSize: '0.74rem' }}
             >
-              <span>Giữ bản cũ</span>
+              <span>Bỏ qua</span>
             </button>
-
             <button
               type="button"
               onClick={handleApplyProposal}
               className="btn-generate"
-              style={{ width: 'auto', minHeight: '33px', padding: '0 0.95rem', fontSize: '0.77rem' }}
+              style={{ width: 'auto', minHeight: '31px', padding: '0 0.85rem', fontSize: '0.75rem' }}
             >
-              <Check size={14} />
-              <span>Áp dụng vào Kịch bản</span>
+              <Check size={13} />
+              <span>Áp dụng</span>
             </button>
           </div>
         </div>
       )}
 
-      {/* Modal Đúc Bộ Mẫu Cảm Xúc Thật 1-Chạm cho Nhân Vật */}
+      {/* Modal Đúc Bộ Mẫu Cảm Xúc Thật 1-Chạm */}
       {showBakeModal &&
         createPortal(
           <div
@@ -902,15 +837,15 @@ export default function ChaoDirectorBar({
                   <ChaoMascot
                     state={isBakingBank ? 'thinking' : bakeResult ? 'success' : 'hero'}
                     theme={theme}
-                    width={52}
-                    height={52}
+                    width={48}
+                    height={48}
                   />
                   <div>
                     <h3 className="cs-popup-title" style={{ margin: 0 }}>
                       Đúc Bộ Mẫu Cảm Xúc Thật Cho Nhân Vật
                     </h3>
-                    <p className="cs-popup-sub" style={{ margin: '0.16rem 0 0' }}>
-                      Dùng ngữ điệu Diễn xuất Điện ảnh phủ màu giọng nhân vật để tạo đủ bộ file .WAV cảm xúc dùng lâu dài cả khi Offline
+                    <p className="cs-popup-sub" style={{ margin: '0.14rem 0 0' }}>
+                      Tạo đủ bộ file .WAV cảm xúc thật phủ màu giọng nhân vật để dùng lâu dài cả khi Offline
                     </p>
                   </div>
                 </div>
@@ -927,10 +862,10 @@ export default function ChaoDirectorBar({
               </div>
 
               {!canUseCinematic && (
-                <div className="license-warning-callout" style={{ marginBottom: '0.75rem' }}>
+                <div className="license-warning-callout" style={{ marginBottom: '0.5rem' }}>
                   <AlertTriangle size={16} />
                   <span style={{ fontSize: '0.78rem' }}>
-                    Để đúc nguồn diễn xuất cảm xúc thật lần đầu cho nhân vật, bạn cần nhập Khóa Google API trong trang{' '}
+                    Cần kết nối Khóa Google API trong{' '}
                     <button
                       type="button"
                       onClick={() => {
@@ -948,15 +883,15 @@ export default function ChaoDirectorBar({
                       }}
                     >
                       Cài đặt AI
-                    </button>
-                    . Sau khi đúc xong, các mẫu .WAV này lưu vĩnh viễn trên máy để dùng 100% Offline!
+                    </button>{' '}
+                    để đúc lần đầu. Sau khi lưu, các mẫu .WAV hoạt động 100% Offline!
                   </span>
                 </div>
               )}
 
-              <div className="responsive-2col" style={{ gap: '0.6rem', marginBottom: '0.65rem' }}>
+              <div className="responsive-2col" style={{ gap: '0.55rem' }}>
                 <div>
-                  <label className="control-label">Nhân vật cần bổ sung cảm xúc</label>
+                  <label className="control-label">Nhân vật</label>
                   <select
                     className="control-select"
                     value={resolvedBakeProfile}
@@ -965,14 +900,14 @@ export default function ChaoDirectorBar({
                   >
                     {profileKeys.map((pk) => (
                       <option key={pk} value={pk}>
-                        {pk} ({Object.keys(profiles[pk]?.emotions || {}).length} sắc thái hiện có)
+                        {pk} ({Object.keys(profiles[pk]?.emotions || {}).length} sắc thái)
                       </option>
                     ))}
                   </select>
                 </div>
 
                 <div>
-                  <label className="control-label">Mô tả khí chất riêng (Tùy chọn)</label>
+                  <label className="control-label">Gợi ý khí chất (Tùy chọn)</label>
                   <div style={{ display: 'flex', gap: '0.35rem' }}>
                     <input
                       type="text"
@@ -980,36 +915,35 @@ export default function ChaoDirectorBar({
                       value={bakePersonaNote}
                       disabled={isBakingBank}
                       onChange={(e) => setBakePersonaNote(e.target.value)}
-                      placeholder="VD: Nữ MC truyền cảm, Tướng quân cổ trang..."
+                      placeholder="VD: Nữ MC truyền cảm, Tướng quân..."
                     />
                     <button
                       type="button"
                       disabled={isBakingBank || loadingBakePrompts || !isAiReady}
                       onClick={handleSuggestPersonaPrompts}
                       className="btn-secondary"
-                      style={{ whiteSpace: 'nowrap', padding: '0 0.65rem' }}
-                      title="Nhờ Cáo Chao tự viết 6 câu thoại mẫu hợp với tên và tính cách nhân vật này"
+                      style={{ whiteSpace: 'nowrap', padding: '0 0.6rem' }}
                     >
                       {loadingBakePrompts ? <Loader2 size={13} className="loader" /> : <Sparkles size={13} />}
-                      <span>Soạn câu mồi</span>
+                      <span>Soạn mẫu</span>
                     </button>
                   </div>
                 </div>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', marginBottom: '0.75rem' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '0.77rem', fontWeight: 700, color: 'var(--cs-text)' }}>
-                    Chọn các sắc thái muốn đúc & chỉnh câu thoại mẫu (6–9 giây/câu):
+                  <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--cs-text)' }}>
+                    Chọn sắc thái & câu thoại mẫu (6–9 giây/câu):
                   </span>
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.32rem', fontSize: '0.74rem', cursor: 'pointer' }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.73rem', cursor: 'pointer' }}>
                     <input
                       type="checkbox"
                       checked={bakeOverwrite}
                       disabled={isBakingBank}
                       onChange={(e) => setBakeOverwrite(e.target.checked)}
                     />
-                    <span>Ghi đè nếu trùng tên sắc thái cũ</span>
+                    <span>Ghi đè nếu trùng tên</span>
                   </label>
                 </div>
 
@@ -1019,16 +953,16 @@ export default function ChaoDirectorBar({
                     <div
                       key={em.id}
                       style={{
-                        padding: '0.48rem 0.6rem',
-                        borderRadius: '10px',
+                        padding: '0.42rem 0.55rem',
+                        borderRadius: '9px',
                         background: checked ? 'var(--cs-well-bg)' : 'transparent',
                         border: `1px solid ${checked ? 'var(--cs-primary)' : 'var(--cs-border)'}`,
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: '0.32rem',
+                        gap: '0.28rem',
                       }}
                     >
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer' }}>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.38rem', fontSize: '0.77rem', fontWeight: 700, cursor: 'pointer' }}>
                         <input
                           type="checkbox"
                           checked={checked}
@@ -1052,7 +986,7 @@ export default function ChaoDirectorBar({
                           onChange={(e) =>
                             setBakePrompts((prev) => ({ ...prev, [em.id]: e.target.value }))
                           }
-                          style={{ minHeight: '32px', fontSize: '0.77rem' }}
+                          style={{ minHeight: '31px', fontSize: '0.76rem' }}
                         />
                       )}
                     </div>
@@ -1061,7 +995,7 @@ export default function ChaoDirectorBar({
               </div>
 
               {bakeError && (
-                <div className="license-alert-error" style={{ marginBottom: '0.65rem' }}>
+                <div className="license-alert-error">
                   <AlertTriangle size={15} />
                   <span>{bakeError}</span>
                 </div>
@@ -1070,22 +1004,21 @@ export default function ChaoDirectorBar({
               {bakeResult && (
                 <div
                   style={{
-                    padding: '0.58rem 0.7rem',
-                    marginBottom: '0.65rem',
+                    padding: '0.54rem 0.68rem',
                     borderRadius: '10px',
                     background: 'var(--cs-success-surface)',
                     border: '1px solid color-mix(in srgb, var(--cs-success) 45%, var(--cs-border))',
-                    fontSize: '0.78rem',
+                    fontSize: '0.77rem',
                     color: 'var(--cs-text)',
                   }}
                 >
-                  <strong>Hoàn tất!</strong> Đã lưu {bakeResult.baked_count} mẫu cảm xúc thật vào nhân vật{' '}
+                  <strong>Hoàn tất!</strong> Đã lưu {bakeResult.baked_count} sắc thái thật vào{' '}
                   <strong>{bakeResult.profile_name}</strong>:{' '}
-                  {(bakeResult.items || []).map((it) => it.label).join(', ')}. Từ giờ bạn có thể chọn ngay trong ô Sắc thái kể cả khi chạy Offline!
+                  {(bakeResult.items || []).map((it) => it.label).join(', ')}.
                 </div>
               )}
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.45rem' }}>
                 <button
                   type="button"
                   disabled={isBakingBank}
@@ -1099,13 +1032,13 @@ export default function ChaoDirectorBar({
                   disabled={isBakingBank || !canUseCinematic || bakeSelectedEmos.length === 0}
                   onClick={handleExecuteBakeBank}
                   className="btn-generate"
-                  style={{ width: 'auto', padding: '0 1.1rem' }}
+                  style={{ width: 'auto', padding: '0 1rem' }}
                 >
                   {isBakingBank ? <Loader2 size={15} className="loader" /> : <Sparkles size={15} />}
                   <span>
                     {isBakingBank
-                      ? `Cáo Chao đang diễn xuất & đúc ${bakeSelectedEmos.length} sắc thái...`
-                      : `Đúc & Lưu ${bakeSelectedEmos.length} Sắc Thái Thật`}
+                      ? `Đang đúc ${bakeSelectedEmos.length} sắc thái...`
+                      : `Đúc & Lưu ${bakeSelectedEmos.length} Sắc Thái`}
                   </span>
                 </button>
               </div>
