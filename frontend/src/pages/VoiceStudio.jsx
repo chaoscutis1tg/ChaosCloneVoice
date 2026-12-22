@@ -42,6 +42,7 @@ import {
   Plus,
   Eye,
   RotateCcw,
+  RotateCw,
   Target,
   Sliders,
 } from 'lucide-react';
@@ -58,6 +59,7 @@ import {
 } from '../services/api';
 import { analyzeAudioBlobForCharts } from '../utils/audioMetrics';
 import { loadSavedVnImeMode, saveVnImeMode } from '../utils/vietnameseIme';
+import { useScriptUndoHistory } from '../utils/useScriptUndoHistory';
 import { useChaoTheme } from '../utils/theme';
 import StudioHeader from '../components/StudioHeader';
 import VoiceSelector from '../components/VoiceSelector';
@@ -95,7 +97,20 @@ export default function VoiceStudio() {
   const basePresetCfg = PRESET_CONFIG_MAP[initialPrefs.defaultPreset] || PRESET_CONFIG_MAP.similarity;
 
   const [renderDevice, setRenderDevice] = useState(initialPrefs.defaultDevice || 'auto');
-  const [scriptMode, setScriptMode] = useState('single');
+  const {
+    scriptTextareaRef,
+    text,
+    scriptMode,
+    setScriptMode,
+    canUndo,
+    canRedo,
+    commitScriptChange,
+    handleTextareaChange,
+    hydrateInitialScript,
+    recordSelection,
+    undoScript,
+    redoScript,
+  } = useScriptUndoHistory('', 'single');
   const [language, setLanguage] = useState('vi');
   const [vnImeMode, setVnImeMode] = useState(() => loadSavedVnImeMode());
   const [studioNotice, setStudioNotice] = useState('');
@@ -148,8 +163,6 @@ export default function VoiceStudio() {
   const autoPlaySingleRef = useRef(initialPrefs.autoPlaySingle ?? true);
 
   // Kịch bản & Tiến trình
-  const [text, setText] = useState('');
-  const scriptTextareaRef = useRef(null);
   const scriptFileInputRef = useRef(null);
   const transcribeAudioInputRef = useRef(null);
   const [showAudioTranscriber, setShowAudioTranscriber] = useState(false);
@@ -299,52 +312,62 @@ export default function VoiceStudio() {
     }
   }, []);
 
-  const restoreParamsOnce = useCallback((params, restoreAcousticPreset = false) => {
-    if (!params) return;
-    if (params.raw_text) setText(params.raw_text);
-    if (params.script_mode && ['single', 'batch', 'dialogue', 'srt'].includes(params.script_mode)) {
-      setScriptMode(params.script_mode);
-    } else {
-      setScriptMode(params.is_batch ? 'batch' : 'single');
-    }
-    if (params.sample_name) {
-      const permittedMap = profilesRef.current;
-      if (
-        !permittedMap ||
-        Object.keys(permittedMap).length === 0 ||
-        Object.prototype.hasOwnProperty.call(permittedMap, params.sample_name)
-      ) {
-        setSelectedProfile(params.sample_name);
+  const restoreParamsOnce = useCallback(
+    (params, restoreAcousticPreset = false) => {
+      if (!params) return;
+      const resolvedMode =
+        params.script_mode && ['single', 'batch', 'dialogue', 'srt'].includes(params.script_mode)
+          ? params.script_mode
+          : params.is_batch
+            ? 'batch'
+            : 'single';
+      if (restoreAcousticPreset) {
+        commitScriptChange(params.raw_text || '', resolvedMode);
+      } else if (params.raw_text) {
+        hydrateInitialScript(params.raw_text, resolvedMode);
+      } else {
+        setScriptMode(resolvedMode);
       }
-    }
-    if (params.emotion) setSelectedEmotion(params.emotion);
-    if (typeof params.speed === 'number') setSpeed(params.speed);
-    if (typeof params.normalize_numbers === 'boolean') setNormalizeNumbers(params.normalize_numbers);
-    if (typeof params.normalize_lufs === 'boolean') setNormalizeLufs(params.normalize_lufs);
-    if (typeof params.target_lufs === 'number') setTargetLufs(params.target_lufs);
-    if (typeof params.pause_scale === 'number') setPauseScale(params.pause_scale);
-    if (typeof params.dialogue_gap_sec === 'number') setDialogueGapSec(params.dialogue_gap_sec);
-    if (params.language && ['vi', 'en', 'zh', 'ja'].includes(params.language)) {
-      setLanguage(params.language);
-    }
-    // Chỉ khôi phục chế độ chất lượng cũ khi người dùng chủ động bấm mở lại 1 bản thu từ Ngăn Lịch sử;
-    // khi vừa mở Phòng thu, luôn giữ mặc định 'Giống mẫu gốc nhất' theo Cấu hình ưu tiên hiện tại!
-    if (restoreAcousticPreset) {
-      if (typeof params.temperature === 'number') setTemperature(params.temperature);
-      if (typeof params.guidance_scale === 'number') setGuidanceScale(params.guidance_scale);
-      if (typeof params.num_steps === 'number') setNumSteps(params.num_steps);
-      if (typeof params.class_temperature === 'number') setClassTemperature(params.class_temperature);
-      if (typeof params.timbre_match === 'boolean') setTimbreMatch(params.timbre_match);
-      if (params.voice_fx) setVoiceFx(params.voice_fx);
-      if (typeof params.denoise === 'boolean') setDenoise(params.denoise);
-      if (typeof params.seed === 'number') {
-        setSeedLocked(params.seed > 0);
-        if (params.seed > 0) setSeedValue(params.seed);
+      if (params.sample_name) {
+        const permittedMap = profilesRef.current;
+        if (
+          !permittedMap ||
+          Object.keys(permittedMap).length === 0 ||
+          Object.prototype.hasOwnProperty.call(permittedMap, params.sample_name)
+        ) {
+          setSelectedProfile(params.sample_name);
+        }
       }
-      if (params.preset_id) setPresetId(params.preset_id);
-      if (params.render_device) setRenderDevice(params.render_device);
-    }
-  }, []);
+      if (params.emotion) setSelectedEmotion(params.emotion);
+      if (typeof params.speed === 'number') setSpeed(params.speed);
+      if (typeof params.normalize_numbers === 'boolean') setNormalizeNumbers(params.normalize_numbers);
+      if (typeof params.normalize_lufs === 'boolean') setNormalizeLufs(params.normalize_lufs);
+      if (typeof params.target_lufs === 'number') setTargetLufs(params.target_lufs);
+      if (typeof params.pause_scale === 'number') setPauseScale(params.pause_scale);
+      if (typeof params.dialogue_gap_sec === 'number') setDialogueGapSec(params.dialogue_gap_sec);
+      if (params.language && ['vi', 'en', 'zh', 'ja'].includes(params.language)) {
+        setLanguage(params.language);
+      }
+      // Chỉ khôi phục chế độ chất lượng cũ khi người dùng chủ động bấm mở lại 1 bản thu từ Ngăn Lịch sử;
+      // khi vừa mở Phòng thu, luôn giữ mặc định 'Giống mẫu gốc nhất' theo Cấu hình ưu tiên hiện tại!
+      if (restoreAcousticPreset) {
+        if (typeof params.temperature === 'number') setTemperature(params.temperature);
+        if (typeof params.guidance_scale === 'number') setGuidanceScale(params.guidance_scale);
+        if (typeof params.num_steps === 'number') setNumSteps(params.num_steps);
+        if (typeof params.class_temperature === 'number') setClassTemperature(params.class_temperature);
+        if (typeof params.timbre_match === 'boolean') setTimbreMatch(params.timbre_match);
+        if (params.voice_fx) setVoiceFx(params.voice_fx);
+        if (typeof params.denoise === 'boolean') setDenoise(params.denoise);
+        if (typeof params.seed === 'number') {
+          setSeedLocked(params.seed > 0);
+          if (params.seed > 0) setSeedValue(params.seed);
+        }
+        if (params.preset_id) setPresetId(params.preset_id);
+        if (params.render_device) setRenderDevice(params.render_device);
+      }
+    },
+    [commitScriptChange, hydrateInitialScript, setScriptMode]
+  );
 
   const fetchHistory = useCallback(async () => {
     setIsLoadingHistory(true);
@@ -910,7 +933,7 @@ export default function VoiceStudio() {
   const handleInsertActingTag = (tagStr) => {
     const el = scriptTextareaRef.current;
     if (!el) {
-      setText((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}${tagStr} `);
+      commitScriptChange((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}${tagStr} `);
       return;
     }
     const start = el.selectionStart ?? text.length;
@@ -923,11 +946,7 @@ export default function VoiceStudio() {
     const nextText = before + inserted + after;
     const nextCursor = before.length + inserted.length;
 
-    setText(nextText);
-    requestAnimationFrame(() => {
-      el.focus();
-      el.setSelectionRange(nextCursor, nextCursor);
-    });
+    commitScriptChange(nextText, undefined, nextCursor);
   };
 
   const handleInsertDialogueRole = () => {
@@ -942,7 +961,7 @@ export default function VoiceStudio() {
 
     const el = scriptTextareaRef.current;
     if (!el) {
-      setText((prev) => `${prev}${prev && !prev.endsWith('\n') ? '\n' : ''}${prefix}`);
+      commitScriptChange((prev) => `${prev}${prev && !prev.endsWith('\n') ? '\n' : ''}${prefix}`);
       return;
     }
     const start = el.selectionStart ?? text.length;
@@ -953,37 +972,32 @@ export default function VoiceStudio() {
     const nextText = before + inserted + after;
     const nextCursor = before.length + inserted.length;
 
-    setText(nextText);
-    requestAnimationFrame(() => {
-      el.focus();
-      el.setSelectionRange(nextCursor, nextCursor);
-    });
+    commitScriptChange(nextText, undefined, nextCursor);
   };
 
   const handleFillSampleDialogue = () => {
     const sp1 = selectedProfile || profileKeys[0] || 'Nhân vật 1';
     const sp2 = profileKeys.find((k) => k !== sp1) || sp1;
     const sampleScript = `[${sp1}]: Hôm nay sóng yên biển lặng, chúng ta cùng bắt đầu câu chuyện nhé.\n[${sp2} | vui vẻ]: Tuyệt vời quá, âm lượng hai vai đã được cân bằng đồng đều chuẩn phòng thu!`;
-    setScriptMode('dialogue');
-    setText(sampleScript);
-    requestAnimationFrame(() => {
-      scriptTextareaRef.current?.focus();
-    });
+    commitScriptChange(sampleScript, 'dialogue', sampleScript.length);
   };
 
-  const applyTranscriptFormat = useCallback((resultObj, fmt) => {
-    if (!resultObj) return;
-    if (fmt === 'srt') {
-      setText(resultObj.srt_text || '');
-      setScriptMode('srt');
-    } else if (fmt === 'merged') {
-      setText(resultObj.merged_text || '');
-      setScriptMode('single');
-    } else {
-      setText(resultObj.lines_text || '');
-      setScriptMode((resultObj.segment_count || 0) > 1 ? 'batch' : 'single');
-    }
-  }, []);
+  const applyTranscriptFormat = useCallback(
+    (resultObj, fmt) => {
+      if (!resultObj) return;
+      if (fmt === 'srt') {
+        commitScriptChange(resultObj.srt_text || '', 'srt');
+      } else if (fmt === 'merged') {
+        commitScriptChange(resultObj.merged_text || '', 'single');
+      } else {
+        commitScriptChange(
+          resultObj.lines_text || '',
+          (resultObj.segment_count || 0) > 1 ? 'batch' : 'single'
+        );
+      }
+    },
+    [commitScriptChange]
+  );
 
   const handleSelectTranscribeFormat = (nextFmt) => {
     setTranscribeFormat(nextFmt);
@@ -1110,10 +1124,7 @@ export default function VoiceStudio() {
         throw new Error(data.detail || 'Không thể đọc tệp kịch bản vừa chọn.');
       }
       if (data.script_text) {
-        setText(data.script_text);
-        if (data.suggested_mode) {
-          setScriptMode(data.suggested_mode);
-        }
+        commitScriptChange(data.script_text, data.suggested_mode || undefined);
         setScanReport(null);
       }
     } catch (err) {
@@ -1164,8 +1175,7 @@ export default function VoiceStudio() {
 
   const handleLoadSavedDraft = (draft) => {
     if (!draft) return;
-    setText(draft.script_text || '');
-    if (draft.script_mode) setScriptMode(draft.script_mode);
+    commitScriptChange(draft.script_text || '', draft.script_mode || undefined);
     if (draft.selected_profile && profiles[draft.selected_profile]) {
       setSelectedProfile(draft.selected_profile);
     }
@@ -1337,9 +1347,8 @@ export default function VoiceStudio() {
         const data = await res.json();
         if (Array.isArray(data.chunks) && data.chunks.length > 0) {
           const joined = data.chunks.join('\n');
-          setText(joined);
           const hasRoles = /^\s*\[[^[\]]+\]\s*[:：]/m.test(joined);
-          setScriptMode(hasRoles ? 'dialogue' : 'batch');
+          commitScriptChange(joined, hasRoles ? 'dialogue' : 'batch');
         }
       }
     } catch {
@@ -1376,8 +1385,7 @@ export default function VoiceStudio() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || 'Không thể phân vai tự động từ kịch bản này.');
       if (data.dialogue_text) {
-        setText(data.dialogue_text);
-        setScriptMode('dialogue');
+        commitScriptChange(data.dialogue_text, 'dialogue');
         const castPairs = Object.entries(data.cast_map || {})
           .slice(0, 4)
           .map(([ch, vo]) => (ch === vo ? vo : `${ch} → ${vo}`))
@@ -1673,7 +1681,24 @@ export default function VoiceStudio() {
   const isJobRunning = Boolean(activeJobId) || isSubmitting;
   const currentDisplay = activeTab === 'reference' ? referenceInspect : clonedInspect;
 
-  // Phím tắt Phòng thu chuyên nghiệp: Space (Nghe/Tạm dừng), Alt + ↑/↓ (Chuyển câu trước/sau), Ctrl + S (Lưu nháp nhanh)
+  // Bắt cả thao tác chuột phải -> Undo / Redo (`historyUndo` / `historyRedo`) trên ô kịch bản chính
+  useEffect(() => {
+    const el = scriptTextareaRef.current;
+    if (!el) return undefined;
+    const onNativeBeforeInput = (ev) => {
+      if (ev.inputType === 'historyUndo') {
+        ev.preventDefault();
+        undoScript();
+      } else if (ev.inputType === 'historyRedo') {
+        ev.preventDefault();
+        redoScript();
+      }
+    };
+    el.addEventListener('beforeinput', onNativeBeforeInput);
+    return () => el.removeEventListener('beforeinput', onNativeBeforeInput);
+  }, [scriptTextareaRef, undoScript, redoScript]);
+
+  // Phím tắt Phòng thu chuyên nghiệp: Ctrl+Z / Ctrl+Y (Hoàn tác / Làm lại), Space (Nghe/Tạm dừng), Alt + ↑/↓ (Chuyển câu), Ctrl + S (Lưu nháp)
   useEffect(() => {
     const onStudioHotkeys = (ev) => {
       const tg = ev.target;
@@ -1683,6 +1708,22 @@ export default function VoiceStudio() {
         tag === 'TEXTAREA' ||
         tag === 'SELECT' ||
         Boolean(tg?.isContentEditable);
+      const isOtherTypingField = isTypingField && tg !== scriptTextareaRef.current;
+
+      // Ctrl + Z (Hoàn tác) & Ctrl + Y / Ctrl + Shift + Z (Làm lại) cho Kịch bản Phòng thu ngay cả khi con trỏ nằm ngoài ô nhập
+      if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !isOtherTypingField && !isJobRunning) {
+        const keyLow = (ev.key || '').toLowerCase();
+        if (keyLow === 'z' && !ev.shiftKey) {
+          ev.preventDefault();
+          undoScript();
+          return;
+        }
+        if (keyLow === 'y' || (keyLow === 'z' && ev.shiftKey)) {
+          ev.preventDefault();
+          redoScript();
+          return;
+        }
+      }
 
       if ((ev.ctrlKey || ev.metaKey) && (ev.key === 's' || ev.key === 'S')) {
         if (text.trim()) {
@@ -2404,9 +2445,10 @@ export default function VoiceStudio() {
             {/* Thanh Đạo Diễn Cáo Chao AI (Google API & Cục bộ Offline) */}
             <ChaoDirectorBar
               text={text}
-              setText={setText}
+              setText={commitScriptChange}
               scriptMode={scriptMode}
               setScriptMode={setScriptMode}
+              onCommitScript={commitScriptChange}
               selectedProfile={selectedProfile}
               selectedEmotion={selectedEmotion}
               language={language}
@@ -2435,14 +2477,33 @@ export default function VoiceStudio() {
                     ? 'Ví dụ Hội thoại Đa Nhân Vật:\n[Thanh Lương]: Hôm nay trời đẹp quá, chúng ta bắt đầu thu nhé.\n[Mai Anh - Podcast (Nữ Bắc) | vui vẻ]: Sẵn sàng rồi, âm thanh rất trong và ấm!'
                     : scriptMode === 'batch'
                       ? 'Nhập mỗi câu thoại trên 1 dòng riêng biệt (xuất từng câu + file Master tổng + phụ đề .SRT)...'
-                      : 'Nhập lời thoại hoặc dán cả chương truyện vào đây...\nMẹo: Nhấn Ctrl + Enter để tạo giọng ngay.'
+                      : 'Nhập lời thoại hoặc dán cả chương truyện vào đây...\nMẹo: Nhấn Ctrl + Z để hoàn tác • Ctrl + Enter để tạo giọng ngay.'
               }
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={handleTextareaChange}
+              onSelect={recordSelection}
+              onKeyUp={recordSelection}
+              onMouseUp={recordSelection}
+              onFocus={recordSelection}
               onKeyDown={(e) => {
-                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                  e.preventDefault();
-                  handleGenerate();
+                if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+                  const kLow = (e.key || '').toLowerCase();
+                  if (kLow === 'z' && !e.shiftKey) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    undoScript();
+                    return;
+                  }
+                  if (kLow === 'y' || (kLow === 'z' && e.shiftKey)) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    redoScript();
+                    return;
+                  }
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleGenerate();
+                  }
                 }
               }}
               style={{ fontSize: '0.94rem' }}
@@ -2453,6 +2514,7 @@ export default function VoiceStudio() {
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
+                flexWrap: 'wrap',
                 gap: '0.45rem',
                 fontSize: '0.74rem',
                 color: 'var(--cs-text-muted)',
@@ -2460,17 +2522,66 @@ export default function VoiceStudio() {
                 marginBottom: '0.58rem',
               }}
             >
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
                 <span className="mono">
                   {text.length} ký tự {scriptMode !== 'single' ? `• ${scriptLinesCount} câu` : ''}
                 </span>
-                {text.length > 0 && !isJobRunning && (
+
+                <button
+                  type="button"
+                  disabled={!canUndo || isJobRunning}
+                  onClick={() => undoScript()}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    padding: 0,
+                    color: canUndo && !isJobRunning ? 'var(--cs-primary-ink)' : 'var(--cs-text-subtle)',
+                    opacity: canUndo && !isJobRunning ? 1 : 0.45,
+                    fontSize: '0.73rem',
+                    fontWeight: 600,
+                    cursor: canUndo && !isJobRunning ? 'pointer' : 'default',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.18rem',
+                  }}
+                  title="Hoàn tác thao tác kịch bản vừa rồi (Ctrl + Z)"
+                >
+                  <RotateCcw size={12} />
+                  <span>Hoàn tác</span>
+                </button>
+
+                {canRedo && (
                   <button
                     type="button"
-                    onClick={() => setText('')}
+                    disabled={isJobRunning}
+                    onClick={() => redoScript()}
                     style={{
                       background: 'transparent',
                       border: 'none',
+                      padding: 0,
+                      color: !isJobRunning ? 'var(--cs-primary-ink)' : 'var(--cs-text-subtle)',
+                      fontSize: '0.73rem',
+                      fontWeight: 600,
+                      cursor: !isJobRunning ? 'pointer' : 'default',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.18rem',
+                    }}
+                    title="Làm lại thao tác vừa hoàn tác (Ctrl + Y / Ctrl + Shift + Z)"
+                  >
+                    <RotateCw size={12} />
+                    <span>Làm lại</span>
+                  </button>
+                )}
+
+                {text.length > 0 && !isJobRunning && (
+                  <button
+                    type="button"
+                    onClick={() => commitScriptChange('')}
+                    style={{
+                      background: 'transparent',
+                      border: 'none',
+                      padding: 0,
                       color: 'var(--cs-primary-ink)',
                       fontSize: '0.73rem',
                       fontWeight: 600,
@@ -2479,6 +2590,7 @@ export default function VoiceStudio() {
                       alignItems: 'center',
                       gap: '0.16rem',
                     }}
+                    title="Xóa toàn bộ kịch bản (có thể nhấn Ctrl + Z để khôi phục lại ngay)"
                   >
                     <X size={12} />
                     <span>Xóa chữ</span>
@@ -2511,7 +2623,8 @@ export default function VoiceStudio() {
                   </label>
                 ) : (
                   <span style={{ fontSize: '0.72rem' }}>
-                    Phím tắt: <strong style={{ color: 'var(--cs-text)' }}>Ctrl + Enter</strong>
+                    Phím tắt: <strong style={{ color: 'var(--cs-text)' }}>Ctrl + Z</strong> •{' '}
+                    <strong style={{ color: 'var(--cs-text)' }}>Ctrl + Enter</strong>
                   </span>
                 )}
               </div>
@@ -4173,7 +4286,7 @@ export default function VoiceStudio() {
                           type="button"
                           onClick={() => {
                             if (scanReport.suggested_clean_text) {
-                              setText(scanReport.suggested_clean_text);
+                              commitScriptChange(scanReport.suggested_clean_text);
                             }
                             setScanReport(null);
                           }}

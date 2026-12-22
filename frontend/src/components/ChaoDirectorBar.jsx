@@ -14,7 +14,6 @@ import {
   Sparkles,
   Loader2,
   Check,
-  RotateCcw,
   X,
   BookOpen,
   ShieldCheck,
@@ -73,6 +72,7 @@ export default function ChaoDirectorBar({
   setText,
   scriptMode,
   setScriptMode,
+  onCommitScript,
   selectedProfile,
   selectedEmotion,
   language,
@@ -96,7 +96,6 @@ export default function ChaoDirectorBar({
   const [showCustomPrompt, setShowCustomPrompt] = useState(false);
   const [customInstruction, setCustomInstruction] = useState('');
   const [proposal, setProposal] = useState(null);
-  const [undoSnapshot, setUndoSnapshot] = useState(null);
   const [selectedPronTerms, setSelectedPronTerms] = useState({});
   const [savingPronDict, setSavingPronDict] = useState(false);
   const [pronSavedDone, setPronSavedDone] = useState(false);
@@ -227,26 +226,23 @@ export default function ChaoDirectorBar({
 
   const handleApplyProposal = () => {
     if (!proposal?.suggested_text) return;
-    setUndoSnapshot({ text, scriptMode });
     const nextScript = proposal.suggested_text;
-    setText(nextScript);
-    if (
+    const autoSwitchDialogue =
       proposal.task_type === 'act_direct' &&
       scriptMode === 'single' &&
-      /^\s*\[[^[\]\n]+\]\s*[:：]/m.test(nextScript)
-    ) {
-      setScriptMode('dialogue');
+      /^\s*\[[^[\]\n]+\]\s*[:：]/m.test(nextScript);
+    const nextMode = autoSwitchDialogue ? 'dialogue' : scriptMode;
+
+    if (onCommitScript) {
+      onCommitScript(nextScript, nextMode);
+    } else {
+      setText?.(nextScript);
+      if (autoSwitchDialogue) {
+        setScriptMode?.('dialogue');
+      }
     }
     setProposal(null);
-    onSuccessNotice?.('Đã áp dụng kịch bản cảm xúc từ Đạo diễn Cáo Chao!');
-  };
-
-  const handleUndoProposal = () => {
-    if (!undoSnapshot) return;
-    setText(undoSnapshot.text);
-    if (undoSnapshot.scriptMode) setScriptMode(undoSnapshot.scriptMode);
-    setUndoSnapshot(null);
-    onSuccessNotice?.('Đã hoàn tác về kịch bản gốc.');
+    onSuccessNotice?.('Đã áp dụng kịch bản từ Đạo diễn Cáo Chao (Nhấn Ctrl + Z nếu muốn hoàn tác)!');
   };
 
   const handleQuickSavePronunciations = async () => {
@@ -524,27 +520,8 @@ export default function ChaoDirectorBar({
           )}
         </div>
 
-        {/* Nhóm bên phải: Hoàn tác (khi có) + Công tắc gọn Giọng Điện Ảnh */}
+        {/* Nhóm bên phải: Công tắc gọn Giọng Điện Ảnh */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', marginLeft: 'auto' }}>
-          {undoSnapshot && (
-            <button
-              type="button"
-              onClick={handleUndoProposal}
-              disabled={disabled || Boolean(busyTask)}
-              className="btn-secondary"
-              style={{
-                minHeight: '28px',
-                padding: '0.12rem 0.46rem',
-                fontSize: '0.7rem',
-                borderRadius: '999px',
-              }}
-              title="Hoàn tác về kịch bản trước khi áp dụng AI"
-            >
-              <RotateCcw size={11} />
-              <span>Hoàn tác</span>
-            </button>
-          )}
-
           <button
             type="button"
             disabled={disabled}

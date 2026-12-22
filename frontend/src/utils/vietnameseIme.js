@@ -794,9 +794,18 @@ export function attachGlobalVietnameseIme() {
       activeWordSession = null;
       return;
     }
+    // Đặt lại phiên từ khi người dùng nhấn Hoàn tác / Làm lại (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z)
+    if ((e.ctrlKey || e.metaKey) && ['z', 'Z', 'y', 'Y'].includes(e.key)) {
+      activeWordSession = null;
+      return;
+    }
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
       activeWordSession = null;
     }
+  };
+
+  const onExternalResetSession = () => {
+    activeWordSession = null;
   };
 
   const onPointerDown = () => {
@@ -895,7 +904,26 @@ export function attachGlobalVietnameseIme() {
       e.preventDefault();
       isInternalDispatch = true;
       try {
-        setReactCompatibleInputValue(el, nextVal, nextCaret);
+        // Ưu tiên thay thế qua `execCommand('insertText')` để bảo toàn 100% ngăn xếp Hoàn tác (Ctrl + Z) gốc của trình duyệt trên mọi ô nhập liệu
+        let appliedViaExec = false;
+        try {
+          if (document.activeElement !== el) el.focus();
+          el.setSelectionRange(wordStart, selEnd);
+          if (typeof document.execCommand === 'function') {
+            appliedViaExec = document.execCommand('insertText', false, outcome.text);
+          }
+        } catch {
+          appliedViaExec = false;
+        }
+        if (!appliedViaExec || el.value !== nextVal) {
+          setReactCompatibleInputValue(el, nextVal, nextCaret);
+        } else {
+          try {
+            el.setSelectionRange(nextCaret, nextCaret);
+          } catch {
+            // ignore
+          }
+        }
       } finally {
         isInternalDispatch = false;
       }
@@ -926,6 +954,7 @@ export function attachGlobalVietnameseIme() {
   };
 
   window.__chaos_vn_ime_mode = loadSavedVnImeMode();
+  window.addEventListener('chaostudio-vn-ime-reset', onExternalResetSession);
   document.addEventListener('compositionstart', onCompositionStart, true);
   document.addEventListener('keydown', onKeyDownShortcut, true);
   document.addEventListener('mousedown', onPointerDown, true);
@@ -933,6 +962,7 @@ export function attachGlobalVietnameseIme() {
   document.addEventListener('input', onCaptureInputFallback, true);
 
   return () => {
+    window.removeEventListener('chaostudio-vn-ime-reset', onExternalResetSession);
     document.removeEventListener('compositionstart', onCompositionStart, true);
     document.removeEventListener('keydown', onKeyDownShortcut, true);
     document.removeEventListener('mousedown', onPointerDown, true);
